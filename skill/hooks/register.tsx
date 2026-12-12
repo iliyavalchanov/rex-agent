@@ -444,8 +444,7 @@ export const register: Register = on => {
         <Text underline inverse={id === null ? agent.isMe : agent.id === id}>
           {clip(agent.label, Math.max(10, room))}
         </Text>,
-        <Text dimColor>{`  ${tail}${agent.isCostly ? ' · ' : ''}`}</Text>,
-        agent.isCostly ? <Text color="warning">$</Text> : '',
+        <Text dimColor>{`  ${tail}${agent.isCostly ? ' · $' : ''}`}</Text>,
       ]
 
       if (agent.isMe || !agent.block) {
