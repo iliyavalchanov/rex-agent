@@ -203,6 +203,10 @@
         <p>Press <code>/</code> in the list and write it: "start three sessions in the api repo, one per failing test", or "tell the calendar one that staging is fixed". The chat knows what each session does. It starts, instructs, answers and closes sessions for you. At most 25 run at once, and the rest wait in a queue.</p>
       </div>
       <div class="row">
+        <h3>It remembers every session</h3>
+        <p>Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each one on your Mac, with an index. Ask the chat "what did we decide about the pricing page?" or "continue the calendar work from October". It finds the session and opens it again.</p>
+      </div>
+      <div class="row">
         <h3>One click and you are there</h3>
         <p>Click a line. Rex switches to that session's tab and puts the cursor in its pane. The arrow keys with Enter do the same, and so do the keys 1 to 9.</p>
       </div>
@@ -249,7 +253,7 @@
     <button class="copylink" data-copy="ask">Copy prompt</button>
 
     <h3 class="sub-h">What the installer changes</h3>
-    <p>Everything runs on your Mac. The tool sends nothing to a server itself. For the plan limits and the chat, it runs Claude Code with your own login, which sends them to Anthropic.</p>
+    <p>Everything runs on your Mac. The tool sends nothing to a server itself. For the plan limits and the chat, it runs Claude Code with your own login, which sends them to Anthropic, together with what the chat reads in your session history.</p>
     <dl class="files">
       <div><dt>~/.local/share/rex-agent</dt><dd>The files.</dd></div>
       <div><dt>~/.local/bin/rex-agent</dt><dd>The command.</dd></div>
@@ -258,6 +262,7 @@
       <div><dt>~/.config/rex/init.lua</dt><dd>One line at the end, which loads the picker and the jump.</dd></div>
       <div><dt>~/.claude/skills/rex-agent</dt><dd>The skill.</dd></div>
       <div><dt>~/.claude/settings.json</dt><dd>One hook after Bash commands. It notes each commit that a session makes, for the ship mark.</dd></div>
+      <div><dt>~/rex-sessions</dt><dd>A copy of your Claude Code sessions, for the history. It stays when you remove rex-agent. <code>rex-agent history --off</code> stops the copying.</dd></div>
     </dl>
 
     <h3 class="sub-h">Remove it</h3>
@@ -272,6 +277,7 @@
       <tr><td>rex-agent limits</td><td>Print how much of your plan limits is used. Add --off to hide them.</td></tr>
       <tr><td>rex-agent chat "text"</td><td>Tell the chat what to do with your sessions. --log prints everything it did.</td></tr>
       <tr><td>rex-agent start "text"</td><td>Start a session in a new tab. At most 25 run at once, the rest wait.</td></tr>
+      <tr><td>rex-agent history "words"</td><td>Search every saved session. Add --show ID to read one, or --resume ID to open it again.</td></tr>
       <tr><td>rex-agent queue</td><td>Print the sessions that wait for a place.</td></tr>
       <tr><td>rex-agent dock</td><td>Add the list to every tab that has none.</td></tr>
       <tr><td>rex-agent undock</td><td>Close the list in every tab.</td></tr>

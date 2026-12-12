@@ -1,6 +1,6 @@
 ---
 name: rex-agent
-description: Report on and act on the other Claude Code sessions that run in Rex panes on this Mac. Use when the user asks what sessions are open, what waits for them, which session is done or stuck, or asks to go to, look at, message, close or make idle a session ("what waits for me?", "go to the calendar one", "tell the api session that staging is fixed", "close the idle ones", "make this session idle").
+description: Report on and act on the other Claude Code sessions that run in Rex panes on this Mac. Use when the user asks what sessions are open, what waits for them, which session is done or stuck, or asks to go to, look at, message, close or make idle a session ("what waits for me?", "go to the calendar one", "tell the api session that staging is fixed", "close the idle ones", "make this session idle"). Also use it to search, read or reopen earlier Claude Code sessions ("what did we decide about pricing last month?", "find the session where we fixed the login", "continue the October one").
 allowed-tools:
   - "Bash(rex-agent)"
   - "Bash(rex-agent --json:*)"
@@ -8,6 +8,9 @@ allowed-tools:
   - "Bash(rex-agent go:*)"
   - "Bash(rex-agent idle)"
   - "Bash(rex-agent idle:*)"
+  - "Bash(rex-agent history)"
+  - "Bash(rex-agent history --search:*)"
+  - "Bash(rex-agent history --show:*)"
   - "Bash(rex-agent label:*)"
   - "Bash(rex-agent limits)"
   - "Bash(rex-agent doctor)"
@@ -48,6 +51,19 @@ For a quick look without detail, `rex-agent` prints a plain table. In a terminal
 ## Find the session the user means
 
 The user refers to sessions loosely: "the calendar one", "the PR review", "tab 2 bottom". Map their words to one `name` from the board. The commands accept a full name, or any text that matches exactly one name or topic. If two sessions fit, ask which one. Do not guess when the action types or closes.
+
+## Find earlier work
+
+`~/rex-sessions` keeps a copy of every Claude Code session of this user, also of the closed ones and of those that Claude Code deleted.
+
+```sh
+rex-agent history                        # the last sessions
+rex-agent history --search "words"       # the best matches: date, ID, folder, title, a piece of text
+rex-agent history --show ID              # the first message and the last ones
+rex-agent history --show ID "words"      # only the messages that hold the words
+```
+
+Search with one to three rare words, such as a name. A word also matches its longer forms. Read a session with `--show` before you state a fact from it, and give its date. `rex-agent history --resume ID` opens the session in a new tab. Run it only when the user asks to continue that session.
 
 ## Actions
 

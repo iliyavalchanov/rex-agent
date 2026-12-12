@@ -47,3 +47,4 @@ fi
 
 rm -rf "$DEST" "$HOME/.local/share/$OLD"
 say "rex-agent is removed."
+if [ -d "$HOME/rex-sessions" ]; then say "Your session history stays in $HOME/rex-sessions. Delete that folder if you do not want it."; fi

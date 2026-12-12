@@ -154,6 +154,14 @@ if [ -d "$CLAUDE_HOME" ] && [ "${REX_AGENT_HOOK:-${REX_CLAUDE_SESSIONS_HOOK:-1}}
   fi
 fi
 
+HISTORY=""
+if [ "${REX_AGENT_HISTORY:-1}" = "0" ]; then "$TARGET" history --off >/dev/null; fi
+if [ -d "$CLAUDE_HOME/projects" ] && [ ! -e "$CACHE/history-off" ]; then
+  say "Copying your saved Claude Code sessions to ~/rex-sessions..."
+  "$TARGET" history --sync || say "Some sessions were not copied. Run 'rex-agent doctor' to check."
+fi
+if [ ! -e "$CACHE/history-off" ]; then HISTORY=1; fi
+
 say ""
 say "rex-agent is installed."
 if [ -n "$MOVED" ]; then say "It replaces rex-claude-sessions on this Mac. Your settings moved with it."; fi
@@ -163,6 +171,10 @@ if [ -n "$UI" ]; then say "  rex ui    $UI, which passes every other command to 
 say "  files     $DEST"
 say "  Rex       one line added to $CONFIG"
 if [ -n "$SKILL" ]; then say "  skill     $SKILL"; fi
+if [ -n "$HISTORY" ]; then
+  say "  history   $HOME/rex-sessions keeps a private copy of every Claude Code session, on this Mac only"
+  say "            rex-agent history --off stops it"
+fi
 if [ -n "$HOOK" ]; then say "  hook      one entry in $HOOK"; fi
 say ""
 
