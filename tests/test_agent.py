@@ -181,7 +181,7 @@ class NothingLeft(unittest.TestCase):
     def test_ship_goal_and_background_come_first(self):
         row = {"clear": True, "state": "done", "ship": None, "goal": None, "subtasks": []}
         self.assertTrue(self.agent.nothing_left(row))
-        for change in ({"ship": {"branch": "b"}}, {"goal": "g"}, {"subtasks": ["ci"]}, {"state": "working"}):
+        for change in ({"ship": {"branch": "b"}}, {"goal": "g"}, {"subtasks": ["ci"]}, {"state": "working"}, {"state": "idle"}):
             self.assertFalse(self.agent.nothing_left({**row, **change}), change)
 
 
