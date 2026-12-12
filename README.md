@@ -41,7 +41,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 - **A goal mark.** A Claude Code session with an active `/goal` shows ◎ beside its mark. So you see which sessions keep working by themselves.
 - **Idle when you say so.** An agent does not tell the terminal that you read a result, so a session stays `done` until its next turn. Press `i` in the list to make the selected session idle. A `done` session also goes idle by itself after one day.
 - **The highlight follows you.** The list in each tab highlights the session that is open in that tab.
-- **One alert when a session wants you.** The list can run a command of yours when a session moves to `done` or `needs you`.
+- **One sound when a session wants you.** The list plays a short sound when a session moves to `done` or `needs you`. You can turn it off, or run a command of your own in its place.
 - **Pane labels that follow.** The label of an agent's pane in Rex shows the session's topic. It follows when the topic changes, for example after `/rename`, and it goes back to `shell` when the agent exits. A label that you set by hand stays.
 - **Cmd+J picker.** Press Cmd+J anywhere in Rex, type a few letters of a session's topic and press Enter.
 - **A skill for Claude Code.** Ask any session "what waits for me?" and it reports on the others. It can pass your instruction to another session or close one. Those two actions go through Claude Code's normal permission prompt.
@@ -89,6 +89,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | `rex-agent close NAME` | Exit a session, close its pane and print the command that resumes it. |
 | `rex-agent idle NAME` | Make a `done` session idle. Without `NAME`, the session that runs the command goes idle when its turn ends. |
 | `rex-agent limits` | Print the plan limits. `--off` hides them and stops loading them, `--on` brings them back. |
+| `rex-agent sound` | Play the sound for a session that is done or needs you. `--off` turns it off, `--on` turns it on again. |
 | `rex-agent label` | Set each agent pane's label to its topic, also where you set a label by hand. |
 | `rex-agent label --reset` | Set the labels back to `shell`. The list then leaves them alone until you run `rex-agent label`. |
 | `rex-agent update` | Install the newest version. `--off` stops the daily check for a new version, `--on` starts it again. |
@@ -125,7 +126,8 @@ The installer keeps a copy of your `init.lua` and of your `settings.json` next t
 - **No history.** Run the installer with `REX_AGENT_HISTORY=0`, or run `rex-agent history --off`. The copies that exist stay until you delete `~/rex-sessions`.
 - **No limits.** Run the installer with `REX_AGENT_LIMITS=0`, or run `rex-agent limits --off`.
 - **No check for a new version.** Run `rex-agent update --off`. `rex-agent update` still installs the newest version.
-- **An alert.** Put an executable file at `~/.config/rex-agent/alert`. The list runs it once when a session moves to `done` or `needs you`, with the state, the session name and the topic as arguments. A session with an active goal alerts only when the goal is met. Use it for a sound or a notification. The list must be open for the alert to run.
+- **No sound.** Run the installer with `REX_AGENT_SOUND=0`, or run `rex-agent sound --off`.
+- **Your own alert.** It replaces the sound. Put an executable file at `~/.config/rex-agent/alert`. The list runs it once when a session moves to `done` or `needs you`, with the state, the session name and the topic as arguments. A session with an active goal alerts only when the goal is met. Use it for another sound or a notification. The list must be open for the sound or the alert to run.
 - **No labels.** Run `rex-agent label --reset`. `rex-agent label` turns them on again.
 - **Other folders.** The tool follows `CLAUDE_CONFIG_DIR` and `REX_CONFIG` when you set them.
 

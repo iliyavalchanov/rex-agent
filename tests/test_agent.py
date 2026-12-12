@@ -441,6 +441,51 @@ mv "$HOME/next" %s
         os.write(master, b"/")
         self.wait_for(master, "Enter send")
 
+    def played(self):
+        try:
+            with open(os.path.join(self.home, "played")) as f:
+                return f.read().splitlines()
+        except OSError:
+            return []
+
+    def finish(self):
+        self.world(1)
+        world = self.get()
+        world["panes"][1]["state"] = "working"
+        self.put(world)
+        master = self.open()
+        self.wait_for(master, "WORKING")
+        world["panes"][1]["state"] = "done"
+        self.put(world)
+        os.write(master, b"r")
+        self.wait_for(master, "DONE")
+        self.seen = ""
+        deadline = time.time() + 6
+        while time.time() < deadline and not self.played():
+            if select.select([master], [], [], 0.1)[0]:
+                os.read(master, 65536)
+
+    def test_plays_the_sound_once_when_a_session_is_done(self):
+        self.finish()
+        time.sleep(1)
+        self.assertEqual(len(self.played()), 1)
+        sound = self.played()[0].split(" ", 2)[2]
+        self.assertTrue(os.path.isfile(sound), sound)
+
+    def test_no_sound_when_it_is_off(self):
+        self.assertIn("The sound is off.", self.run_agent("sound", "--off"))
+        self.finish()
+        self.assertEqual(self.played(), [])
+
+    def test_an_alert_of_the_user_replaces_the_sound(self):
+        path = os.path.join(self.home, ".config", "rex-agent", "alert")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as f:
+            f.write('#!/bin/sh\necho "mine $1" >> "$HOME/played"\n')
+        os.chmod(path, 0o755)
+        self.finish()
+        self.assertEqual(self.played(), ["mine done"])
+
     def open(self, rows=24, cols=70, command=("ui",), agent=AGENT):
         import fcntl
         import termios

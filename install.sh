@@ -86,7 +86,7 @@ mkdir -p "$CACHE"
 STALE=""
 if [ -n "${REX_BLOCK:-}" ] && [ -f "$DEST/bin/rex-agent" ] && ! grep -q "def replaced" "$DEST/bin/rex-agent"; then STALE=1; fi
 if [ "$SRC" != "$DEST" ]; then
-  for part in bin rex skill; do
+  for part in bin rex skill sounds; do
     rm -rf "${DEST:?}/$part.new"
     cp -R "$SRC/$part" "$DEST/$part.new"
     rm -rf "${DEST:?}/$part"
@@ -165,6 +165,8 @@ if [ -d "$CLAUDE_HOME" ] && ! off skill "${REX_AGENT_SKILL:-${REX_CLAUDE_SESSION
 fi
 
 if [ "${REX_AGENT_LIMITS:-${REX_CLAUDE_SESSIONS_LIMITS:-1}}" = "0" ]; then "$TARGET" limits --off >/dev/null; fi
+
+if [ "${REX_AGENT_SOUND:-1}" = "0" ]; then "$TARGET" sound --off >/dev/null; fi
 
 HOOK=""
 if [ -d "$CLAUDE_HOME" ] && ! off hook "${REX_AGENT_HOOK:-${REX_CLAUDE_SESSIONS_HOOK:-}}"; then

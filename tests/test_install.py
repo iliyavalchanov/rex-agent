@@ -79,8 +79,16 @@ class Install(unittest.TestCase):
         self.assertTrue(os.path.isfile(self.path(".claude/skills/rex-agent/SKILL.md")))
         for part in (".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.tsx", "types/index.d.ts"):
             self.assertTrue(os.path.isfile(self.path(".claude/skills/rex-agent", part)), part)
+        self.assertTrue(os.path.isfile(self.path(".local/share/rex-agent/sounds/jobs-done.mp3")))
         self.assertTrue(os.path.isdir(self.path(".cache/rex-agent")))
         self.assertEqual(self.hooks(), ['"$HOME/.local/bin/rex-agent" hook 2>/dev/null || true # rex-agent'])
+
+    def test_no_sound_when_the_user_says_so(self):
+        self.env["REX_AGENT_SOUND"] = "0"
+        self.script("install.sh")
+        del self.env["REX_AGENT_SOUND"]
+        self.script("install.sh")
+        self.assertTrue(os.path.exists(self.path(".cache/rex-agent/sound-off")))
 
     def test_second_run_adds_nothing(self):
         self.script("install.sh")
