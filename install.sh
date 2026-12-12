@@ -2,7 +2,7 @@
 set -eu
 
 REPO="iliyavalchanov/rex-agent"
-REF="${REX_AGENT_REF:-${REX_CLAUDE_SESSIONS_REF:-main}}"
+REF="${REX_AGENT_REF:-${REX_CLAUDE_SESSIONS_REF:-}}"
 MARK="rex-agent"
 OLD="rex-claude-sessions"
 DEST="$HOME/.local/share/rex-agent"
@@ -23,6 +23,10 @@ BUNDLED_REX="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Ve
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'rex-agent: %s\n' "$*" >&2; exit 1; }
+off() {
+  if [ "$2" = "0" ]; then : > "$CACHE/$1-off"; elif [ -n "$2" ]; then rm -f "$CACHE/$1-off"; fi
+  [ -e "$CACHE/$1-off" ]
+}
 ours() { [ -f "$1" ] && [ ! -L "$1" ] && grep -q -e "# $MARK" -e "# $OLD" "$1" 2>/dev/null; }
 
 [ "$(uname -s)" = "Darwin" ] || fail "this needs macOS. The Rex app and the jump between tabs are Mac only."
@@ -56,7 +60,15 @@ esac
 if [ -z "$SRC" ]; then
   TMP="$(mktemp -d)"
   trap 'rm -rf "$TMP"' EXIT
-  curl -fsSL -o "$TMP/src.tar.gz" "https://github.com/$REPO/archive/refs/heads/$REF.tar.gz" \
+  if [ -z "$REF" ]; then
+    LATEST="$(curl -fsSI -o /dev/null -w '%{redirect_url}' "https://github.com/$REPO/releases/latest")" \
+      || fail "could not reach https://github.com/$REPO"
+    case "$LATEST" in
+      */releases/tag/*) REF="${LATEST##*/}" ;;
+      *) REF="main" ;;
+    esac
+  fi
+  curl -fsSL -o "$TMP/src.tar.gz" "https://github.com/$REPO/archive/$REF.tar.gz" \
     || fail "could not download https://github.com/$REPO"
   mkdir "$TMP/src"
   tar -xzf "$TMP/src.tar.gz" -C "$TMP/src" --strip-components 1
@@ -71,10 +83,15 @@ elif [ -d "$OLD_CACHE" ]; then
 fi
 if [ -d "$OLD_OWN" ] && [ ! -e "$OWN" ]; then mv "$OLD_OWN" "$OWN"; fi
 mkdir -p "$CACHE"
+if [ -n "${REX_BLOCK:-}" ] && [ -f "$DEST/bin/rex-agent" ] && ! grep -q "def replaced" "$DEST/bin/rex-agent"; then
+  "$PY" "$DEST/bin/rex-agent" undock >/dev/null 2>&1 || true
+fi
 if [ "$SRC" != "$DEST" ]; then
   for part in bin rex skill; do
+    rm -rf "${DEST:?}/$part.new"
+    cp -R "$SRC/$part" "$DEST/$part.new"
     rm -rf "${DEST:?}/$part"
-    cp -R "$SRC/$part" "$DEST/$part"
+    mv "$DEST/$part.new" "$DEST/$part"
   done
   cp "$SRC/install.sh" "$SRC/uninstall.sh" "$SRC/README.md" "$SRC/LICENSE" "$DEST/"
 fi
@@ -104,7 +121,7 @@ else
 fi
 
 UI=""
-if [ "${REX_AGENT_WRAPPER:-1}" = "0" ]; then
+if off wrapper "${REX_AGENT_WRAPPER:-}"; then
   if ours "$WRAPPER"; then rm -f "$WRAPPER"; fi
 elif ours "$WRAPPER" || { [ ! -e "$WRAPPER" ] && [ ! -L "$WRAPPER" ]; }; then
   cp "$DEST/bin/rex" "$WRAPPER.tmp-$MARK"
@@ -137,7 +154,7 @@ fi
 "$REX" config reload >/dev/null 2>&1 || say "Rex did not reload its config. Run 'rex config reload' in a Rex pane."
 
 SKILL=""
-if [ -d "$CLAUDE_HOME" ] && [ "${REX_AGENT_SKILL:-${REX_CLAUDE_SESSIONS_SKILL:-1}}" != "0" ]; then
+if [ -d "$CLAUDE_HOME" ] && ! off skill "${REX_AGENT_SKILL:-${REX_CLAUDE_SESSIONS_SKILL:-}}"; then
   SKILL="$CLAUDE_HOME/skills/rex-agent"
   mkdir -p "$SKILL"
   cp "$DEST/skill/SKILL.md" "$SKILL/SKILL.md"
@@ -146,7 +163,7 @@ fi
 if [ "${REX_AGENT_LIMITS:-${REX_CLAUDE_SESSIONS_LIMITS:-1}}" = "0" ]; then "$TARGET" limits --off >/dev/null; fi
 
 HOOK=""
-if [ -d "$CLAUDE_HOME" ] && [ "${REX_AGENT_HOOK:-${REX_CLAUDE_SESSIONS_HOOK:-1}}" != "0" ]; then
+if [ -d "$CLAUDE_HOME" ] && ! off hook "${REX_AGENT_HOOK:-${REX_CLAUDE_SESSIONS_HOOK:-}}"; then
   if "$TARGET" hook --install >/dev/null 2>&1; then
     HOOK="$CLAUDE_HOME/settings.json"
   else
@@ -178,7 +195,9 @@ fi
 if [ -n "$HOOK" ]; then say "  hook      one entry in $HOOK"; fi
 say ""
 
-if [ -n "${REX_BLOCK:-}" ]; then
+if [ "${REX_AGENT_DOCK:-1}" = "0" ]; then
+  :
+elif [ -n "${REX_BLOCK:-}" ]; then
   "$TARGET" dock || say "The list did not open. Run 'rex-agent doctor' to see why."
   say "Click a line in the list to go to that session. Press Cmd+J for the picker."
 else

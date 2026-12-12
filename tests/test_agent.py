@@ -5,6 +5,7 @@ import os
 import pty
 import re
 import select
+import shutil
 import signal
 import struct
 import subprocess
@@ -309,14 +310,84 @@ class Chat(World):
         self.assertIn("--dir", self.run_agent("start", "x", code=2, REX_AGENT_CHAT="1"))
 
 
+class Update(World):
+    def test_installs_the_newest_release(self):
+        self.release("v99.0.0", 'echo "$REX_AGENT_REF $REX_AGENT_DOCK" > "$HOME/installed"\n')
+        self.assertIn("to 99.0.0.", self.run_agent("update"))
+        with open(os.path.join(self.home, "installed")) as f:
+            self.assertEqual(f.read(), "v99.0.0 0\n")
+
+    def test_does_nothing_when_there_is_no_newer_release(self):
+        self.release("v0.1.0", "exit 1\n")
+        self.assertIn("is the newest version", self.run_agent("update"))
+
+    def test_says_that_it_failed(self):
+        self.assertIn("GitHub did not say", self.run_agent("update", code=1))
+        self.release("v99.0.0", "exit 3\n")
+        self.assertIn("The update to 99.0.0 failed", self.run_agent("update", code=1))
+
+
 class List(World):
-    def open(self, rows=24, cols=70, command=("ui",)):
+    def copy(self):
+        path = os.path.join(self.home, "copy", "rex-agent")
+        os.makedirs(os.path.dirname(path))
+        shutil.copy(AGENT, path)
+        return path
+
+    def test_the_button_updates_and_the_list_starts_again(self):
+        self.world(2)
+        path = self.copy()
+        self.release("v99.0.0", """sed -e 's/^VERSION = .*/VERSION = "99.0.0"/' -e 's/ Agents/ Newer agents/' %s > "$HOME/next"
+mv "$HOME/next" %s
+""" % (AGENT, path))
+        master = self.open(agent=path)
+        self.wait_for(master, " Update to 99.0.0 ")
+        self.assertIn("\x1b[24;2H", self.seen)
+        self.assertIn("\x1b[23;1H", self.seen)
+        os.write(master, b"\x1b[<0;40;24M")
+        time.sleep(0.5)
+        self.assertNotIn("Updating", self.seen)
+        os.write(master, b"\x1b[<0;5;24M")
+        self.wait_for(master, "Newer agents")
+        self.seen = ""
+        self.wait_for(master, "topic 2.")
+        self.assertNotIn("Update to", self.seen)
+
+    def test_a_failed_update_says_so_and_keeps_the_button(self):
+        self.world(1)
+        self.release("v99.0.0", "exit 3\n")
+        master = self.open()
+        self.wait_for(master, " Update to 99.0.0 ")
+        os.write(master, b"u")
+        self.wait_for(master, "The update to 99.0.0 failed")
+
+    def test_no_check_when_it_is_off(self):
+        self.world(1)
+        self.release("v99.0.0")
+        self.run_agent("update", "--off")
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+        time.sleep(1)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "curl.calls")))
+
+    def test_a_broken_file_does_not_stop_the_list(self):
+        self.world(1)
+        path = self.copy()
+        master = self.open(agent=path)
+        self.wait_for(master, "topic 1.")
+        with open(path, "w") as f:
+            f.write("def broken(\n")
+        time.sleep(1)
+        os.write(master, b"/")
+        self.wait_for(master, "Enter send")
+
+    def open(self, rows=24, cols=70, command=("ui",), agent=AGENT):
         import fcntl
         import termios
 
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-        proc = subprocess.Popen([sys.executable, AGENT, *command], env=self.env, cwd=self.home, stdin=slave, stdout=slave,
+        proc = subprocess.Popen([sys.executable, agent, *command], env=self.env, cwd=self.home, stdin=slave, stdout=slave,
                                 stderr=subprocess.PIPE, start_new_session=True)
         os.close(slave)
         self.seen = ""
