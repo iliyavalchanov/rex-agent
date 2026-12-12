@@ -281,6 +281,11 @@ def gather():
 
 
 def panes(views=None):
+    LAST["panes"], LAST["windows"] = layout_of(views)
+    return LAST["panes"]
+
+
+def layout_of(views=None):
     out, windows = [], []
     if views is None:
         views = [rex_json("session", "inspect", s["session_id"], "--json", check=False)
@@ -325,8 +330,7 @@ def panes(views=None):
                         "rect": rect,
                         "tiled": layer.get("kind") == "tiled",
                     })
-    LAST["panes"], LAST["windows"] = out, windows
-    return out
+    return out, windows
 
 
 def block_call(pane, method):
@@ -1572,8 +1576,8 @@ BOXED = 14
 BOX_WIDTH = 100
 
 
-def window_cells(sessions=None):
-    sized = [p for p in LAST["panes"] if p.get("rect") and (not sessions or p["session_id"] in sessions)]
+def window_cells(found):
+    sized = [p for p in found if p.get("rect")]
     with ThreadPoolExecutor(max_workers=12) as pool:
         sizes = list(pool.map(lambda p: block_call(p, "size"), sized))
     cells = {}
@@ -1592,23 +1596,33 @@ def dock(only=None):
 
 
 def dock_now(only):
-    rows, _ = collect()
-    windows, everything = list(LAST["windows"]), list(LAST["panes"])
-    cells = window_cells({w["session_id"] for w in windows if w["window_id"] in only} if only else None)
-    want = min(32, max(PANEL_ROWS, len(rows) + 11))
-    made = 0
+    """The number of new lists, or None when Rex does not show the asked tabs yet.
+    The layout stays out of LAST, because the refresh of a list can replace that at the same time."""
+    found = gather()
+    everything, windows = layout_of(None if found is None else [s.get("view") or {} for s in found])
+    if only:
+        cells = window_cells([p for p in everything if p["window_id"] in only])
+        sessions = {w["session_id"] for w in windows if w["window_id"] in only}
+        if sessions - set(cells):
+            cells = window_cells([p for p in everything if p["session_id"] in sessions])
+    else:
+        cells = window_cells(everything)
+    want, made, seen = None, 0, False
     for w in windows:
         if only and w["window_id"] not in only:
             continue
         if set(BAR_LABELS) & set(w["labels"]):
+            seen = True
             continue
         tiled = [p for p in everything if p["window_id"] == w["window_id"] and p["tiled"] and p.get("rect")]
         if not tiled:
             continue
+        seen = True
         anchor = min(tiled, key=lambda p: (-round(p["rect"][0] + p["rect"][2], 3), p["rect"][1]))
         cols, total = cells.get(w["session_id"], (210, 56))
         pane_cols, pane_rows = cols * anchor["rect"][2], total * anchor["rect"][3]
         if pane_cols <= PANEL_COLS * 1.5:
+            want = want or min(32, max(PANEL_ROWS, len(collect()[0]) + 11))
             split = {"direction": "vertical", "side": "before", "ratio": min(0.6, (want + 0.6) / max(pane_rows, 1))}
         else:
             split = {"direction": "horizontal", "side": "after", "ratio": max(0.3, 1 - (PANEL_COLS + 1) / pane_cols)}
@@ -1620,7 +1634,7 @@ def dock_now(only):
         })
         rex("api", "call", "-s", w["session_id"], "session.new_split", json.dumps(split))
         made += 1
-    return made
+    return made if seen or not only else None
 
 
 def pane_of(block):
@@ -1801,17 +1815,19 @@ def cmd_ui(args):
             timer.start()
 
     def follow(window_id):
-        time.sleep(1.2)
         folder = os.path.join(tempfile.gettempdir(), "sessions-bar")
         try:
             os.makedirs(folder, exist_ok=True)
             os.close(os.open(os.path.join(folder, window_id.replace(":", "_")), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
         except OSError:
             return
-        try:
-            dock({window_id})
-        except Exception:
-            pass
+        for _ in range(10):
+            try:
+                if dock({window_id}) is not None:
+                    return
+            except Exception:
+                pass
+            time.sleep(0.2)
 
     def catch_up(old):
         """The old leading list closed with its tab, so no list heard that this tab closed."""
@@ -2052,13 +2068,13 @@ def cmd_ui(args):
         return tab
 
     def settle(tab):
+        redraw.set()
         try:
             fit()
         except Exception:
             pass
         if docked and tab and tab["blocks"] <= 1:
             stop.set()
-        redraw.set()
 
     def refresher():
         seen, heard, alone, old = None, time.time(), 0, None
@@ -2071,6 +2087,9 @@ def cmd_ui(args):
                     for kept, name in ((owned, "owned"), (settled, "settled")):
                         kept.clear()
                         kept.update(shot.get(name) or {})
+                    if not state["loaded"]:
+                        show(shot.get("rows"), shot.get("problem") or "", shot.get("panes") or [], shot.get("windows") or [])
+                        redraw.set()
                 if dirty.is_set() or (now - heard > 90 and now - alone > 30):
                     dirty.clear()
                     alone = now
@@ -2509,7 +2528,7 @@ def cmd_ui(args):
                 redraw.clear()
                 draw()
                 last = time.time()
-            ready, _, _ = select.select([fd], [], [], 0.2)
+            ready, _, _ = select.select([fd], [], [], 0.2 if state["loaded"] else 0.02)
             if ready:
                 handle(decoder.decode(os.read(fd, 4096)))
     except KeyboardInterrupt:

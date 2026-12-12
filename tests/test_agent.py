@@ -324,6 +324,15 @@ class Tab(World):
             proc.communicate(timeout=60)
         self.assertEqual(len(self.lists("w1")), 1)
 
+    def test_dock_tells_a_tab_that_rex_does_not_show_yet_from_a_tab_with_a_list(self):
+        self.world(1)
+        code = ("import importlib.machinery as m, importlib.util as u, sys; sys.dont_write_bytecode = True; "
+                "l = m.SourceFileLoader('agent', %r); a = u.module_from_spec(u.spec_from_loader('agent', l)); l.exec_module(a); "
+                "print(a.dock({'w9'}), a.dock({'w1'}), a.dock({'w1'}))" % AGENT)
+        out = subprocess.run([sys.executable, "-c", code], env=self.env, cwd=self.home, capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.strip(), "None 1 0", out.stderr)
+        self.assertEqual(len(self.lists("w1")), 1)
+
     def test_undock_closes_the_list_of_one_tab(self):
         self.world(2)
         self.run_agent("dock")
