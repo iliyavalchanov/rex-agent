@@ -29,7 +29,7 @@ def view():
 
 def info(p):
     return {"process": {"foreground": {"pid": p["pid"], "name": p["runs"], "argv0": p["runs"], "cwd": p["dir"]}}, "title": {"title": p["title"]},
-            "program_status": {"records": [{"state": p["state"], "kind": p.get("kind")}] if p["runs"] in ("claude", "codex") else []}}
+            "program_status": {"records": [{"state": p["state"], "kind": p.get("kind")}] if p["runs"] in ("claude", "codex") and p["state"] else []}}
 
 out = {}
 if args[0] == "events":

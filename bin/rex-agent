@@ -58,6 +58,8 @@ NAMES = os.path.join(STATE_DIR, "names.json")
 START_LOCK = os.path.join(STATE_DIR, "start.lock")
 DOCK_LOCK = os.path.join(STATE_DIR, "dock.lock")
 BRIEFS = os.path.join(STATE_DIR, "briefs")
+INPUT_AGENT = os.path.join(STATE_DIR, "input-agent")
+ROW_OFF = os.path.join(STATE_DIR, "row-off")
 BRIEF_AGE = 30 * 86400
 NEW_OFF = os.path.join(STATE_DIR, "new-tab-off")
 NEW_DIR = os.path.join(STATE_DIR, "new-tab-dir")
@@ -134,7 +136,8 @@ def rex(*args, check=True, stdin=None):
             raise RexError("rex %s: %s" % (" ".join(args[:2]), e))
         return ""
     if check and r.returncode != 0:
-        raise RexError("rex %s: %s" % (" ".join(args[:2]), r.stderr.strip()))
+        blocked = " The sandbox of Codex blocks rex-agent. Ask to run it outside the sandbox." if "operation not permitted" in r.stderr else ""
+        raise RexError("rex %s: %s%s" % (" ".join(args[:2]), r.stderr.strip(), blocked))
     return r.stdout
 
 
@@ -632,6 +635,14 @@ def codex_pid(fg, records):
     return None
 
 
+SIGN_IN = re.compile(r"Sign in with (?:ChatGPT|Device Code)|Finish signing in")
+
+
+def signs_in(pane):
+    """Codex reports no state while it waits for a login, so only its screen tells."""
+    return bool(SIGN_IN.search(rex("capture", "-s", pane["session_id"], "-b", pane["block_id"], check=False)))
+
+
 def codex_topic(title, cwd):
     """Codex puts a spinner or a call for action before the name of the session, and the folder after it."""
     title = re.sub(r"^\[ . \] Action Required(?: \| |$)", "", title)
@@ -786,6 +797,8 @@ def collect(with_detail=False):
             state, kind, msg = root.get("state", "unknown"), None, root.get("msg")
         else:
             state, kind, msg = {"busy": "working", "idle": "idle"}.get(entry.get("status"), "unknown"), None, None
+        if codex and not records and signs_in(p):
+            state, kind = "needs you", "auth"
         told = root or (blocked[0] if blocked else None)
         since = parse_time(told.get("updated_at")) if told else None
         if since is None and entry.get("statusUpdatedAt"):
@@ -1615,6 +1628,26 @@ def window_cells(found):
     return cells
 
 
+CELLS = (210, 56)
+
+
+def narrow(rect, cells):
+    return cells[0] * rect[2] <= PANEL_COLS * 1.5
+
+
+def list_split(rect, cells, count, above=False):
+    """Where the list goes in the space of a pane: on its right, or above it when the pane is narrow."""
+    pane_cols, pane_rows = cells[0] * rect[2], cells[1] * rect[3]
+    if above or narrow(rect, cells):
+        want = min(32, max(PANEL_ROWS, count + 11))
+        return {"direction": "vertical", "side": "before", "ratio": round(min(0.6, (want + 0.6) / max(pane_rows, 1)), 4)}
+    return {"direction": "horizontal", "side": "after", "ratio": round(max(0.3, 1 - (PANEL_COLS + 1) / pane_cols), 4)}
+
+
+def top_right(tiled):
+    return min(tiled, key=lambda p: (-round(p["rect"][0] + p["rect"][2], 3), p["rect"][1]))
+
+
 def dock(only=None):
     with locked(DOCK_LOCK):
         return dock_now(only)
@@ -1632,7 +1665,7 @@ def dock_now(only):
             cells = window_cells([p for p in everything if p["session_id"] in sessions])
     else:
         cells = window_cells(everything)
-    want, made, seen = None, 0, False
+    count, made, seen = None, 0, False
     for w in windows:
         if only and w["window_id"] not in only:
             continue
@@ -1643,15 +1676,10 @@ def dock_now(only):
         if not tiled:
             continue
         seen = True
-        anchor = min(tiled, key=lambda p: (-round(p["rect"][0] + p["rect"][2], 3), p["rect"][1]))
-        cols, total = cells.get(w["session_id"], (210, 56))
-        pane_cols, pane_rows = cols * anchor["rect"][2], total * anchor["rect"][3]
-        if pane_cols <= PANEL_COLS * 1.5:
-            want = want or min(32, max(PANEL_ROWS, len(collect()[0]) + 11))
-            split = {"direction": "vertical", "side": "before", "ratio": min(0.6, (want + 0.6) / max(pane_rows, 1))}
-        else:
-            split = {"direction": "horizontal", "side": "after", "ratio": max(0.3, 1 - (PANEL_COLS + 1) / pane_cols)}
-        split["ratio"] = round(split["ratio"], 4)
+        anchor, room = top_right(tiled), cells.get(w["session_id"], CELLS)
+        if count is None and narrow(anchor["rect"], room):
+            count = len(collect()[0])
+        split = list_split(anchor["rect"], room, count or 0)
         split.update({
             "anchor_id": anchor["block_id"], "focus": False,
             "layout": {"block": {"flavor": TERMINAL + ".shell", "label": BAR_LABEL,
@@ -1660,6 +1688,51 @@ def dock_now(only):
         rex("api", "call", "-s", w["session_id"], "session.new_split", json.dumps(split))
         made += 1
     return made if seen or not only else None
+
+
+def fresh(row):
+    """A Codex session before its first message: it rests, and its title has no topic yet."""
+    return bool(row["agent"] == "codex" and row["state"] == "idle" and not row["topic"] and row["rex"] and row["rex"]["tiled"])
+
+
+def put_list(bar, count, above=None):
+    """Move the list of a tab above a pane, or back to its place at the top right. The list keeps running."""
+    tiled = [p for p in LAST["panes"] if p["window_id"] == bar["window_id"] and p["tiled"] and p.get("rect") and p["block_id"] != bar["block_id"]]
+    if not tiled:
+        return
+    anchor = next((p for p in tiled if p["block_id"] == above), None) or top_right(tiled)
+    cells = window_cells([p for p in LAST["panes"] if p["session_id"] == bar["session_id"]]).get(bar["session_id"], CELLS)
+    split = list_split([0, 0, 1, 1] if len(tiled) == 1 else anchor["rect"], cells, count, bool(above))
+    rex("api", "call", "-s", bar["session_id"], "session.move_block",
+        json.dumps(dict(split, block_id=bar["block_id"], anchor_block_id=anchor["block_id"])))
+
+
+def lift_lists(rows, lifted, least=1.5):
+    """Codex cannot draw the list itself. So before the first message the list stands above Codex, and then it moves back.
+    Returns True when a session is too new to tell, because one with a prompt of its own rests for a moment too."""
+    again, now = False, time.time()
+    bars = {p["window_id"]: p for p in LAST["panes"] if p["pane_label"] in BAR_LABELS and p["tiled"]}
+    there = {}
+    for r in rows:
+        if r["rex"]:
+            there.setdefault(r["rex"]["window_id"], []).append(r)
+    new = {here[0]["rex"]["block_id"]: here[0] for here in there.values() if len(here) == 1 and fresh(here[0])}
+    waits = {r["rex"]["block_id"] for r in rows if r["rex"] and fresh(r)}
+    off = os.path.exists(ROW_OFF)
+    for block in [b for b in lifted if b not in waits or off]:
+        bar = bars.get(lifted.pop(block))
+        if bar:
+            put_list(bar, len(rows))
+    for block, r in new.items():
+        bar = bars.get(r["rex"]["window_id"])
+        if off or block in lifted or not bar:
+            continue
+        if now - (r["since"] or 0) < least:
+            again = True
+            continue
+        lifted[block] = bar["window_id"]
+        put_list(bar, len(rows), block)
+    return again
 
 
 def pane_of(block):
@@ -1758,7 +1831,7 @@ def cmd_new(args):
 Decide this before you start on the first message. If it names one of the projects below, or its work is clearly on the files of one of them, run `rex-agent hand NAME` as your only action. A Codex session in the folder of that project then takes the message, word for word, and this session closes. If the message is about the other sessions, about no project or about more than one project, or you are not sure, do the work here.
 
 %s""" % "\n".join("- %s: %s" % (name, tilde(known[name])) for name in sorted(known))
-        command = ["codex", "--profile", codex_profile(brief_text(FROM_TAB, rows=rows) + handing)]
+        command = ["codex", "--profile", codex_profile(brief_text(FROM_TAB, rows=rows, agent=agent) + handing)]
     else:
         command = ["claude", "--append-system-prompt-file", brief(FROM_TAB, rows=rows)]
     os.execv(shutil.which(agent) or os.path.join(HOME, ".local", "bin", agent), command)
@@ -1992,13 +2065,14 @@ def cmd_ui(args):
     dirty, redraw, stop = threading.Event(), threading.Event(), threading.Event()
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
-             "help": False, "foot": 0, "typing": False, "text": "", "at": 0, "said": "", "input": (), "pasting": False, "room": 60,
+             "help": False, "foot": 0, "typing": False, "text": "", "at": 0, "said": "", "input": (), "pasting": False, "room": 60, "agent": input_agent(),
              "button": None, "updating": False}
     try:
         state["text"], state["at"], state["typing"] = json.loads(os.environ.pop(DRAFT, ""))
     except ValueError:
         pass
-    listeners, owned, settled, worked, tabs = {}, {}, {}, {}, {}
+    listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
+    agents = [a for a in AGENTS if installed(a)]
     server, ended, hosted = "server", set(), set()
     lead = {"fd": None}
     usage = {"busy": time.time(), "running": False, "pids": set(), "closed": False, "copy": None}
@@ -2006,7 +2080,7 @@ def cmd_ui(args):
     me = os.environ.get("REX_BLOCK")
     docked = getattr(args, "docked", False)
 
-    fitted, started = {"done": False}, {"file": None, "key": 0}
+    fitted, started = {"done": False, "lifted": False}, {"file": None, "key": 0}
 
     def row_key(r):
         return r["rex"]["block_id"] if r["rex"] else "pid:%s" % r["pid"]
@@ -2252,7 +2326,7 @@ def cmd_ui(args):
         try:
             with open(SHARED + ".tmp", "w") as f:
                 json.dump({"rows": rows, "problem": problem, "panes": LAST["panes"], "windows": LAST["windows"],
-                           "owned": owned, "settled": settled, "lead": me}, f)
+                           "owned": owned, "settled": settled, "lifted": lifted, "lead": me}, f)
             os.replace(SHARED + ".tmp", SHARED + ".json")
         except (OSError, TypeError, ValueError):
             pass
@@ -2378,6 +2452,9 @@ def cmd_ui(args):
 
     def settle(tab):
         redraw.set()
+        high = state["window"] in list(lifted.values())
+        if high != fitted["lifted"]:
+            fitted.update(done=False, lifted=high)
         try:
             fit()
         except Exception:
@@ -2393,7 +2470,7 @@ def cmd_ui(args):
                 now = time.time()
                 if shot:
                     heard, old = now, shot
-                    for kept, name in ((owned, "owned"), (settled, "settled")):
+                    for kept, name in ((owned, "owned"), (settled, "settled"), (lifted, "lifted")):
                         kept.clear()
                         kept.update(shot.get(name) or {})
                     if not state["loaded"]:
@@ -2428,6 +2505,13 @@ def cmd_ui(args):
                     pass
                 try:
                     follow_labels(rows, owned)
+                except Exception:
+                    pass
+                try:
+                    if lift_lists(rows, lifted):
+                        timer = threading.Timer(1.5, dirty.set)
+                        timer.daemon = True
+                        timer.start()
                 except Exception:
                     pass
                 try:
@@ -2586,7 +2670,8 @@ def cmd_ui(args):
                 entry = ["\033[7m%s\033[0;2m%s\033[0m" % (hint[0], hint[1:]) if typing else hint]
             edge = "36" if typing else "0"
             if boxed:
-                out.append("\033[%d;2H\033[%sm╭%s╮\033[0m" % (y, edge, "─" * (wide - 2)))
+                name = " %s " % TITLES[state["agent"]] if len(agents) > 1 and wide > 20 else ""
+                out.append("\033[%d;2H\033[%sm╭─%s%s╮\033[0m" % (y, edge, name, "─" * (wide - 3 - len(name))))
                 y += 1
             for n, line in enumerate(entry):
                 mark = " " if n else "\033[1m›\033[0m"
@@ -2601,7 +2686,7 @@ def cmd_ui(args):
         if usage_line:
             out.append("\033[%d;1H %s\033[K" % (last - 1, usage_line))
         if problem or not compact:
-            footer = problem or ("Enter opens a new tab · Esc leave" if typing else note or ("s close" if shortcuts else "s shortcuts"))
+            footer = problem or (entering() if typing else note or ("s close" if shortcuts else "s shortcuts"))
             out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (last, "31" if problem else "2", clip(footer, max(10, cols - 2))))
         button = None
         if tag:
@@ -2618,6 +2703,12 @@ def cmd_ui(args):
         sys.stdout.write("".join(out))
         sys.stdout.flush()
 
+    def entering():
+        if len(agents) < 2:
+            return "Enter opens a new tab · Esc leave"
+        other = next(a for a in agents if a != state["agent"])
+        return "Enter opens %s in a new tab · Tab %s · Esc leave" % (TITLES[state["agent"]], TITLES[other])
+
     def ask(text):
         """Open a new session with this text. The text comes back to the input when no session opened."""
         with lock:
@@ -2627,7 +2718,7 @@ def cmd_ui(args):
 
         def run():
             try:
-                done = subprocess.run([sys.executable, os.path.abspath(__file__), "ask", "--dir", folder, "-"], input=text,
+                done = subprocess.run([sys.executable, os.path.abspath(__file__), "ask", "--agent", state["agent"], "--dir", folder, "-"], input=text,
                                       capture_output=True, text=True, start_new_session=True)
                 note, failed = " ".join((done.stderr if done.returncode else done.stdout).split()), done.returncode
             except OSError as e:
@@ -2645,6 +2736,15 @@ def cmd_ui(args):
         if token in ("\r", "\n") and not state["pasting"]:
             if state["text"].strip() and not DEMO:
                 ask(state["text"].strip())
+            redraw.set()
+            return
+        if token == "\t" and not state["pasting"]:
+            if len(agents) > 1:
+                state["agent"] = next(a for a in agents if a != state["agent"])
+                try:
+                    save(INPUT_AGENT, state["agent"])
+                except OSError:
+                    pass
             redraw.set()
             return
         with lock:
@@ -2745,14 +2845,14 @@ def cmd_ui(args):
                             state["help"] = not state["help"]
                         redraw.set()
                         if y in state["input"]:
-                            state["typing"], state["help"] = True, False
+                            state["typing"], state["help"], state["agent"] = True, False, input_agent()
                     if button and y == button[0] and button[1] <= x <= button[2]:
                         update()
                     if key:
                         go(key)
             elif token == INPUT_KEY or (token == "/" and not state["typing"]):
                 with lock:
-                    state["typing"], state["note"] = True, ""
+                    state["typing"], state["note"], state["agent"] = True, "", input_agent()
                 redraw.set()
             elif token in ("\x1b[200~", "\x1b[201~"):
                 state["pasting"] = token == "\x1b[200~"
@@ -2833,8 +2933,11 @@ def cmd_ui(args):
             if time.time() - looked > 60:
                 looked = time.time()
                 look_for_release()
-            projects = project_view()
+            projects, chosen = project_view(), load(INPUT_AGENT, None)
             with lock:
+                if chosen in agents and chosen != state["agent"] and not state["typing"]:
+                    state["agent"] = chosen
+                    redraw.set()
                 if projects != state["projects"]:
                     state["projects"] = projects
                     redraw.set()
@@ -2875,6 +2978,7 @@ SHORTCUTS = (
     ("Enter", "go to the selected agent"),
     ("1-9", "go to the agent with that number"),
     ("/", "write a message that opens a new session"),
+    ("Tab", "in a message: Claude Code or Codex"),
     ("i", "make the selected agent idle"),
     ("g", "show or hide project names"),
     ("r", "refresh"),
@@ -2917,6 +3021,11 @@ rex-agent history --resume ID "prompt"    open an earlier session again in a new
 - The state below is from %s. Run `rex-agent --json --detail` for the state now."""
 
 
+BRIEF_FILE = "Before you answer the first message, read the file %s. It describes the user's other agent sessions and how to reach them."
+BRIEF_SANDBOX = """
+- `rex-agent` talks to the Rex app, and the sandbox of Codex blocks that. When a command fails for this reason, ask to run it outside the sandbox."""
+
+
 def load(path, default):
     try:
         with open(path) as f:
@@ -2955,7 +3064,7 @@ def waiting():
 
 def launch(item, rows):
     agent = item.get("agent") or "claude"
-    command = [agent]
+    command, prompt = [agent], item.get("prompt")
     if item.get("resume"):
         command += ["--resume", item["resume"]]
     if item.get("name") and agent == "claude":
@@ -2963,9 +3072,15 @@ def launch(item, rows):
     if item.get("model"):
         command += ["--model", item["model"]]
     if item.get("ask"):
-        command += ["--append-system-prompt-file", brief()]
-    if item.get("prompt"):
-        command += ["--", item["prompt"]]
+        path = brief(agent=agent)
+        if agent == "claude":
+            command += ["--append-system-prompt-file", path]
+        elif own_instructions():
+            prompt = "%s\n\n(%s)" % (prompt, BRIEF_FILE % path)
+        else:
+            command += ["-c", "developer_instructions=" + json.dumps(BRIEF_FILE % path, ensure_ascii=False)]
+    if prompt:
+        command += ["--", prompt]
     place = ["--cwd", item["dir"], "--interactive", "--focus=false", "--json", "--"] + command
     beside = next((r["rex"] for r in rows if r["rex"] and item.get("beside") in (r["name"], r["rex"]["block_id"])), None)
     if beside:
@@ -2981,6 +3096,22 @@ def launch(item, rows):
     if item.get("name") and agent == "codex":
         save(NAMES, dict(load(NAMES, {}), **{block: item["name"]}))
     return block
+
+
+def own_instructions():
+    """Codex takes one text of developer instructions. The one from the user's own settings must stay."""
+    try:
+        with open(os.path.join(CODEX_HOME, "config.toml"), encoding="utf-8") as f:
+            return bool(re.search(r"^\s*developer_instructions\s*=", f.read(), re.M))
+    except (OSError, ValueError):
+        return False
+
+
+def input_agent():
+    """The agent that a message in the input opens: the last choice of the user, when it is still on this Mac."""
+    there = [a for a in AGENTS if installed(a)] or list(AGENTS)
+    chosen = load(INPUT_AGENT, None)
+    return chosen if chosen in there else there[0]
 
 
 def installed(agent):
@@ -3044,7 +3175,7 @@ def cmd_start(args):
         if one["agent"] not in AGENTS:
             die("%s is not an agent that this can start. Use claude or codex. Nothing was started." % one["agent"], 2)
         if not installed(one["agent"]):
-            die("%s is not installed on this Mac. Nothing was started." % {"claude": "Claude Code", "codex": "Codex"}[one["agent"]], 2)
+            die("%s is not installed on this Mac. Nothing was started." % TITLES[one["agent"]], 2)
         one["dir"] = os.path.abspath(os.path.expanduser(one["dir"] or os.getcwd()))
         if not os.path.isdir(one["dir"]):
             die("%s is not a folder. Nothing was started." % one["dir"], 2)
@@ -3134,15 +3265,16 @@ def earlier(rows, every=False):
     return "\n\n## %s: date, ID, folder, title\n\n%s" % (title, "\n".join(lines)) if lines else ""
 
 
-def brief_text(opened=FROM_LIST, every=False, rows=None):
+def brief_text(opened=FROM_LIST, every=False, rows=None, agent="claude"):
     if rows is None:
         rows, _ = collect(with_detail=True)
-    return "%s\n\n%s%s\n" % (BRIEF % (opened, MAX_SESSIONS, time.strftime("%d %b %Y %H:%M")), board(rows), earlier(rows, every))
+    return "%s\n\n%s%s\n" % (BRIEF % (opened, MAX_SESSIONS, time.strftime("%d %b %Y %H:%M")) + (BRIEF_SANDBOX if agent == "codex" else ""),
+                              board(rows), earlier(rows, every))
 
 
-def brief(opened=FROM_LIST, every=False, rows=None):
+def brief(opened=FROM_LIST, every=False, rows=None, agent="claude"):
     """Write what a new session must know of the others. A file, because the arguments of a process are open to every user of the Mac."""
-    text = brief_text(opened, every, rows)
+    text = brief_text(opened, every, rows, agent)
     os.makedirs(BRIEFS, mode=0o700, exist_ok=True)
     for old in os.scandir(BRIEFS):
         if time.time() - old.stat().st_mtime > BRIEF_AGE:
@@ -3180,13 +3312,14 @@ def cmd_ask(args):
         text = "" if sys.stdin.isatty() else sys.stdin.read().strip()
     if not text:
         die("No text to send.", 2)
-    if not installed("claude"):
-        die("This needs Claude Code. Install it and log in once. The list works without it.")
+    agent = args.agent or input_agent()
+    if not installed(agent):
+        die("%s is not installed on this Mac. Install it and log in once. The list works without it." % TITLES[agent])
     folder = os.path.abspath(os.path.expanduser(args.dir or os.getcwd()))
     if not os.path.isdir(folder):
         die("%s is not a folder. Nothing was started." % folder, 2)
     home = my_rex_session()
-    item = {"ask": "%d-%d" % (os.getpid(), time.time_ns()), "agent": "claude", "dir": folder, "prompt": text, "session": home}
+    item = {"ask": "%d-%d" % (os.getpid(), time.time_ns()), "agent": agent, "dir": folder, "prompt": text, "session": home}
     begun, line, refused, failed = fill([item])
 
     def mine(items):
@@ -3253,7 +3386,7 @@ def cmd_home(args):
     agent = args.agent or ("codex" if installed("codex") and not installed("claude") else "claude")
     if not installed(agent):
         die("This needs Claude Code or Codex. Install one and log in once. The list works without them." if not args.agent
-            else "%s is not installed on this Mac." % {"claude": "Claude Code", "codex": "Codex"}[agent])
+            else "%s is not installed on this Mac." % TITLES[agent])
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         die("`rex-agent home` needs a terminal.", 2)
     os.makedirs(HISTORY, mode=0o700, exist_ok=True)
@@ -3262,7 +3395,7 @@ def cmd_home(args):
             sync_history()
         except (OSError, sqlite3.Error) as e:
             print("The newest sessions are not in the index: %s" % e, file=sys.stderr)
-    path = brief(FROM_REX, every=True)
+    path = brief(FROM_REX, every=True, agent=agent)
     command = ["claude", "--append-system-prompt-file", path]
     if agent == "codex":
         # Codex takes no file with extra instructions. It reads this one in its folder, and cuts it at 32 KB without the option.
@@ -3688,6 +3821,9 @@ ASSIGNED = re.compile(r"(?:^|[\s;&|])([A-Za-z_]\w*)=(?:\"([^\"]*)\"|'([^']*)'|([
 HOOK = {"type": "command", "command": '"$HOME/.local/bin/%s" hook 2>/dev/null || true # %s' % (NAME, NAME),
         "async": True, "timeout": 30}
 
+HOOKS = {agent: (path, {"PostToolUse": {"matcher": "Bash", "hooks": [HOOK]}})
+         for agent, path in (("claude", SETTINGS), ("codex", os.path.join(CODEX_HOME, "hooks.json")))}
+
 
 def hook_of(hook):
     command = (hook.get("command") or "").rstrip()
@@ -3706,73 +3842,105 @@ def commit_folders(command, cwd):
     return [f for f in out if os.path.isdir(f)]
 
 
-def hooked():
+def hook_places(agent):
+    """For each of our hooks in the settings of an agent: the event, the number of its group and its number in that group."""
+    path, wanted = HOOKS[agent]
     try:
-        with open(SETTINGS) as f:
-            groups = (json.load(f).get("hooks") or {}).get("PostToolUse") or []
-        return any(hook_of(h) == NAME for group in groups for h in group.get("hooks") or [])
+        with open(path) as f:
+            groups = json.load(f).get("hooks") or {}
+        return [(event, n, m) for event in wanted for n, group in enumerate(groups.get(event) or [])
+                for m, h in enumerate(group.get("hooks") or []) if hook_of(h) == NAME]
     except (OSError, ValueError, AttributeError, TypeError):
-        return False
+        return []
 
 
-def set_hook(on):
+def hooked(agent="claude"):
+    return {event for event, _, _ in hook_places(agent)} == set(HOOKS[agent][1])
+
+
+def codex_trusts():
+    """Codex runs a hook only after the user trusts it, and notes that in its config.toml."""
     try:
-        with open(SETTINGS) as f:
+        with open(os.path.join(CODEX_HOME, "config.toml"), encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, ValueError):
+        return False
+    places = hook_places("codex")
+    return bool(places) and all(
+        re.search(r"^\[hooks\.state\.\"%s\"\][^\[]*?^trusted_hash" % re.escape("%s:%s:%d:%d" % (
+            HOOKS["codex"][0], re.sub(r"(?<!^)([A-Z])", r"_\1", event).lower(), n, m)), text, re.M) for event, n, m in places)
+
+
+def set_hook(on, agent="claude"):
+    """Other hooks keep their place, because Codex ties the trust of the user to the place of a hook."""
+    path, wanted = HOOKS[agent]
+    try:
+        with open(path) as f:
             text = f.read()
     except OSError:
         text = ""
     try:
         settings = json.loads(text) if text.strip() else {}
     except ValueError:
-        die("%s is not valid JSON. Fix it, then run this again." % SETTINGS)
+        die("%s is not valid JSON. Fix it, then run this again." % path)
     if not isinstance(settings, dict):
-        die("%s does not hold a JSON object. Fix it, then run this again." % SETTINGS)
-    groups = (settings.get("hooks") or {}).get("PostToolUse") or []
-    kept = []
-    for group in groups:
-        ours = [h for h in group.get("hooks") or [] if hook_of(h)]
-        if not ours:
-            kept.append(group)
-        elif len(ours) < len(group.get("hooks") or []):
-            kept.append(dict(group, hooks=[h for h in group["hooks"] if h not in ours]))
-    if on:
-        kept.append({"matcher": "Bash", "hooks": [HOOK]})
-    if kept == groups:
+        die("%s does not hold a JSON object. Fix it, then run this again." % path)
+    hooks, changed = dict(settings.get("hooks") or {}), False
+    for event, ours in wanted.items():
+        groups, kept, there = hooks.get(event) or [], [], False
+        for group in groups:
+            own = [h for h in group.get("hooks") or [] if hook_of(h)]
+            if not own:
+                kept.append(group)
+            elif on and not there and group == ours:
+                kept.append(group)
+                there = True
+            elif len(own) < len(group.get("hooks") or []):
+                kept.append(dict(group, hooks=[h for h in group["hooks"] if h not in own]))
+        if on and not there:
+            kept.append(ours)
+        if kept == groups:
+            continue
+        changed = True
+        if kept:
+            hooks[event] = kept
+        else:
+            hooks.pop(event, None)
+    if not changed:
         return False
-    hooks = dict(settings.get("hooks") or {})
-    if kept:
-        hooks["PostToolUse"] = kept
-    else:
-        hooks.pop("PostToolUse", None)
     if hooks:
         settings["hooks"] = hooks
     else:
         settings.pop("hooks", None)
-    if text and not os.path.exists(SETTINGS + ".before-" + NAME):
-        shutil.copy2(SETTINGS, SETTINGS + ".before-" + NAME)
+    if text and not os.path.exists(path + ".before-" + NAME):
+        shutil.copy2(path, path + ".before-" + NAME)
     indent = re.search(r"\n([ \t]+)\"", text)
-    os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
-    with open(SETTINGS + ".tmp", "w") as f:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
         json.dump(settings, f, indent=indent.group(1) if indent else 2, ensure_ascii=False)
         f.write("\n")
-    os.replace(SETTINGS + ".tmp", SETTINGS)
+    os.replace(path + ".tmp", path)
     return True
 
 
 def cmd_hook(args):
     if args.install or args.remove:
-        changed = set_hook(args.install)
         os.makedirs(STATE_DIR, exist_ok=True)
         if args.remove:
             with open(HOOK_OFF, "w"):
                 pass
         elif os.path.exists(HOOK_OFF):
             os.remove(HOOK_OFF)
+        for agent in [a for a, home in (("claude", CLAUDE_HOME), ("codex", CODEX_HOME)) if os.path.isdir(home)]:
+            path, changed = HOOKS[agent][0], set_hook(args.install, agent)
+            if args.install:
+                print("Added the hook of rex-agent to %s." % path if changed else "%s already has the hook of rex-agent." % path)
+                if agent == "codex" and not codex_trusts():
+                    print("Codex asks you once to trust it, the next time that you start Codex.")
+            else:
+                print("Removed the hook of rex-agent from %s." % path if changed else "%s has no hook of rex-agent." % path)
         if args.install:
-            print("Added the commit hook to %s." % SETTINGS if changed else "%s already has the commit hook." % SETTINGS)
-            print("A Claude Code session that runs now may need a restart to get the hook.")
-        else:
-            print("Removed the commit hook from %s." % SETTINGS if changed else "%s has no commit hook." % SETTINGS)
+            print("A session that runs now may need a restart to get the hook.")
         return
     try:
         event = json.load(sys.stdin)
@@ -3825,6 +3993,13 @@ def cmd_doctor(args):
         print("ok       commit hook for the ship mark: off")
     elif claude:
         check("Claude Code runs the commit hook for the ship mark: %s" % SETTINGS, hooked(), "Run `rex-agent hook --install`.")
+    if codex and os.path.exists(HOOK_OFF) and not hooked("codex"):
+        print("ok       Codex hook: off")
+    elif codex:
+        there = hooked("codex")
+        check("Codex has the hook of rex-agent: %s" % HOOKS["codex"][0], there, "Run `rex-agent hook --install`.")
+        if there and not codex_trusts():
+            print("note     Codex does not run that hook yet. Start Codex, and trust the hook when it asks. The list works without it.")
     if os.path.exists(HISTORY_OFF):
         print("ok       session history: off")
     else:
@@ -3901,9 +4076,10 @@ def main():
     keys.add_argument("session")
     keys.add_argument("keys", nargs="+")
     keys.set_defaults(func=cmd_press)
-    ask = sub.add_parser("ask", help="open a Claude Code session that knows your other sessions, and go to it")
+    ask = sub.add_parser("ask", help="open a session that knows your other sessions, and go to it")
     ask.add_argument("text", nargs="*", help="your message; read from stdin when omitted")
     ask.add_argument("--dir", help="the folder; the current one when omitted")
+    ask.add_argument("--agent", choices=AGENTS, help="claude or codex; the last choice in the input of the list when omitted")
     ask.add_argument("--focus", metavar="BLOCK", help=argparse.SUPPRESS)
     ask.set_defaults(func=cmd_ask)
     whole = sub.add_parser("home", help="open a session here that knows every session, open and saved; the same as rex")
@@ -3942,9 +4118,9 @@ def main():
     what.add_argument("--off", action="store_true", help="stop copying; the saved sessions stay")
     what.add_argument("--sync", action="store_true", help="copy now")
     past.set_defaults(func=cmd_history)
-    hook = sub.add_parser("hook", help="note a commit for the ship mark; Claude Code runs this after each Bash command")
-    hook.add_argument("--install", action="store_true", help="add the hook to Claude Code's settings.json")
-    hook.add_argument("--remove", action="store_true", help="remove the hook from Claude Code's settings.json")
+    hook = sub.add_parser("hook", help="note a commit for the ship mark; Claude Code and Codex run this after each shell command")
+    hook.add_argument("--install", action="store_true", help="add the hook to the settings of Claude Code and Codex")
+    hook.add_argument("--remove", action="store_true", help="remove the hook from the settings of Claude Code and Codex")
     hook.set_defaults(func=cmd_hook)
     plan = sub.add_parser("limits", help="print how much of your Claude plan limits is used")
     plan.add_argument("--on", action="store_true", help="show the limits in the list")

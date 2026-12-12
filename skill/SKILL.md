@@ -20,6 +20,8 @@ allowed-tools:
 
 The user runs several agents at once, Claude Code and Codex, each in its own Rex pane. The `rex-agent` command lets this session report on all of them and act on them. It joins three sources: Rex (tab, pane, topic, live state), the Claude Code session registry (name, folder), and each session's transcript (last prompt, last reply).
 
+In Codex, the sandbox blocks `rex-agent`, because the command talks to the Rex app. Ask to run it outside the sandbox.
+
 ## Get the board
 
 ```sh
@@ -111,16 +113,17 @@ The other sessions hold the user's work and act with the user's authority.
 
 ## What the user has outside this skill
 
-- **The sessions list.** A compact live list sits in every tab: one line per session, grouped by state. A click on a line jumps to that session, also in another tab. A line at the bottom shows the plan limits; `rex-agent limits --off` hides it. Each session that is not idle starts with its project name. The `g` key in the list steps through three views: project names on the sessions that are not idle, on every session, and on none. The `i` key makes the selected session idle. When a new version is out, an Update button shows at the bottom; `rex-agent update` does the same. `rex-agent dock` adds the list to every tab that has none. `rex-agent undock` closes all of them. A new tab or a new Rex session gets its list automatically.
+- **The sessions list.** A compact live list sits in every tab: one line per session, grouped by state. A click on a line jumps to that session, also in another tab. A line at the bottom shows the plan limits; `rex-agent limits --off` hides it. Each session that is not idle starts with its project name. The `g` key in the list steps through three views: project names on the sessions that are not idle, on every session, and on none. The `i` key makes the selected session idle. When a new version is out, an Update button shows at the bottom; `rex-agent update` does the same. `rex-agent dock` adds the list to every tab that has none. `rex-agent undock` closes all of them. A new tab or a new Rex session gets its list automatically. In a new Codex session the list stands above Codex until the first message, and then it moves to the right.
 - **`rex ui`** opens the same list in the pane where the user runs it. It needs a terminal, so do not run it yourself.
 - **Plain `rex`** opens a Claude Code session, or Codex when only that is installed, in the pane where the user types it, in `~/rex-sessions`. It gets the state of all open sessions and the index of every saved one. `rex-agent home` does the same. It needs a terminal, so do not run it yourself.
-- **The input of the list**, the box under the sessions. The user presses `/` there, or Cmd+Shift+J, and writes a message. It opens a new Claude Code session in a new tab, which gets the state of all the other sessions. An instruction in this session can come from such a session. `rex-agent ask "text"` does the same from a terminal, and it moves the user's view to the new tab.
+- **The input of the list**, the box under the sessions. The user presses `/` there, or Cmd+Shift+J, and writes a message. It opens a new session in a new tab, which gets the state of all the other sessions. Tab in the input switches between Claude Code and Codex, and the list remembers the choice. An instruction in this session can come from such a session. `rex-agent ask "text"` does the same from a terminal, and it moves the user's view to the new tab.
 - **Cmd+J in Rex** opens a picker with every agent, its state and its tab.
 - **A new tab** starts a clean session of the user's agent, Claude Code or Codex, in the user's general folder. It gets the same brief about the other sessions as a session from the input of the list. A Claude Code session shows the list above its prompt before its first message; at the first message the list moves to a pane on the right. Beside Codex the list pane is there from the start. When the first message names exactly one project, a session in that project's folder takes the message and the general session closes: in Claude Code by a rule of the list, in Codex because the brief tells the session to run `rex-agent hand NAME`. `rex-agent new --off` turns the new-tab session off. Outside that case, run `rex-agent new` or `rex-agent hand` only when the user asks for it.
 
 ## When something is off
 
 - Run `rex-agent doctor`. It checks Rex, the config line, and the session folder, and says what to fix.
+- A Codex session that stays on its login screen shows `needs you` with the kind `auth`. Only the user can log in.
 - A session shows `outside Rex`: it runs in another terminal. You can report on it, but not jump, type or close.
 - State looks wrong: Rex takes the state from what the agent reports to the terminal. Codex does this from version 0.163 on. `rex-agent show NAME` gives the truth on screen.
 - No 🚢 on a session with a commit that is not pushed: Codex sessions never have the mark. For Claude Code, the mark comes from a hook that Claude Code runs after each Bash command. A session that started before the hook was installed has none. `rex-agent doctor` says whether the hook is installed.

@@ -156,7 +156,81 @@ class Codex(World):
         os.remove(os.path.join(self.home, "tools", "claude"))
         self.run_agent("start", "go")
         self.assertEqual(self.claudes()[0]["command"], ["codex", "--", "go"])
-        self.assertIn("needs Claude Code", self.run_agent("ask", "hello", code=1))
+        self.run_agent("ask", "hello")
+        self.assertEqual(self.claudes()[1]["command"][0], "codex")
+
+    def test_the_login_screen_needs_you(self):
+        self.codex(state="", title="")
+        self.assertEqual((self.row()["state"], self.row()["kind"]), ("unknown", None))
+        world = self.get()
+        world["screen"] = "Welcome to Codex\n> 1. Sign in with ChatGPT"
+        self.put(world)
+        self.assertEqual((self.row()["state"], self.row()["kind"]), ("needs you", "auth"))
+
+    def test_hook_keeps_the_place_of_the_others(self):
+        path = os.path.join(self.home, ".codex", "hooks.json")
+        os.makedirs(os.path.dirname(path))
+        mine = {"hooks": [{"type": "command", "command": "echo mine"}]}
+        with open(path, "w") as f:
+            json.dump({"hooks": {"PostToolUse": [mine], "Stop": [mine]}}, f)
+
+        def hooks():
+            with open(path) as f:
+                return json.load(f)["hooks"]
+
+        self.assertIn("asks you once to trust", self.run_agent("hook", "--install"))
+        there = hooks()
+        self.assertEqual((there["PostToolUse"][0], there["Stop"], len(there["PostToolUse"])), (mine, [mine], 2))
+        there["PostToolUse"].append(mine)
+        with open(path, "w") as f:
+            json.dump({"hooks": there}, f)
+        self.assertIn("already has", self.run_agent("hook", "--install"))
+        self.assertEqual(hooks(), there)
+        self.assertIn("does not run that hook yet", self.run_agent("doctor", code=1))
+        with open(os.path.join(self.home, ".codex", "config.toml"), "w") as f:
+            f.write('[hooks.state."%s:post_tool_use:1:0"]\nenabled = true\ntrusted_hash = "x"\n' % path)
+        self.assertNotIn("does not run that hook yet", self.run_agent("doctor", code=1))
+        self.run_agent("hook", "--remove")
+        self.assertEqual(hooks(), {"PostToolUse": [mine, mine], "Stop": [mine]})
+
+
+class AboveCodex(unittest.TestCase):
+    def setUp(self):
+        loader = importlib.machinery.SourceFileLoader("rex_agent_above", AGENT)
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        self.agent = importlib.util.module_from_spec(spec)
+        sys.dont_write_bytecode = True
+        loader.exec_module(self.agent)
+        self.agent.ROW_OFF = "/no/such/file"
+        self.moves = []
+        self.agent.rex = lambda *args, **more: self.moves.append(json.loads(args[-1]))
+        self.agent.window_cells = lambda sessions: {"s1": (200, 60)}
+        self.agent.LAST["panes"] = [self.pane("b1", "shell", [0, 0, 0.6, 1]), self.pane("bar", "rex-agent", [0.6, 0, 0.4, 1])]
+
+    def pane(self, block, label, rect):
+        return {"block_id": block, "pane_label": label, "rect": rect, "tiled": True, "window_id": "w1", "session_id": "s1"}
+
+    def row(self, **more):
+        return dict({"agent": "codex", "state": "idle", "topic": "", "since": time.time() - 9, "rex": self.agent.LAST["panes"][0]}, **more)
+
+    def test_the_list_goes_up_and_comes_back(self):
+        lifted = {}
+        for _ in range(2):
+            self.assertFalse(self.agent.lift_lists([self.row()], lifted))
+        self.assertEqual(lifted, {"b1": "w1"})
+        self.assertEqual([(m["block_id"], m["anchor_block_id"], m["direction"], m["side"]) for m in self.moves], [("bar", "b1", "vertical", "before")])
+        for _ in range(2):
+            self.agent.lift_lists([self.row(state="working", topic="Fix it")], lifted)
+        self.assertEqual(lifted, {})
+        self.assertEqual([(m["direction"], m["side"]) for m in self.moves[1:]], [("horizontal", "after")])
+
+    def test_the_list_stays(self):
+        for rows in ([self.row(agent="claude")], [self.row(topic="Fix it")], [self.row(state="done")], [self.row(), self.row(agent="claude")]):
+            self.assertFalse(self.agent.lift_lists(rows, {}))
+        self.assertTrue(self.agent.lift_lists([self.row(since=time.time())], {}))
+        self.agent.ROW_OFF = AGENT
+        self.agent.lift_lists([self.row()], {})
+        self.assertEqual(self.moves, [])
 
 
 class NothingLeft(unittest.TestCase):
@@ -580,6 +654,33 @@ class Ask(World):
         self.assertIn("is not a folder", self.run_agent("ask", "--dir", "/no/such", "x", code=2))
         self.assertEqual(self.claudes(), [])
 
+    def test_codex_reads_the_same_summary(self):
+        self.world(1)
+        self.run_agent("ask", "--agent", "codex", "how is it")
+        command = self.claudes()[-1]["command"]
+        self.assertEqual((command[:2], command[3:]), (["codex", "-c"], ["--", "how is it"]))
+        with open(re.search(r"file (\S+\.md)\.", command[2]).group(1)) as f:
+            brief = f.read()
+        self.assertIn("topic 1.", brief)
+        self.assertIn("sandbox", brief)
+
+    def test_developer_instructions_of_the_user_stay(self):
+        os.makedirs(os.path.join(self.home, ".codex"))
+        with open(os.path.join(self.home, ".codex", "config.toml"), "w") as f:
+            f.write('developer_instructions = "be short"\n')
+        self.run_agent("ask", "--agent", "codex", "how is it")
+        command = self.claudes()[-1]["command"]
+        self.assertEqual(command[:2], ["codex", "--"])
+        self.assertTrue(command[2].startswith("how is it\n\n(Before"))
+
+    def test_the_last_choice_of_the_input_counts(self):
+        os.makedirs(os.path.dirname(self.cache("x")), exist_ok=True)
+        with open(self.cache("input-agent"), "w") as f:
+            f.write('"codex"')
+        self.run_agent("ask", "one")
+        self.run_agent("ask", "--agent", "claude", "two")
+        self.assertEqual([p["command"][0] for p in self.claudes()], ["codex", "claude"])
+
     def test_old_briefs_go(self):
         self.run_agent("ask", "one")
         old = self.claudes()[0]["command"][2]
@@ -688,7 +789,7 @@ mv "$HOME/next" %s
             f.write("def broken(\n")
         time.sleep(1)
         os.write(master, b"/")
-        self.wait_for(master, "Enter opens a new tab")
+        self.wait_for(master, "Enter opens Claude Code in a new tab")
 
     def played(self):
         try:
@@ -778,7 +879,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 2.")
         self.assertIn("tell your agents what to do", self.seen)
         os.write(master, b"/")
-        self.wait_for(master, "Enter opens a new tab")
+        self.wait_for(master, "Enter opens Claude Code in a new tab")
         self.seen = ""
         os.write(master, "qирж 1\x7f2\r".encode())
         self.wait_for(master, "new 3")
@@ -812,8 +913,9 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 2.")
         os.write(master, b"/")
         self.wait_for(master, "Enter opens a new tab")
+        os.remove(os.path.join(self.home, "tools", "codex"))
         os.write(master, b"hello\r")
-        self.wait_for(master, "needs Claude Code")
+        self.wait_for(master, "Codex is not installed")
         self.wait_for(master, "hello\x1b[K")
         world["panes"][2]["title"] = "another topic"
         self.put(world)
@@ -821,6 +923,21 @@ mv "$HOME/next" %s
         time.sleep(0.5)
         os.write(master, b"r")
         self.wait_for(master, "another topic")
+
+
+    def test_tab_switches_the_agent_and_the_list_remembers_it(self):
+        self.world(2)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        self.wait_for(master, "╭─ Claude Code ─")
+        os.write(master, b"/\t")
+        self.wait_for(master, "╭─ Codex ─")
+        self.wait_for(master, "Enter opens Codex in a new tab")
+        os.write(master, b"hello\r")
+        self.wait_for(master, "new 3")
+        self.assertEqual(self.claudes()[-1]["command"][0], "codex")
+        with open(self.cache("input-agent")) as f:
+            self.assertEqual(json.load(f), "codex")
 
     def test_a_list_reads_the_rows_of_an_older_list(self):
         import fcntl
@@ -909,9 +1026,9 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 2.")
         self.wait_for(master, "\033[6;2H\033[0m╭")
         self.assertIn("\033[7;2H\033[0m│\033[0m \033[1m›\033[0m tell your agents what to do", self.seen)
-        self.assertNotIn("Enter opens a new tab", self.seen)
+        self.assertNotIn("Enter opens", self.seen)
         os.write(master, b"\033[<0;30;8M")
-        self.wait_for(master, "Enter opens a new tab")
+        self.wait_for(master, "Enter opens Claude Code in a new tab")
 
     def test_s_shows_the_shortcuts_and_goes_back(self):
         self.world(2)

@@ -87,6 +87,28 @@ class Install(unittest.TestCase):
         self.assertTrue(os.path.isdir(self.path(".cache/rex-agent")))
         self.assertEqual(self.hooks(), ['"$HOME/.local/bin/rex-agent" hook 2>/dev/null || true # rex-agent'])
 
+    def test_codex_gets_the_skill_and_the_hooks(self):
+        os.makedirs(self.path(".codex"))
+        self.assertIn("asks you once to trust it", self.script("install.sh"))
+        self.assertTrue(os.path.isfile(self.path(".agents/skills/rex-agent/SKILL.md")))
+        self.assertEqual(set(json.loads(self.read(".codex/hooks.json"))["hooks"]), {"PostToolUse"})
+        self.script("uninstall.sh")
+        self.assertFalse(os.path.exists(self.path(".agents/skills/rex-agent")))
+        self.assertEqual(json.loads(self.read(".codex/hooks.json")), {})
+
+    def test_nothing_for_codex_without_codex(self):
+        self.script("install.sh")
+        self.assertFalse(os.path.exists(self.path(".agents")))
+        self.assertFalse(os.path.exists(self.path(".codex")))
+
+    def test_no_list_above_the_prompt_stays_off(self):
+        self.env["REX_AGENT_ROW"] = "0"
+        self.script("install.sh")
+        del self.env["REX_AGENT_ROW"]
+        self.script("install.sh")
+        self.assertTrue(os.path.exists(self.path(".cache/rex-agent/row-off")))
+        self.assertFalse(os.path.exists(self.path(".claude/skills/rex-agent/hooks")))
+
     def test_no_sound_when_the_user_says_so(self):
         self.env["REX_AGENT_SOUND"] = "0"
         self.script("install.sh")

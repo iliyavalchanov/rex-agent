@@ -19,6 +19,8 @@ CONFIG="${REX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua}"
 LOADS="rex-agent/rex/rex-agent.lua"
 OLD_LOADS="$OLD/rex/claude-sessions.lua"
 CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
+CODEX_SKILL="$HOME/.agents/skills/rex-agent"
 BUNDLED_REX="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
 
 say() { printf '%s\n' "$*"; }
@@ -155,13 +157,21 @@ fi
 "$REX" config reload >/dev/null 2>&1 || say "Rex did not reload its config. Run 'rex config reload' in a Rex pane."
 
 SKILL=""
-if [ -d "$CLAUDE_HOME" ] && ! off skill "${REX_AGENT_SKILL:-${REX_CLAUDE_SESSIONS_SKILL:-}}"; then
+CODEX=""
+ROW=1
+if off row "${REX_AGENT_ROW:-}"; then ROW=0; fi
+if ! off skill "${REX_AGENT_SKILL:-${REX_CLAUDE_SESSIONS_SKILL:-}}" && [ -d "$CODEX_HOME" ]; then
+  CODEX="$CODEX_SKILL"
+  mkdir -p "$CODEX"
+  cp "$DEST/skill/SKILL.md" "$CODEX/SKILL.md"
+fi
+if [ -d "$CLAUDE_HOME" ] && ! off skill ""; then
   SKILL="$CLAUDE_HOME/skills/rex-agent"
   mkdir -p "$SKILL"
   cp "$DEST/skill/SKILL.md" "$SKILL/SKILL.md"
   for part in .claude-plugin hooks types; do
     rm -rf "${SKILL:?}/$part"
-    if [ "${REX_AGENT_ROW:-1}" != "0" ]; then cp -R "$DEST/skill/$part" "$SKILL/$part"; fi
+    if [ "$ROW" != "0" ]; then cp -R "$DEST/skill/$part" "$SKILL/$part"; fi
   done
 fi
 
@@ -170,11 +180,12 @@ if [ "${REX_AGENT_LIMITS:-${REX_CLAUDE_SESSIONS_LIMITS:-1}}" = "0" ]; then "$TAR
 if [ "${REX_AGENT_SOUND:-1}" = "0" ]; then "$TARGET" sound --off >/dev/null; fi
 
 HOOK=""
-if [ -d "$CLAUDE_HOME" ] && ! off hook "${REX_AGENT_HOOK:-${REX_CLAUDE_SESSIONS_HOOK:-}}"; then
-  if "$TARGET" hook --install >/dev/null 2>&1; then
-    HOOK="$CLAUDE_HOME/settings.json"
+if ! off hook "${REX_AGENT_HOOK:-${REX_CLAUDE_SESSIONS_HOOK:-}}"; then
+  if HOOK="$("$TARGET" hook --install 2>&1)"; then
+    :
   else
-    say "The commit hook for the ship mark was not added. Run 'rex-agent hook --install' to see why."
+    HOOK=""
+    say "The hook for the ship mark was not added. Run 'rex-agent hook --install' to see why."
   fi
 fi
 
@@ -197,11 +208,16 @@ if [ -n "$UI" ]; then say "  rex       $UI: plain rex opens a session that knows
 say "  files     $DEST"
 say "  Rex       one line added to $CONFIG"
 if [ -n "$SKILL" ]; then say "  skill     $SKILL"; fi
+if [ -n "$CODEX" ]; then say "  skill     $CODEX, for Codex"; fi
 if [ -n "$HISTORY" ]; then
   say "  history   $HOME/rex-sessions keeps a private copy of every Claude Code session, on this Mac only"
   say "            rex-agent history --off stops it"
 fi
-if [ -n "$HOOK" ]; then say "  hook      one entry in $HOOK"; fi
+if [ -n "$HOOK" ] && [ -d "$CLAUDE_HOME" ]; then say "  hook      one entry in $CLAUDE_HOME/settings.json"; fi
+if [ -n "$HOOK" ] && [ -d "$CODEX_HOME" ]; then
+  say "  hook      one entry in $CODEX_HOME/hooks.json"
+  case "$HOOK" in *"trust it"*) say "            Codex asks you once to trust it, the next time that you start Codex" ;; esac
+fi
 say ""
 
 if [ "${REX_AGENT_DOCK:-1}" = "0" ]; then
