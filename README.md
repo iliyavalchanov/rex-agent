@@ -26,7 +26,7 @@ Install rex-claude-sessions for me. Run `curl -fsSL https://rex.iliya.ai/install
 
 ![The Rex window with the sessions list above the top-right pane](site/assets/screenshot.png)
 
-- **The list, in every tab.** A compact pane sits above your top-right pane. It has one line per session, grouped by state, and it updates when a session changes state. A new tab gets its own list. Close the list in a tab, and that tab stays without it.
+- **The list, in every tab.** A compact pane sits above your top-right pane. It has one line per session, grouped by state, and it updates when a session changes state. A new tab gets its own list, and so does a new Rex session. Close the list in a tab, and that tab stays without it.
 - **Click to go there.** A click on a line switches Rex to that session's tab and focuses its pane. The arrow keys and Enter do the same, and so do the keys 1 to 9.
 - **Project names.** Every session that is not idle starts with the name of its project, and sessions of one project stand together. Press `g` in the list to add the names to the idle sessions too, and press it again to hide all names. The project is the repository of the session's folder, or the folder itself outside a repository. The list remembers the choice.
 - **Your plan limits.** One line at the bottom of the list shows how much of your Claude plan is used and when it resets: the week, a model with its own weekly limit such as Fable, and the 5-hour limit when your plan has one. A limit turns yellow at 75% and red at 90%.

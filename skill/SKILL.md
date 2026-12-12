@@ -85,7 +85,7 @@ The other sessions hold the user's work and act with the user's authority.
 
 ## What the user has outside this skill
 
-- **The sessions list.** A compact live list sits in every tab: one line per session, grouped by state. A click on a line jumps to that session, also in another tab. A line at the bottom shows the plan limits; `sessions limits --off` hides it. Each session that is not idle starts with its project name. The `g` key in the list steps through three views: project names on the sessions that are not idle, on every session, and on none. The `i` key makes the selected session idle. `sessions dock` adds the list to every tab that has none. `sessions undock` closes all of them. A new tab gets its list automatically.
+- **The sessions list.** A compact live list sits in every tab: one line per session, grouped by state. A click on a line jumps to that session, also in another tab. A line at the bottom shows the plan limits; `sessions limits --off` hides it. Each session that is not idle starts with its project name. The `g` key in the list steps through three views: project names on the sessions that are not idle, on every session, and on none. The `i` key makes the selected session idle. `sessions dock` adds the list to every tab that has none. `sessions undock` closes all of them. A new tab or a new Rex session gets its list automatically.
 - **Cmd+J in Rex** opens a picker with every Claude session, its state and its tab.
 
 ## When something is off
