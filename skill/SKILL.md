@@ -28,9 +28,11 @@ In Codex, the sandbox blocks `rex-agent`, because the command talks to the Rex a
 rex-agent --json --detail
 ```
 
-Each entry has `name`, `agent` (`claude` or `codex`), `topic`, `state`, `kind`, `age`, `subtasks`, `project`, `ship`, `goal`, `model`, `costly`, `clear`, `last_prompt`, `last_reply`, `me`, and `rex` (tab number, tab label, pane position). `rex` is null for a session that runs outside Rex.
+Each entry has `name`, `agent` (`claude` or `codex`), `topic`, `state`, `kind`, `age`, `subtasks`, `project`, `ship`, `goal`, `model`, `costly`, `clear`, `merged`, `last_prompt`, `last_reply`, `me`, and `rex` (tab number, tab label, pane position). `rex` is null for a session that runs outside Rex.
 
 `ship` is not null when the session made a commit that is not pushed yet. `ship.branch` names the branch and `ship.folder` the folder. A session with `ship` that is `done` or `idle` waits for the user's word to ship. The list shows 🚢 in place of its state mark.
+
+`merged` is true when a `done` session merged its pull request as its last work, with no commit to ship after it. The list shows its ✔ in purple. It comes from the transcript, so false can also mean that the proof is missing.
 
 `clear` is true when a `done` session has nothing left to do: its last reply asks the user for nothing, and it has no commit to ship, no goal and no background task. The list has no mark for it. It comes from a text check of the last reply, so read `last_reply` before you call a session safe to close.
 

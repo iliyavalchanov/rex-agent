@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.25.0"
+VERSION = "1.26.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -103,6 +103,7 @@ ORDER = {"needs you": 0, "error": 1, "done": 2, "working": 3, "idle": 4, "unknow
 COLOR = {"needs you": "1;33", "error": "1;31", "done": "32", "working": "36", "idle": "2", "unknown": "2"}
 MARK = {"needs you": "▲", "error": "✖", "done": "✔", "working": "●", "idle": "○", "unknown": "?"}
 SHIP = "🚢"
+MERGED = "38;5;141"
 GOAL = "◎"
 GOAL_CELLS = 2
 WAIT = "\033[33m◉\033[0m"
@@ -422,10 +423,18 @@ def nothing_left(row):
             and not row.get("goal") and not backgrounded(row))
 
 
+def merged(row):
+    return bool(row.get("merged")) and row["state"] == "done" and not to_ship(row)
+
+
+def color_of(row):
+    return MERGED if merged(row) else COLOR.get(row["state"], "0")
+
+
 def mark_of(row, pad=0):
     if to_ship(row):
         return SHIP
-    return "\033[%sm%s\033[0m%s" % (COLOR.get(row["state"], "0"), MARK.get(row["state"], "?"), " " * pad)
+    return "\033[%sm%s\033[0m%s" % (color_of(row), MARK.get(row["state"], "?"), " " * pad)
 
 
 STILL_RUNNING = re.compile(r"^\d+ shells? still running$")
@@ -698,6 +707,110 @@ def codex_thread(row):
     return None, None, None
 
 
+MERGES = re.compile(r"(?:^|[\n;&|{]|\b(?:then|do|else)\b)\s*(?:\w+=\S*\s+)*gh\s+pr\s+merge\b([^\n;&|]*)")
+PULL = re.compile(r"(?:^|\s)[\"']?(?:#?(\d+)|https?://\S+/pull/(\d+)|([\w.-]+/[\w./-]+))[\"']?(?=\s|$)")
+NEW_COMMIT = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|-\S+))*\s+(?:commit|cherry-pick|revert|am)\b")
+CODEX_COMMAND = re.compile(r"""\bcmd["']?\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)""", re.S)
+EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+MERGE_STATES = {}
+
+
+def texts(content):
+    if isinstance(content, str):
+        return content
+    return "\n".join(c.get("text") or "" for c in content or [] if isinstance(c, dict))
+
+
+def transcript_events(line):
+    """What a transcript line of either agent holds, as pairs: a prompt, a command, an edit or the output of a tool."""
+    try:
+        d = json.loads(line)
+    except ValueError:
+        return
+    if not isinstance(d, dict) or d.get("isSidechain") or d.get("isMeta") or d.get("isCompactSummary"):
+        return
+    if d.get("type") == "response_item":
+        p = d.get("payload") or {}
+        kind = p.get("type")
+        if kind == "message" and p.get("role") == "user":
+            yield "prompt", texts(p.get("content"))
+        elif kind in ("function_call_output", "custom_tool_call_output"):
+            yield "output", texts(p.get("output"))
+        elif kind in ("function_call", "custom_tool_call"):
+            call = p.get("input") or p.get("arguments") or ""
+            if p.get("name") == "apply_patch" or "tools.apply_patch(" in call:
+                yield "edit", ""
+            for m in CODEX_COMMAND.finditer(call):
+                yield "command", re.sub(r"\\(.)", lambda c: {"n": "\n", "t": "\t"}.get(c.group(1), c.group(1)), m.group(1)[1:-1], flags=re.S)
+        return
+    if d.get("type") not in ("user", "assistant"):
+        return
+    content = (d.get("message") or {}).get("content") or []
+    if isinstance(content, str):
+        content = [{"type": "text", "text": content}]
+    for c in content:
+        if not isinstance(c, dict):
+            continue
+        if c.get("type") == "text" and d["type"] == "user":
+            yield "prompt", c.get("text") or ""
+        elif c.get("type") == "tool_result":
+            yield "output", texts(c.get("content"))
+        elif c.get("type") == "tool_use":
+            if c.get("name") in EDITS:
+                yield "edit", ""
+            elif c.get("name") == "Bash":
+                yield "command", (c.get("input") or {}).get("command") or ""
+
+
+def merge_state(state, line):
+    """Follow one line. The command alone proves nothing, because a shell can skip it, so a later output must show the merge."""
+    if state is None and b"merge" not in line:
+        return None
+    for kind, text in transcript_events(line):
+        if kind == "command":
+            merge = max(MERGES.finditer(text), key=lambda m: m.end(), default=None)
+            commit = max((m.end() for m in NEW_COMMIT.finditer(text)), default=-1)
+            if merge and merge.end() > commit:
+                pull = PULL.search(merge.group(1))
+                state = {"number": pull and (pull.group(1) or pull.group(2)), "branch": pull and pull.group(3), "seen": False, "asked": False}
+            elif commit >= 0:
+                state = None
+        elif state and kind == "output" and not state["seen"]:
+            proof = [r"\bMERGED\b|#\d+ \(merged\)"]
+            if state["number"]:
+                proof.append(r"\(#%s\)|Merge pull request #%s\b" % (state["number"], state["number"]))
+            if state["branch"]:
+                proof.append(r"Merge pull request #\d+ from [\w.-]+/%s(?!\S)" % re.escape(state["branch"]))
+            state = dict(state, seen=bool(re.search("|".join(proof), text)))
+        elif state and kind == "prompt" and not text.lstrip().startswith("<"):
+            state = dict(state, asked=True)
+        elif state and kind == "edit" and state["asked"]:
+            state = None
+    return state
+
+
+def ended_merged(row):
+    """Whether the last work of a session was to merge its pull request: no commit came after it, and no edit for a newer prompt."""
+    path = codex_thread(row)[1] if row["agent"] == "codex" else transcript(row["session_id"]) if row["session_id"] else None
+    if not path:
+        return False
+    offset, state = MERGE_STATES.get(path, (0, None))
+    try:
+        with open(path, "rb") as f:
+            if f.seek(0, 2) < offset:
+                offset, state = 0, None
+            f.seek(offset)
+            for line in f:
+                if not line.endswith(b"\n"):
+                    break
+                offset += len(line)
+                state = merge_state(state, line)
+    except OSError:
+        return False
+    MERGE_STATES[path] = (offset, state)
+    return bool(state and state["seen"])
+
+
 def codex_detail(row, limit=3_000_000):
     out = {"last_prompt": None, "last_reply": None, "last_reply_at": None}
     row["session_id"], path, _ = codex_thread(row)
@@ -734,7 +847,7 @@ def demo_rows():
     now = time.time()
     me = os.environ.get("REX_BLOCK")
     blank = {"topic": "", "kind": None, "activity": None, "subtasks": [], "project": "", "cwd": "",
-             "claude_session_id": None, "session_id": None, "agent": "claude", "rex": None, "ship": None, "goal": None, "model": None, "clear": False}
+             "claude_session_id": None, "session_id": None, "agent": "claude", "rex": None, "ship": None, "goal": None, "model": None, "clear": False, "merged": False}
     for n, r in enumerate(rows):
         for key, value in blank.items():
             r.setdefault(key, value)
@@ -865,6 +978,7 @@ def collect(with_detail=False):
     for r in rows:
         r["costly"] = costly(r)
         r["clear"] = nothing_left({**r, "clear": True}) and clear_of(r["claude_session_id"])
+        r["merged"] = merged({**r, "merged": True}) and ended_merged(r)
     rows.sort(key=by_urgency)
     if with_detail:
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -1097,6 +1211,8 @@ def table(rows, other):
             topic += "  [waits on: %s]" % r["subtasks"][0]
         if to_ship(r):
             topic += "  [to ship: %s]" % (r["ship"].get("branch") or "a commit that is not pushed")
+        if merged(r):
+            topic += "  [merged]"
         if nothing_left(r):
             topic += "  [nothing left to do]"
         if r["me"]:
@@ -1105,7 +1221,7 @@ def table(rows, other):
         cells = [state.ljust(cols[0][1]), r["age"].ljust(cols[1][1]), where(r).ljust(cols[2][1]), r["agent"].ljust(cols[3][1]),
                  r["name"].ljust(cols[4][1])]
         if color:
-            cells[0] = "\033[%sm%s\033[0m" % (COLOR.get(r["state"], "0"), cells[0])
+            cells[0] = "\033[%sm%s\033[0m" % (color_of(r), cells[0])
         print("  ".join(cells) + "  " + clip(topic, max(20, width - used)))
     line = limits_line(width, color)
     if line:
@@ -3235,7 +3351,7 @@ def board(rows):
     lines = []
     for r in rows:
         state = r["state"] + (" (%s)" % r["kind"] if r["kind"] else "")
-        marks = [m for m, on in (("has a commit to ship", to_ship(r)), ("nothing left to do", nothing_left(r)), ("has a goal", r["goal"]), ("uses %s, the most expensive kind of model" % r["model"], costly(r)), ("background task runs", backgrounded(r))) if on]
+        marks = [m for m, on in (("has a commit to ship", to_ship(r)), ("merged its pull request", merged(r)), ("nothing left to do", nothing_left(r)), ("has a goal", r["goal"]), ("uses %s, the most expensive kind of model" % r["model"], costly(r)), ("background task runs", backgrounded(r))) if on]
         lines.append("- " + " | ".join([r["name"], r["agent"], state, r["age"], "tab %s" % r["rex"]["tab"] if r["rex"] else "outside Rex",
                                         tilde(r["cwd"]), clip(r["topic"], 70)] + marks))
         for name, text in (("last prompt", clip(r.get("last_prompt") or "", 200)), ("end of the last reply", (r.get("last_reply") or "")[-500:])):

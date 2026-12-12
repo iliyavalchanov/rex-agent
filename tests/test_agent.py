@@ -289,6 +289,78 @@ class NothingLeft(unittest.TestCase):
         self.assertTrue(self.agent.mark_of({**row, "ship": None}, 1).endswith(" "))
 
 
+class Merged(World):
+    """Each case runs through the transcript of both agents."""
+
+    def lines(self, kind, text):
+        said = {"prompt": ("user", {"type": "text", "text": text}), "output": ("user", {"type": "tool_result", "content": text}),
+                "command": ("assistant", {"type": "tool_use", "name": "Bash", "input": {"command": text}}),
+                "edit": ("assistant", {"type": "tool_use", "name": "Edit", "input": {"file_path": text}})}[kind]
+        claude = {"type": said[0], "message": {"content": [said[1]]}}
+        codex = {"prompt": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
+                 "output": {"type": "custom_tool_call_output", "output": [{"type": "input_text", "text": text}]},
+                 "command": {"type": "custom_tool_call", "name": "exec", "input": "text(await tools.exec_command({cmd:%s}))" % json.dumps(text)},
+                 "edit": {"type": "custom_tool_call", "name": "exec", "input": "await tools.apply_patch('%s')" % text}}[kind]
+        return {"claude": claude, "codex": {"type": "response_item", "payload": codex}}
+
+    def check(self, wanted, *events):
+        loader = importlib.machinery.SourceFileLoader("rex_agent_merged", AGENT)
+        agent = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(agent)
+        for name in ("claude", "codex"):
+            state = None
+            for kind, text in events:
+                state = agent.merge_state(state, json.dumps(self.lines(kind, text)[name]).encode())
+            self.assertEqual(bool(state and state["seen"]), wanted, (name, events))
+
+    MERGE = (("command", "cd repo && git commit -qm x && git push\ngh pr merge 46 --squash; gh pr view 46 --json state"), ("output", '{"state":"MERGED"}'))
+
+    def test_a_proven_merge(self):
+        self.check(True, *self.MERGE)
+        self.check(True, *self.MERGE, ("prompt", "is it live?"), ("command", "git merge --ff-only origin/main"), ("output", "ok"))
+        self.check(True, *self.MERGE, ("edit", "notes.md"))
+        self.check(True, ("command", "gh pr merge 46 --rebase && git log"), ("output", "a324421 Find it (#46)"))
+        self.check(True, ("command", "gh pr merge feat/x --auto --merge"), ("output", ""), ("output", "1 Merge pull request #9 from team/feat/x"))
+
+    def test_no_proof_no_mark(self):
+        self.check(False, ("output", "MERGED"))
+        self.check(False, ("command", "if false; then gh pr merge 46; fi; gh pr view 46"), ("output", '{"state":"OPEN"} b21f5d4 Other (#50)'))
+        self.check(False, ("command", "grep 'gh pr merge' notes"), ("output", "MERGED"))
+
+    def test_newer_work_takes_the_mark_away(self):
+        self.check(False, *self.MERGE, ("command", "git commit -qm more"), ("output", "ok"))
+        self.check(False, *self.MERGE, ("prompt", "one more thing"), ("edit", "a.py"))
+
+    def test_collect_reads_the_transcripts_of_both_agents(self):
+        import sqlite3
+
+        self.world(2)
+        world = self.get()
+        world["panes"][1].update(state="done", pid=os.getpid())
+        world["panes"][2].update(state="done", runs="codex", title="Fix the bar | %s" % os.path.basename(self.home))
+        self.put(world)
+        places = {"claude": os.path.join(self.home, ".claude", "projects", "p", "abcd-1.jsonl"), "codex": os.path.join(self.home, "rollout.jsonl")}
+        for folder in ("sessions", "projects/p"):
+            os.makedirs(os.path.join(self.home, ".claude", folder), exist_ok=True)
+        with open(os.path.join(self.home, ".claude", "sessions", "%d.json" % os.getpid()), "w") as f:
+            json.dump({"pid": os.getpid(), "sessionId": "abcd-1", "cwd": self.home, "status": "idle"}, f)
+        os.makedirs(os.path.join(self.home, ".codex"), exist_ok=True)
+        with sqlite3.connect(os.path.join(self.home, ".codex", "state_5.sqlite")) as db:
+            db.execute("CREATE TABLE threads(id TEXT, rollout_path TEXT, archived INTEGER, cwd TEXT, name TEXT, title TEXT, model TEXT)")
+            db.execute("INSERT INTO threads VALUES ('one', ?, 0, ?, NULL, 'Fix the bar', 'gpt')", (places["codex"], self.home))
+        db.close()
+
+        def marks():
+            return {r["agent"]: r["merged"] for r in json.loads(self.run_agent("--json"))["sessions"]}
+
+        self.assertEqual(marks(), {"claude": False, "codex": False})
+        for name, path in places.items():
+            with open(path, "w") as f:
+                for event in self.MERGE:
+                    f.write(json.dumps(self.lines(*event)[name]) + "\n")
+        self.assertEqual(marks(), {"claude": True, "codex": True})
+
+
 class Cost(World):
     def test_the_model_follows_the_transcript(self):
         loader = importlib.machinery.SourceFileLoader("rex_agent_cost", AGENT)
@@ -981,6 +1053,18 @@ mv "$HOME/next" %s
         self.assertIn("2 \u2714  %s" % rows[1]["project"], plain)
         self.assertNotIn("\u2705", plain)
         self.assertNotIn("\u2714 \U0001f6a2", plain)
+
+    def test_a_merged_row_has_a_purple_mark(self):
+        rows = [{"name": n, "topic": "topic %s" % n, "state": state, "age_seconds": 5, "merged": True, "ship": ship, "agent": agent}
+                for n, state, ship, agent in (("a", "done", None, "claude"), ("b", "done", None, "codex"),
+                                              ("c", "done", {"branch": "b"}, "claude"), ("d", "idle", None, "claude"))]
+        path = os.path.join(self.home, "demo.json")
+        with open(path, "w") as f:
+            json.dump({"sessions": rows}, f)
+        self.env["REX_AGENT_DEMO"] = path
+        self.wait_for(self.open(), "topic d")
+        self.assertEqual(self.seen.count("\033[38;5;141m\u2714"), 2)
+        self.assertEqual(self.run_agent().count("[merged]"), 2)
 
     def test_a_costly_row_ends_with_the_cost_mark(self):
         rows = [{"name": "a", "topic": "dear one", "state": "done", "age_seconds": 5, "model": "claude-fable-5-2"},
