@@ -1,3 +1,5 @@
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pty
@@ -135,6 +137,52 @@ class Codex(World):
         self.run_agent("start", "go")
         self.assertEqual(self.claudes()[0]["command"], ["codex", "--", "go"])
         self.assertIn("needs Claude Code", self.run_agent("chat", "hello", code=1))
+
+
+class NothingLeft(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        loader = importlib.machinery.SourceFileLoader("rex_agent_marks", AGENT)
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        cls.agent = importlib.util.module_from_spec(spec)
+        loader.exec_module(cls.agent)
+
+    def ended(self, *turns):
+        lines = []
+        for role, content, *more in turns:
+            lines.append(json.dumps({"type": role, "message": {"content": content}, **(more[0] if more else {})}).encode())
+        return self.agent.ended_clear(lines)
+
+    def reply(self, text):
+        return self.ended(("user", "go"), ("assistant", [{"type": "text", "text": text}]))
+
+    def test_a_reply_that_asks_for_nothing_is_clear(self):
+        self.assertTrue(self.reply("It is live. You can close this session."))
+        self.assertTrue(self.reply("See https://a.b/c?d=1 and `x ? y : z`."))
+
+    def test_a_reply_that_asks_is_not_clear(self):
+        for text in ("Want me to send it?", "Which one do you want?\n\nI prefer the first.", "**Ship it?**",
+                     'It is committed. Say "ship" and I push it.', "\u0414\u0430 \u0433\u043e \u043f\u0440\u0430\u0442\u044f \u043b\u0438?"):
+            self.assertFalse(self.reply(text), text)
+
+    def test_an_unfinished_turn_is_not_clear(self):
+        done = ("assistant", [{"type": "text", "text": "Done."}])
+        self.assertFalse(self.ended())
+        self.assertFalse(self.ended(done, ("user", "[Request interrupted by user]")))
+        self.assertFalse(self.ended(("assistant", [{"type": "text", "text": "I look."}, {"type": "tool_use"}])))
+        self.assertFalse(self.ended(("assistant", [{"type": "text", "text": "API Error"}], {"isApiErrorMessage": True})))
+        self.assertTrue(self.ended(done, ("user", "<command-name>/model</command-name>"), ("user", "note", {"isMeta": True})))
+
+    def test_an_automatic_line_gives_way_to_the_reply_before_it(self):
+        line = ("assistant", [{"type": "text", "text": "No response requested."}])
+        self.assertFalse(self.ended(("assistant", [{"type": "text", "text": "Send it?"}]), line))
+        self.assertTrue(self.ended(("assistant", [{"type": "text", "text": "Sent."}]), line))
+
+    def test_ship_goal_and_background_come_first(self):
+        row = {"clear": True, "state": "done", "ship": None, "goal": None, "subtasks": []}
+        self.assertTrue(self.agent.nothing_left(row))
+        for change in ({"ship": {"branch": "b"}}, {"goal": "g"}, {"subtasks": ["ci"]}, {"state": "working"}):
+            self.assertFalse(self.agent.nothing_left({**row, **change}), change)
 
 
 class Ceiling(World):

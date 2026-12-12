@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
 HOME = os.path.expanduser("~")
@@ -84,6 +84,7 @@ COLOR = {"needs you": "1;33", "error": "1;31", "done": "32", "working": "36", "i
 MARK = {"needs you": "▲", "error": "✖", "done": "✔", "working": "●", "idle": "○", "unknown": "?"}
 SHIP = "🚢"
 SHIP_CELLS = 3
+CLEAR = "✅"
 GOAL = "◎"
 GOAL_CELLS = 2
 WAIT = "\033[33m◉\033[0m"
@@ -390,6 +391,11 @@ def to_ship(row):
     return bool(row.get("ship")) and row["state"] in AT_REST
 
 
+def nothing_left(row):
+    return (bool(row.get("clear")) and row["state"] in AT_REST and not to_ship(row)
+            and not row.get("goal") and not backgrounded(row))
+
+
 STILL_RUNNING = re.compile(r"^\d+ shells? still running$")
 
 
@@ -475,6 +481,55 @@ def goal_of(session_id):
             goal = None
     GOALS[path] = (offset + end, goal)
     return goal
+
+
+CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`|https?://\S+", re.S)
+ASKS = re.compile(r"\?(?=[\"'”“’)\]*_]*(?:\s|$))|(?:^|[.!:]\s+|\n)[\s>*_-]*(?:say|reply|answer|tell me|choose|pick|confirm)\b", re.I)
+CLEARS = {}
+
+
+def ended_clear(lines):
+    """Whether the newest turn ended with a reply that asks the user for nothing."""
+    for line in reversed(lines):
+        if b'"user"' not in line and b'"assistant"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("type") not in ("user", "assistant") or d.get("isSidechain") or d.get("isMeta") or d.get("isCompactSummary"):
+            continue
+        content = (d.get("message") or {}).get("content") or []
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text").strip()
+        if text == "No response requested.":
+            continue
+        if d["type"] == "user":
+            if text.startswith(("<command-name>", "<command-message>", "<local-command")):
+                continue
+            return False
+        if d.get("isApiErrorMessage") or any(isinstance(c, dict) and c.get("type") == "tool_use" for c in content):
+            return False
+        if text:
+            return not ASKS.search(CODE.sub(" ", text))
+    return False
+
+
+def clear_of(session_id, limit=400_000):
+    path = transcript(session_id) if session_id else None
+    if not path:
+        return False
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            if CLEARS.get(path, (None,))[0] != size:
+                f.seek(max(0, size - limit))
+                CLEARS[path] = (size, ended_clear(f.read().split(b"\n")))
+    except OSError:
+        return False
+    return CLEARS[path][1]
 
 
 def detail(session_id, limit=3_000_000):
@@ -591,7 +646,7 @@ def demo_rows():
     now = time.time()
     me = os.environ.get("REX_BLOCK")
     blank = {"topic": "", "kind": None, "activity": None, "subtasks": [], "project": "", "cwd": "",
-             "claude_session_id": None, "session_id": None, "agent": "claude", "rex": None, "ship": None, "goal": None}
+             "claude_session_id": None, "session_id": None, "agent": "claude", "rex": None, "ship": None, "goal": None, "clear": False}
     for n, r in enumerate(rows):
         for key, value in blank.items():
             r.setdefault(key, value)
@@ -710,6 +765,8 @@ def collect(with_detail=False):
             "rex": None,
         })
     LAST["titled"], LAST["plain"] = titled, plain
+    for r in rows:
+        r["clear"] = nothing_left({**r, "clear": True}) and clear_of(r["claude_session_id"])
     rows.sort(key=by_urgency)
     if with_detail:
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -864,6 +921,8 @@ def table(rows, other):
             topic += "  [waits on: %s]" % r["subtasks"][0]
         if to_ship(r):
             topic += "  [to ship: %s]" % (r["ship"].get("branch") or "a commit that is not pushed")
+        if nothing_left(r):
+            topic += "  [nothing left to do]"
         if r["me"]:
             topic += "  (this pane)"
         state = "%s %s" % (MARK.get(r["state"], "?"), r["state"])
@@ -1847,14 +1906,14 @@ def cmd_ui(args):
                 text, spans, x = "", [], 1
                 for r in rows[start:start + per_line]:
                     key, tail = row_key(r), age(r)
-                    ship = SHIP_CELLS if to_ship(r) else 0
+                    ship = SHIP_CELLS if to_ship(r) or nothing_left(r) else 0
                     goal = GOAL_CELLS if r["goal"] else 0
                     wait = WAIT_CELLS if backgrounded(r) else 0
                     topic = clip(r["topic"] or r["name"], max(4, width - 7 - ship - goal - wait - len(tail)))
                     style = "7" if key == selected else "1;33;4" if r["state"] == "needs you" else "4"
                     text += " \033[%sm%s\033[0m%s%s%s \033[%sm%s\033[0m\033[2m  %s\033[0m%s" % (
                         COLOR.get(r["state"], "0"), MARK.get(r["state"], "?"), " " + WAIT if wait else "",
-                        " " + SHIP if ship else "", " " + GOAL if goal else "", style, topic, tail,
+                        " " + (SHIP if to_ship(r) else CLEAR) if ship else "", " " + GOAL if goal else "", style, topic, tail,
                         " " * max(0, width - 5 - ship - goal - wait - len(topic) - len(tail)))
                     spans.append((x, x + width - 1, key))
                     x += width
@@ -1877,7 +1936,7 @@ def cmd_ui(args):
                 tail = "%s · %s" % (r["agent"], age(r)) if mixed else age(r)
                 if r["state"] == "needs you" and r["kind"]:
                     tail = "%s · %s" % (r["kind"], tail)
-                ship = SHIP_CELLS if to_ship(r) else 0
+                ship = SHIP_CELLS if to_ship(r) or nothing_left(r) else 0
                 goal = GOAL_CELLS if r["goal"] else 0
                 wait = WAIT_CELLS if backgrounded(r) else 0
                 dot = 2 if ship or goal or wait else 0
@@ -1887,7 +1946,7 @@ def cmd_ui(args):
                 style = "7;4" if key == selected else "4"
                 lines.append((" \033[2m%s\033[0m \033[%sm%s\033[0m%s%s%s%s %s\033[%sm%s\033[0m\033[2m  %s\033[0m"
                               % (number, COLOR.get(r["state"], "0"), MARK.get(r["state"], "?"), " " + WAIT if wait else "",
-                                 " " + SHIP if ship else "", " " + GOAL if goal else "", " \033[2m·\033[0m" if dot else "", "%s \033[2m·\033[0m " % tag if tag else "", style, topic, tail),
+                                 " " + (SHIP if to_ship(r) else CLEAR) if ship else "", " " + GOAL if goal else "", " \033[2m·\033[0m" if dot else "", "%s \033[2m·\033[0m " % tag if tag else "", style, topic, tail),
                               [(1, cols, key)]))
             return lines
 
@@ -2433,7 +2492,7 @@ def board(rows):
     lines = []
     for r in rows:
         state = r["state"] + (" (%s)" % r["kind"] if r["kind"] else "")
-        marks = [m for m, on in (("has a commit to ship", to_ship(r)), ("has a goal", r["goal"]), ("background task runs", backgrounded(r))) if on]
+        marks = [m for m, on in (("has a commit to ship", to_ship(r)), ("nothing left to do", nothing_left(r)), ("has a goal", r["goal"]), ("background task runs", backgrounded(r))) if on]
         lines.append(" | ".join([r["name"], r["agent"], state, r["age"], "tab %s" % r["rex"]["tab"] if r["rex"] else "outside Rex",
                                  r["cwd"].replace(HOME, "~", 1), clip(r["topic"], 70)] + marks))
     line = waiting()
