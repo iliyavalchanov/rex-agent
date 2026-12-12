@@ -13,7 +13,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import textwrap
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.15.0"
+VERSION = "1.15.1"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
 HOME = os.path.expanduser("~")
@@ -60,6 +59,7 @@ HISTORY_EVERY = 600
 HISTORY_BODY = 1500
 CHAT_KEY = "\033[97~"
 CHAT_SHOWN = 600
+CHAT_ANSWERED = 60
 ALERT = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), NAME, "alert")
 SETTINGS = os.path.join(CLAUDE_HOME, "settings.json")
 REX_CONFIG = os.environ.get("REX_CONFIG") or os.path.join(
@@ -1492,7 +1492,7 @@ def cmd_ui(args):
     dirty, redraw, stop = threading.Event(), threading.Event(), threading.Event()
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
-             "typing": False, "text": "", "at": 0, "hidden": 0, "input": (), "pasting": False}
+             "typing": False, "text": "", "at": 0, "hidden": 0, "input": (), "pasting": False, "room": 60}
     listeners, owned, settled, worked, tabs = {}, {}, {}, {}, {}
     server, ended, hosted = "server", set(), set()
     lead = {"fd": None}
@@ -1958,9 +1958,12 @@ def cmd_ui(args):
             lines = listing()
             boxed = height >= BOXED
             foot = 2 if usage_line else 1
-            room = height - foot - (3 if boxed else 1) - 1
-            talk = chat_lines(max(20, cols - 2), max(2, min(12 if typing else 6, room // 2)), typing) if chat_stamp() != hidden else []
-            body = max(1, room - len(talk))
+            wide = min(cols - 2, BOX_WIDTH)
+            width = max(8, wide - 6 if boxed else cols - 4)
+            free = height - foot - (3 if boxed else 1)
+            wrapped = wrap_draft(draft, width)
+            tall = min(len(wrapped), max(1, free // 2, free - len(lines)))
+            body = max(1, free - tall)
         top = 0
         picked = [i for i, (_, spans) in enumerate(lines) if any(k == selected for _, _, k in spans)]
         if picked and picked[-1] >= body:
@@ -1974,34 +1977,43 @@ def cmd_ui(args):
         out.append("\033[J")
         if not compact:
             y = len(view) + 2
-            for n, (color, line) in enumerate(talk):
-                out.append("\033[%d;1H \033[%sm%s\033[0m\033[K" % (y + n, color, line))
-            y += len(talk)
-            wide = min(cols - 2, BOX_WIDTH)
-            room = max(8, wide - 6 if boxed else cols - 4)
-            first = max(0, at - room + 1)
-            if typing:
-                cursor = draft[at:at + 1] or " "
-                line = "%s\033[7m%s\033[0m%s" % (draft[first:at], cursor, draft[at + 1:first + room])
-            else:
-                line = clip(draft or "tell your agents what to do", room)
+            on = draft_row(wrapped, at)
+            first = max(0, on - tall + 1) if typing else 0
+            entry = []
+            for start, end in wrapped[first:first + tall]:
+                line = draft[start:end]
+                if typing and (start, end) == wrapped[on]:
+                    n = at - start
+                    line = "%s\033[7m%s\033[0m%s" % (line[:n], line[n:n + 1] or " ", line[n + 1:])
+                entry.append(line)
+            if not draft:
+                hint = clip("tell your agents what to do", width)
+                entry = ["\033[7m%s\033[0;2m%s\033[0m" % (hint[0], hint[1:]) if typing else hint]
+            edge = "36" if typing else "0"
             if boxed:
-                edge = "36" if typing else "0"
                 out.append("\033[%d;2H\033[%sm╭%s╮\033[0m" % (y, edge, "─" * (wide - 2)))
-                out.append("\033[%d;2H\033[%sm│\033[0m \033[1m›\033[0m %s\033[K" % (y + 1, edge, line))
-                out.append("\033[%d;%dH\033[%sm│\033[0m" % (y + 1, wide + 1, edge))
-                out.append("\033[%d;2H\033[%sm╰%s╯\033[0m" % (y + 2, edge, "─" * (wide - 2)))
-            else:
-                out.append("\033[%d;1H \033[1m›\033[0m %s\033[K" % (y, line))
-            entry = range(y, y + (3 if boxed else 1))
+                y += 1
+            for n, line in enumerate(entry):
+                mark = " " if n else "\033[1m›\033[0m"
+                if boxed:
+                    out.append("\033[%d;2H\033[%sm│\033[0m %s %s\033[K" % (y + n, edge, mark, line))
+                    out.append("\033[%d;%dH\033[%sm│\033[0m" % (y + n, wide + 1, edge))
+                else:
+                    out.append("\033[%d;1H %s %s\033[K" % (y + n, mark, line))
+            if boxed:
+                out.append("\033[%d;2H\033[%sm╰%s╯\033[0m" % (y + len(entry), edge, "─" * (wide - 2)))
+            box = range(y - 1, y + len(entry) + 1) if boxed else range(y, y + len(entry))
         if usage_line:
             out.append("\033[%d;1H %s\033[K" % (height - 1, usage_line))
         if problem or not compact:
-            footer = problem or ("Enter send · Esc leave · Ctrl+N new chat · Ctrl+C stop" if typing else
+            color, said = chat_status() if not compact and not (typing and draft) and chat_stamp() != hidden else ("2", "")
+            footer = problem or said or ("Enter send · Esc leave · Ctrl+N new chat · Ctrl+C stop" if typing else
                                  note or "/ chat · ↑↓ Enter · 1-9 · i idle · g projects · r refresh · q quit")
-            out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (height, "31" if problem else "2", clip(footer, max(10, cols - 2))))
+            out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (height, "31" if problem else color, clip(footer, max(10, cols - 2))))
         with lock:
-            state["hit"], state["input"] = hit, () if compact else entry
+            state["hit"], state["input"] = hit, () if compact else box
+            if not compact:
+                state["room"] = width
         sys.stdout.write("".join(out))
         sys.stdout.flush()
 
@@ -2063,6 +2075,10 @@ def cmd_ui(args):
                 said = next((e["text"] for e in reversed(chat_log(60)) if e["role"] == "user"), "")
                 if not text:
                     text, at = " ".join(said.split()), len(" ".join(said.split()))
+                else:
+                    at = draft_step(text, at, state["room"], -1)
+            elif token in ("\x1b[B", "\x1bOB"):
+                at = draft_step(text, at, state["room"], 1)
             elif token == "\x01":
                 at = 0
             elif token == "\x05":
@@ -2659,30 +2675,49 @@ def cmd_chat(args):
     print(reply)
 
 
-def chat_lines(width, most, typing):
-    """The last exchange, for the lines above the input."""
+def chat_status():
+    """One line for the footer: what the chat does now, or what it needs from the user."""
     entries = chat_log(60)
-    start = max([n for n, e in enumerate(entries) if e["role"] in ("user", "new")] or [0])
-    last = entries[start:]
-    if not last or last[0]["role"] != "user":
-        return []
-    busy = chat_busy()
-    if not busy and not typing and time.time() - last[-1]["at"] > CHAT_SHOWN:
-        return []
-    lines = [("2", "› " + clip(last[0]["text"], width - 2))]
-    end = last[-1]
-    if end["role"] in ("assistant", "error"):
-        body = [l for part in end["text"].split("\n") if part.strip() for l in textwrap.wrap(part, width)]
-        room = max(1, most - 1)
-        if len(body) > room:
-            body = body[:room - 1] + [clip("… the rest: rex-agent chat --log", width)]
-        lines += [("31" if end["role"] == "error" else "0", l) for l in body]
-    elif busy:
-        done = [e for e in last if e["role"] == "action"][-max(1, min(3, most - 1)):]
-        lines += [("2", "$ " + clip(e["text"], width - 2)) for e in done] or [("2", "…")]
-    else:
-        lines.append(("31", "The chat stopped before it answered."))
-    return lines[:most]
+    last = entries[-1] if entries else None
+    if not last or last["role"] == "new":
+        return "2", ""
+    if chat_busy():
+        return "2", "Working on your message…"
+    age = time.time() - last["at"]
+    if age > CHAT_SHOWN:
+        return "2", ""
+    text = " ".join(last["text"].split())
+    if last["role"] == "error":
+        return "31", text
+    if last["role"] != "assistant":
+        return "31", "The chat stopped before it answered."
+    if text.endswith("?"):
+        return "33", re.split(r"(?<=[.!?])\s+", text)[-1]
+    return "2", "Answered. To read it: rex-agent chat --log" if age < CHAT_ANSWERED else ""
+
+
+def wrap_draft(text, width):
+    """The (start, end) of each row of the input. The last row always has a cell for the cursor."""
+    rows, start = [], 0
+    while len(text) - start >= width:
+        space = text.rfind(" ", start, start + width + 1)
+        end = space + 1 if space > start else start + width
+        rows.append((start, end))
+        start = end
+    return rows + [(start, len(text))]
+
+
+def draft_row(rows, at):
+    return max(n for n, (start, _) in enumerate(rows) if start <= at)
+
+
+def draft_step(text, at, width, step):
+    rows = wrap_draft(text, width)
+    row = draft_row(rows, at)
+    if not 0 <= row + step < len(rows):
+        return at
+    start, end = rows[row + step]
+    return min(start + at - rows[row][0], end if row + step == len(rows) - 1 else end - 1)
 
 
 HISTORY_DIRS = {re.sub(r"[^A-Za-z0-9]", "-", os.path.join(os.path.realpath(HOME), ".cache", name)) for name in (NAME, OLD_NAME)}
