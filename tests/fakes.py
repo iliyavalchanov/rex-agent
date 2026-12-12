@@ -52,7 +52,8 @@ elif args[:2] == ["window", "new"] or args[0] == "split":
     title = after("--name") if "--name" in command else "new %%d" %% n
     old = next((p for p in world["panes"] if args[0] == "split" and p["block"] == after("-b")), None)
     world["panes"].append({"block": "b%%d" %% n, "window": old["window"] if old else "w%%d" %% n, "label": "shell", "pid": 900000 + n,
-                           "runs": "codex" if command[0] == "codex" else world["new_runs"], "dir": after("--cwd"), "title": title, "state": "working", "command": command})
+                           "runs": "codex" if command[0] == "codex" else world["new_runs"], "dir": after("--cwd"), "title": title, "state": "working", "command": command,
+                           "interactive": "--interactive" in args[:args.index("--")]})
     out = {"block_ids": ([old["block"]] if old else []) + ["b%%d" %% n]}
 elif args[:2] == ["api", "call"] and args[-2] == "session.new_split":
     split = json.loads(args[-1])

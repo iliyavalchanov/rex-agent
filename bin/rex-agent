@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.24.0"
+VERSION = "1.24.1"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2674,7 +2674,7 @@ def launch(item, rows):
         command += ["--append-system-prompt-file", brief()]
     if item.get("prompt"):
         command += ["--", item["prompt"]]
-    place = ["--cwd", item["dir"], "--focus=false", "--json", "--"] + command
+    place = ["--cwd", item["dir"], "--interactive", "--focus=false", "--json", "--"] + command
     beside = next((r["rex"] for r in rows if r["rex"] and item.get("beside") in (r["name"], r["rex"]["block_id"])), None)
     if beside:
         out = rex("split", "-s", beside["session_id"], "-b", beside["block_id"], "--split=right", *place)
