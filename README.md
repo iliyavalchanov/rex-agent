@@ -62,6 +62,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | --- | --- |
 | `rex-agent` | Print every session: state, age, tab, pane and topic. |
 | `rex-agent --json --detail` | The same as JSON, with the last prompt and the end of the last reply. |
+| `rex ui` | Open the list in the pane you are in. `rex-agent ui` does the same. |
 | `rex-agent dock` | Add the list to every tab that has none. |
 | `rex-agent undock` | Close the list in every tab. |
 | `rex-agent go NAME` | Switch Rex to a session. |
@@ -85,6 +86,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | `~/.local/share/rex-agent` | The files of this repo that the tool needs. |
 | `~/.local/bin/rex-agent` | The command. |
 | `~/.local/bin/sessions` | A second name for the command. The installer leaves a `sessions` of yours alone. |
+| `~/.local/bin/rex` | A small wrapper that adds `rex ui` and passes every other command to Rex. The installer leaves a `rex` of yours alone. |
 | `~/.config/rex/init.lua` | One line at the end. It loads `rex/rex-agent.lua`, which defines the picker, the jump and the Cmd+J key. |
 | `~/.claude/skills/rex-agent` | The skill. |
 | `~/.claude/settings.json` | One hook after Bash commands. It notes each commit that a session makes, for the ship mark. |
@@ -95,6 +97,7 @@ The installer keeps a copy of your `init.lua` and of your `settings.json` next t
 ## Settings
 
 - **Another key for the picker.** Put `REX_AGENT_KEY = "cmd+shift+j"` in your `init.lua`, above the rex-agent line. Use `false` for no key.
+- **No `rex ui`.** Run the installer with `REX_AGENT_WRAPPER=0`. `rex-agent ui` still opens the list.
 - **No skill.** Run the installer with `REX_AGENT_SKILL=0`.
 - **No ship mark.** Run the installer with `REX_AGENT_HOOK=0`. `rex-agent hook --remove` takes the hook out later and `rex-agent hook --install` puts it back.
 - **No limits.** Run the installer with `REX_AGENT_LIMITS=0`, or run `rex-agent limits --off`.
@@ -106,7 +109,7 @@ The installer keeps a copy of your `init.lua` and of your `settings.json` next t
 
 To update, run the install command again.
 
-This project was rex-claude-sessions until version 1.8. The install command also moves that install to the new name: the files, the settings, the skill and the hook. `sessions` still works as a second name for `rex-agent`. The old setting names `CLAUDE_SESSIONS_KEY` and `REX_CLAUDE_SESSIONS_*` still work too.
+This project was rex-claude-sessions before version 1.9. The install command also moves that install to the new name: the files, the settings, the skill and the hook. `sessions` still works as a second name for `rex-agent`. The old setting names `CLAUDE_SESSIONS_KEY` and `REX_CLAUDE_SESSIONS_*` still work too. The Rex actions have new names: `rex_agent_pick`, `rex_agent_go` and `rex_agent_list`. If you bound a key to an old action name yourself, change it.
 
 To remove everything:
 
@@ -123,7 +126,7 @@ sh ~/.local/share/rex-agent/uninstall.sh
 - **The limits.** One of the open lists runs `claude -p "/usage"`, at most once in 10 minutes and only while a session works. That command calls no model, so it uses none of your plan. Claude Code saves the result in its `.claude.json`, and the list reads it there. When the numbers are more than 30 minutes old, the line shows their age. `r` in the list loads them again. The format of that file is not documented, so a new version of Claude Code can break this line. The rest of the list does not depend on it.
 - **The labels.** The list remembers each label that it set, or that already equals the topic. It changes only those labels and the plain `shell` label. So a label that you typed yourself is never replaced, except by `rex-agent label`.
 - **The focus.** Rex names a tab after its focused pane. So when you leave a tab while its list has the focus, the list gives the focus back to the pane that had it before. The tab then shows the name of that session, and you can type to Claude when you come back.
-- **The jump.** The Rex app does not change its visible tab when the command line moves the focus. So the list writes the target to a file and asks the app to run one of its own actions through AppleScript: `tell application "Rex" to perform "claude_go"`. That action focuses the pane and selects its tab. When Rex on another device, such as an iPhone, holds the list's pane, the list asks that app to select the tab instead. That needs Remote Control in the Rex settings on that device.
+- **The jump.** The Rex app does not change its visible tab when the command line moves the focus. So the list writes the target to a file and asks the app to run one of its own actions through AppleScript: `tell application "Rex" to perform "rex_agent_go"`. That action focuses the pane and selects its tab. When Rex on another device, such as an iPhone, holds the list's pane, the list asks that app to select the tab instead. That needs Remote Control in the Rex settings on that device.
 
 ## When something does not work
 
@@ -131,7 +134,7 @@ Run `rex-agent doctor` first. It checks Rex, the line in `init.lua` and the Clau
 
 - **A click focuses the pane, but the tab does not change.** Run `rex config reload`. If macOS asks to let Rex control Rex, allow it.
 - **A tap on the iPhone does not open the session.** Turn on Remote Control in the Rex app on the iPhone: Settings, General.
-- **The list is gone.** Run `rex-agent dock`, or open the Rex command palette and choose "Claude: Open Sessions List".
+- **The list is gone.** Run `rex-agent dock`, or open the Rex command palette and choose "Rex Agent: Open List".
 - **A session shows "outside Rex".** It runs in another terminal. The list shows it, but there is no pane to go to.
 - **A session has a commit that is not pushed, but no 🚢.** The session started before the hook was installed, so its commits were not noted. Start the session again and the next commit gets the mark.
 

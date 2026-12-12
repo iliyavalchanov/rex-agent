@@ -86,6 +86,7 @@ The other sessions hold the user's work and act with the user's authority.
 ## What the user has outside this skill
 
 - **The sessions list.** A compact live list sits in every tab: one line per session, grouped by state. A click on a line jumps to that session, also in another tab. A line at the bottom shows the plan limits; `rex-agent limits --off` hides it. Each session that is not idle starts with its project name. The `g` key in the list steps through three views: project names on the sessions that are not idle, on every session, and on none. The `i` key makes the selected session idle. `rex-agent dock` adds the list to every tab that has none. `rex-agent undock` closes all of them. A new tab or a new Rex session gets its list automatically.
+- **`rex ui`** opens the same list in the pane where the user runs it. It needs a terminal, so do not run it yourself.
 - **Cmd+J in Rex** opens a picker with every Claude session, its state and its tab.
 
 ## When something is off
@@ -94,4 +95,4 @@ The other sessions hold the user's work and act with the user's authority.
 - A session shows `outside Rex`: it runs in another terminal. You can report on it, but not jump, type or close.
 - State looks wrong: Rex takes the state from what Claude Code reports to the terminal. `rex-agent show NAME` gives the truth on screen.
 - No 🚢 on a session with a commit that is not pushed: the mark comes from a hook that Claude Code runs after each Bash command. A session that started before the hook was installed has none. `rex-agent doctor` says whether the hook is installed.
-- A jump focuses the pane but the tab does not change: the Rex app did not run the `claude_go` action. Run `rex config reload`, then `rex-agent doctor`.
+- A jump focuses the pane but the tab does not change: the Rex app did not run the `rex_agent_go` action. Run `rex config reload`, then `rex-agent doctor`.

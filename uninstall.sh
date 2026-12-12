@@ -6,6 +6,7 @@ OLD="rex-claude-sessions"
 DEST="$HOME/.local/share/rex-agent"
 TARGET="$HOME/.local/bin/rex-agent"
 ALIAS="$HOME/.local/bin/sessions"
+WRAPPER="$HOME/.local/bin/rex"
 CONFIG="${REX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua}"
 LOADS="rex-agent/rex/rex-agent.lua"
 OLD_LOADS="$OLD/rex/claude-sessions.lua"
@@ -22,7 +23,7 @@ for command in "$TARGET" "$ALIAS"; do
   fi
 done
 
-for command in "$TARGET" "$ALIAS"; do
+for command in "$TARGET" "$ALIAS" "$WRAPPER"; do
   if ours "$command"; then
     rm -f "$command"
     say "Removed $command"

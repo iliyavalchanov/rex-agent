@@ -839,7 +839,7 @@ def focus_pane(p, home=None):
         os.makedirs(STATE_DIR, exist_ok=True)
         with open(GO_FILE, "w") as f:
             json.dump({"session_id": p["session_id"], "window_id": p["window_id"], "block_id": p["block_id"]}, f)
-        r = subprocess.run(["osascript", "-e", 'tell application "Rex" to perform "claude_go"'],
+        r = subprocess.run(["osascript", "-e", 'tell application "Rex" to perform "rex_agent_go"'],
                            capture_output=True, text=True, timeout=10)
         if r.returncode == 0:
             return None
@@ -1895,7 +1895,7 @@ def cmd_doctor(args):
         loaded = False
     check("Rex config loads %s.lua: %s" % (NAME, REX_CONFIG), loaded, "Run the installer again. It adds one line to that file.")
     listed = rex("actions", check=False)
-    check("Rex knows the claude_go action", "claude_go" in listed, "Run `rex config reload`, then `rex config check`.")
+    check("Rex knows the rex_agent_go action", "rex_agent_go" in listed, "Run `rex config reload`, then `rex config check`.")
     check("Claude Code session folder: %s" % REGISTRY, os.path.isdir(REGISTRY), "Start Claude Code once. Set CLAUDE_CONFIG_DIR if you moved its folder.")
     check("`rex-agent` is on your PATH", bool(shutil.which(NAME)), "Add ~/.local/bin to your PATH.")
     check("Claude Code runs the commit hook for the ship mark: %s" % SETTINGS, hooked(), "Run `rex-agent hook --install`.")

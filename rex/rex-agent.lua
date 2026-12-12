@@ -9,10 +9,10 @@ local function jump(target)
 end
 
 rex.action{
-  name     = "claude_sessions",
-  title    = "Claude: Go to Session…",
-  category = "Claude",
-  keywords = "sessions list control center agents jump",
+  name     = "rex_agent_pick",
+  title    = "Rex Agent: Go to Session…",
+  category = "Rex Agent",
+  keywords = "claude sessions list control center agents jump",
   args     = { dry = "boolean?" },
   run      = function(ctx, args)
     local r, err = rex.exec({ agent, "--json" }, { timeout = 20 })
@@ -55,9 +55,9 @@ rex.action{
 }
 
 rex.action{
-  name     = "claude_go",
-  title    = "Claude: Go to Chosen Session",
-  category = "Claude",
+  name     = "rex_agent_go",
+  title    = "Rex Agent: Go to Chosen Session",
+  category = "Rex Agent",
   run      = function()
     local f = io.open(go_file, "r")
     if not f then return end
@@ -69,10 +69,10 @@ rex.action{
 }
 
 rex.action{
-  name     = "claude_sessions_list",
-  title    = "Claude: Open Sessions List",
-  category = "Claude",
-  keywords = "sessions control center links list dock",
+  name     = "rex_agent_list",
+  title    = "Rex Agent: Open List",
+  category = "Rex Agent",
+  keywords = "claude sessions control center links list dock",
   run      = function()
     local r, err = rex.exec({ agent, "dock" }, { timeout = 30 })
     if r == nil or not r.ok then
@@ -84,4 +84,4 @@ rex.action{
 local key = rawget(_G, "REX_AGENT_KEY")
 if key == nil then key = rawget(_G, "CLAUDE_SESSIONS_KEY") end
 if key == nil then key = "cmd+j" end
-if key then rex.bind(key, "claude_sessions") end
+if key then rex.bind(key, "rex_agent_pick") end
