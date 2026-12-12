@@ -195,13 +195,13 @@ class Chat(World):
 
 
 class List(World):
-    def open(self, rows=24, cols=70):
+    def open(self, rows=24, cols=70, command=("ui",)):
         import fcntl
         import termios
 
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-        proc = subprocess.Popen([sys.executable, AGENT, "ui"], env=self.env, cwd=self.home, stdin=slave, stdout=slave,
+        proc = subprocess.Popen([sys.executable, AGENT, *command], env=self.env, cwd=self.home, stdin=slave, stdout=slave,
                                 stderr=subprocess.PIPE, start_new_session=True)
         os.close(slave)
         self.seen = ""
@@ -261,6 +261,16 @@ class List(World):
         self.wait_for(master, "topic 2.")
         self.wait_for(master, "\033[6;1H \033[1m›\033[0m tell your agents what to do")
         self.assertNotIn("╭", self.seen)
+
+    def test_no_command_opens_the_list_in_a_terminal(self):
+        self.world(2)
+        master = self.open(command=())
+        self.wait_for(master, "topic 2.")
+        self.assertIn("tell your agents what to do", self.seen)
+
+    def test_no_command_prints_the_table_to_a_pipe(self):
+        self.world(2)
+        self.assertIn("TOPIC", self.run_agent())
 
     def test_the_list_starts_the_queue_when_a_session_closes(self):
         self.run_agent("start", "--batch", batch(26))

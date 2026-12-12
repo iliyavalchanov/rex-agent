@@ -43,7 +43,7 @@ States:
 
 Show the user a table: state, age, tab and pane, topic, and one short phrase on what the session wants from them. Take that phrase from `last_reply`, not from `topic`. The topic is an automatic title and is often out of date. Put `needs you` first, then `done`, `working`, `idle`. Mark each session that waits to ship with 🚢 and its branch, and name these sessions in one line above the table. Leave out the row with `me: true`, or put it last. Say which idle sessions are old enough to close, but do not close them.
 
-For a quick look without detail, `rex-agent` prints a plain table.
+For a quick look without detail, `rex-agent` prints a plain table. In a terminal that the user types in, the same command opens the live list.
 
 ## Find the session the user means
 
