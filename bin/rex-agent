@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
@@ -1039,6 +1040,18 @@ def clip(text, width):
     return text if len(text) <= width else text[: max(0, width - 1)] + "…"
 
 
+def crop(text, width):
+    """A styled line that never takes more cells than the pane has, because a line that wraps moves all the lines below it."""
+    out = []
+    for part in re.findall(r"\x1b\[[\d;]*m|.", text, re.S):
+        if len(part) == 1:
+            width -= 0 if unicodedata.combining(part) else 2 if unicodedata.east_asian_width(part) in "WF" else 1
+            if width < 0:
+                part = ""
+        out.append(part)
+    return "".join(out)
+
+
 def table(rows, other):
     color = sys.stdout.isatty()
     width = shutil.get_terminal_size((120, 24)).columns
@@ -1573,6 +1586,7 @@ PANEL_COLS = 67
 PANEL_ROWS = 20
 CELL = 46
 TAG = 18
+TOPIC = 12
 BOXED = 14
 BOX_WIDTH = 100
 
@@ -2197,31 +2211,40 @@ def cmd_ui(args):
 
         def listing():
             waits = sum(1 for r in rows if to_ship(r))
-            lines = [("\033[1m Agents\033[0m\033[2m · %d open%s · %s\033[0m"
-                      % (len(rows), " · %d to ship" % waits if waits else "", time.strftime("%H:%M")), [])]
+            head = " · %d open%s" % (len(rows), " · %d to ship" % waits if waits else "")
+            clock = time.strftime(" · %H:%M")
+            lines = [("\033[1m Agents\033[0m\033[2m%s\033[0m" % (head + clock if len(" Agents" + head + clock) < cols else head), [])]
             if not loaded:
                 lines.append(("\033[2m loading…\033[0m", []))
             group, mixed, wide = None, len({r["agent"] for r in rows}) > 1, 1 if waits else 0
+
+            def parts(r, named):
+                """The text after the topic, the project before it, and the cells that are left for the topic."""
+                tail = "%s · %s" % (r["agent"], age(r)) if named else age(r)
+                if r["state"] == "needs you" and r["kind"]:
+                    tail = "%s · %s" % (r["kind"], tail)
+                tail += COST if costly(r) else ""
+                goal, wait = GOAL_CELLS if r["goal"] else 0, WAIT_CELLS if backgrounded(r) else 0
+                tag = clip(r["project"], TAG) if tagged(r, projects) else ""
+                return tail, tag, cols - 8 - wide - goal - wait - (2 if goal or wait else 0) - len(tail) - (len(tag) + 3 if tag else 0)
+
+            named = mixed and all(parts(r, True)[2] >= TOPIC for r in rows)
             for n, r in enumerate(rows):
                 if r["state"] != group:
                     group = r["state"]
                     lines.append((" \033[%sm%s\033[0m" % (COLOR.get(group, "0"), GROUPS.get(group, group.upper())), []))
                 key = row_key(r)
                 number = ("%d" % (n + 1)) if n < 9 else " "
-                tail = "%s · %s" % (r["agent"], age(r)) if mixed else age(r)
-                if r["state"] == "needs you" and r["kind"]:
-                    tail = "%s · %s" % (r["kind"], tail)
-                tail += COST if costly(r) else ""
-                goal = GOAL_CELLS if r["goal"] else 0
-                wait = WAIT_CELLS if backgrounded(r) else 0
-                dot = 2 if goal or wait else 0
-                tag = clip(r["project"], TAG) if tagged(r, projects) else ""
-                topic = clip(r["topic"] or r["name"],
-                             max(10, cols - 8 - wide - goal - wait - dot - len(tail) - (len(tag) + 3 if tag else 0)))
+                tail, tag, room = parts(r, named)
+                if tag and room < TOPIC:
+                    short = len(tag) - (TOPIC - room)
+                    tag, room = (clip(tag, short), TOPIC) if short >= 4 else ("", room + len(tag) + 3)
+                goal, wait = r["goal"], backgrounded(r)
+                topic = clip(r["topic"] or r["name"], max(4, room))
                 style = "7;4" if key == selected else "4"
                 lines.append((" \033[2m%s\033[0m %s%s%s%s %s\033[%sm%s\033[0m\033[2m  %s\033[0m"
                               % (number, mark_of(r, wide), " " + WAIT if wait else "", " " + GOAL if goal else "",
-                                 " \033[2m·\033[0m" if dot else "", "%s \033[2m·\033[0m " % tag if tag else "", style, topic, tail),
+                                 " \033[2m·\033[0m" if goal or wait else "", "%s \033[2m·\033[0m " % tag if tag else "", style, topic, tail),
                               [(1, cols, key)]))
             return lines
 
@@ -2252,7 +2275,7 @@ def cmd_ui(args):
         view = lines[top:top + body]
         out, hit = ["\033[H"], {}
         for y, (text, spans) in enumerate(view, 1):
-            out.append(text + "\033[K" + ("\r\n" if y < height else ""))
+            out.append(crop(text, cols - 1) + "\033[K" + ("\r\n" if y < height else ""))
             if spans:
                 hit[y] = spans
         out.append("\033[J")

@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import time
+import unicodedata
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -702,6 +703,31 @@ mv "$HOME/next" %s
         plain = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", self.seen)
         self.assertRegex(plain, r"dear one  \w+ · \$")
         self.assertNotRegex(plain, r"cheap one  \w+ · \$")
+
+    def test_no_line_is_wider_than_a_narrow_pane(self):
+        rows = [{"name": "a", "topic": "Attached images in the input", "project": "rex-agent", "state": "done", "age_seconds": 5,
+                 "ship": {"branch": "b"}, "goal": "g", "model": "claude-fable-5-2"},
+                {"name": "b", "topic": "Which of the two", "project": "claudesessions", "state": "needs you", "kind": "permission", "age_seconds": 5},
+                {"name": "c", "topic": "Expensive models", "project": "claudesessions", "state": "working", "age_seconds": 800},
+                {"name": "d", "topic": "Codex parity", "project": "rex-agent", "state": "working", "age_seconds": 70, "agent": "codex"},
+                {"name": "e", "topic": "\u8cc7\u6599" * 20, "state": "idle", "age_seconds": 200000}]
+        path = os.path.join(self.home, "demo.json")
+        with open(path, "w") as f:
+            json.dump({"sessions": rows}, f)
+        self.env["REX_AGENT_DEMO"] = path
+        for cols in (20, 28, 36, 44, 67):
+            master = self.open(rows=30, cols=cols)
+            self.wait_for(master, "IDLE")
+            self.wait_for(master, "s shortcuts")
+            frame = self.seen[self.seen.rindex("\033[H", 0, self.seen.index("IDLE")):]
+            lines = frame[:frame.index("\033[J")].split("\r\n")
+            for line in lines:
+                plain = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line).rstrip("\r")
+                self.assertLess(sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in plain), cols, plain)
+            if cols >= 36:
+                self.assertIn("Expensive", frame)
+                self.assertIn("13m", frame)
+            self.assertEqual("codex" in frame, cols == 67)
 
     def test_the_input_is_a_box_under_the_sessions(self):
         self.world(2)
