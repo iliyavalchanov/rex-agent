@@ -57,6 +57,8 @@ def pane(key):
 
 def up():
     os.makedirs(STATE, exist_ok=True)
+    with open(DATA, "w") as f:
+        json.dump({"sessions": []}, f)
     rows, session = [], None
     for index, (tab, keys, ratios) in enumerate(TABS, 1):
         if session is None:
