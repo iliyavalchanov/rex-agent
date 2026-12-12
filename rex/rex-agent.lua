@@ -81,7 +81,24 @@ rex.action{
   end,
 }
 
+rex.action{
+  name     = "rex_agent_chat",
+  title    = "Rex Agent: Chat",
+  category = "Rex Agent",
+  keywords = "claude sessions agents chat tell start orchestrate",
+  run      = function(ctx)
+    local r, err = rex.exec({ agent, "chat", "--focus", ctx.block_id }, { timeout = 30 })
+    if r == nil or not r.ok then
+      error("rex-agent chat failed: " .. (err or (r and r.stderr) or "unknown"), 0)
+    end
+  end,
+}
+
 local key = rawget(_G, "REX_AGENT_KEY")
 if key == nil then key = rawget(_G, "CLAUDE_SESSIONS_KEY") end
 if key == nil then key = "cmd+j" end
 if key then rex.bind(key, "rex_agent_pick") end
+
+local chat_key = rawget(_G, "REX_AGENT_CHAT_KEY")
+if chat_key == nil and key ~= "cmd+shift+j" then chat_key = "cmd+shift+j" end
+if chat_key then rex.bind(chat_key, "rex_agent_chat") end

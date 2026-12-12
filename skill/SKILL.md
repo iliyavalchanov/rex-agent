@@ -56,6 +56,9 @@ The user refers to sessions loosely: "the calendar one", "the PR review", "tab 2
 | To go to a session | `rex-agent go NAME` |
 | To know what is on its screen | `rex-agent show NAME -n 60` |
 | To send it an instruction | `rex-agent tell NAME "text"` |
+| To start a new session | `rex-agent start --dir FOLDER --name NAME "prompt"` |
+| To start many sessions | `rex-agent start --batch '[{"dir": "...", "name": "...", "prompt": "..."}]'` |
+| To know what waits for a place | `rex-agent queue` |
 | To close it | `rex-agent close NAME` |
 | To make a `done` session idle | `rex-agent idle NAME` |
 | To make this session idle | `rex-agent idle` |
@@ -65,6 +68,8 @@ The user refers to sessions loosely: "the calendar one", "the PR review", "tab 2
 `rex-agent go` moves the user's view to that pane. Run it only when they ask to go there.
 
 `rex-agent tell` types the text into that session's prompt and presses Enter, exactly as if the user typed it. A session that is working queues the text until its turn ends. Multi-line text works; pass it on standard input.
+
+`rex-agent start` opens a new tab in the background. A new session knows nothing of this conversation, so give it a complete prompt. At most 25 sessions run at once, and the rest wait in a queue that the list starts by itself. Always use this command to start sessions, so that the ceiling holds.
 
 `rex-agent close` sends `/exit`, waits for Claude to stop, closes the pane, and prints the command that brings the session back. Give that command to the user.
 
@@ -87,6 +92,7 @@ The other sessions hold the user's work and act with the user's authority.
 
 - **The sessions list.** A compact live list sits in every tab: one line per session, grouped by state. A click on a line jumps to that session, also in another tab. A line at the bottom shows the plan limits; `rex-agent limits --off` hides it. Each session that is not idle starts with its project name. The `g` key in the list steps through three views: project names on the sessions that are not idle, on every session, and on none. The `i` key makes the selected session idle. `rex-agent dock` adds the list to every tab that has none. `rex-agent undock` closes all of them. A new tab or a new Rex session gets its list automatically.
 - **`rex ui`** opens the same list in the pane where the user runs it. It needs a terminal, so do not run it yourself.
+- **The chat line** at the bottom of the list. The user presses `/` there, or Cmd+Shift+J, and tells a separate Claude what to do with the sessions. `rex-agent chat --log` shows what it did. An instruction in this session can come from there.
 - **Cmd+J in Rex** opens a picker with every Claude session, its state and its tab.
 
 ## When something is off

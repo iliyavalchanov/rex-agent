@@ -1,0 +1,226 @@
+import json
+import os
+import pty
+import select
+import signal
+import struct
+import subprocess
+import sys
+import time
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fakes import AGENT, World
+
+
+def batch(count, name="s"):
+    return json.dumps([{"dir": "~", "name": "%s%d" % (name, n), "prompt": "work %d" % n} for n in range(count)])
+
+
+class Sessions(World):
+    def test_rows_are_in_order_of_urgency(self):
+        self.world(4)
+        world = self.get()
+        for pane, state in zip(world["panes"][1:], ("idle", "working", "blocked", "done")):
+            pane["state"] = state
+        self.put(world)
+        rows = json.loads(self.run_agent("--json"))["sessions"]
+        self.assertEqual([r["state"] for r in rows], ["needs you", "done", "working", "idle"])
+
+    def test_tell_types_and_presses_enter(self):
+        self.world(2)
+        self.run_agent("tell", "topic 1.", "do", "it")
+        self.assertEqual(self.get()["sent"], [["send", "b1", "do it"], ["send-key", "b1", "enter"]])
+
+    def test_tell_refuses_unsent_text_and_open_questions(self):
+        self.world(1, screen="❯ half a thought")
+        self.assertIn("unsent text", self.run_agent("tell", "topic 1.", "x", code=3))
+        self.assertIn("unsent text", self.run_agent("close", "topic 1.", code=3))
+        self.world(1)
+        world = self.get()
+        world["panes"][1]["state"] = "blocked"
+        self.put(world)
+        self.assertIn("waits for an answer", self.run_agent("tell", "topic 1.", "x", code=3))
+        self.assertEqual(self.get()["sent"], [])
+
+    def test_press(self):
+        self.world(1)
+        self.run_agent("press", "topic 1.", "down", "enter")
+        self.assertEqual([s[2] for s in self.get()["sent"]], ["down", "enter"])
+
+
+class Ceiling(World):
+    def queue(self):
+        with open(self.cache("queue.json")) as f:
+            return [q["name"] for q in json.load(f)]
+
+    def test_start(self):
+        self.run_agent("start", "--dir", "~", "--name", "one", "--model", "opus", "--", "-fix", "it")
+        pane, = self.claudes()
+        self.assertEqual(pane["command"], ["claude", "--name", "one", "--model", "opus", "--", "-fix it"])
+        self.assertEqual(pane["dir"], self.home)
+
+    def test_start_beside(self):
+        self.world(1)
+        self.run_agent("start", "--beside", "topic 1.", "go")
+        self.assertEqual([p["window"] for p in self.claudes()], ["w1", "w1"])
+
+    def test_bad_folder_starts_nothing(self):
+        self.assertIn("is not a folder", self.run_agent("start", "--batch", '[{"dir": "~"}, {"dir": "/nope"}]', code=2))
+        self.assertEqual(self.claudes(), [])
+
+    def test_thirty_become_25_and_a_queue_of_5(self):
+        out = self.run_agent("start", "--batch", batch(30))
+        self.assertIn("Started 25", out)
+        self.assertIn("5 wait in the queue", out)
+        self.assertEqual(len(self.claudes()), 25)
+        self.assertEqual(self.queue(), ["s25", "s26", "s27", "s28", "s29"])
+
+    def test_sessions_started_by_hand_count(self):
+        self.world(24)
+        self.run_agent("start", "--batch", batch(3))
+        self.assertEqual(len(self.claudes()), 25)
+        self.assertEqual(self.queue(), ["s1", "s2"])
+
+    def test_ceiling_holds_for_commands_at_the_same_time(self):
+        for proc in [self.spawn("start", "--batch", batch(5, "p%d-" % n)) for n in range(6)]:
+            proc.communicate(timeout=60)
+        self.assertEqual(len(self.claudes()), 25)
+        self.assertEqual(len(self.queue()), 5)
+
+    def test_panes_that_still_start_count(self):
+        self.world(20, new_runs="zsh")
+        self.run_agent("start", "--batch", batch(4))
+        self.run_agent("start", "--batch", batch(4, "t"))
+        self.assertEqual(len(self.claudes()), 25)
+
+    def test_a_closed_session_makes_room_in_order(self):
+        self.run_agent("start", "--batch", batch(27))
+        world = self.get()
+        world["panes"] = world["panes"][:-1]
+        self.put(world)
+        self.run_agent("start", "--name", "last", "x")
+        self.assertEqual(self.claudes()[-1]["title"], "s25")
+        self.assertEqual(self.queue(), ["s26", "last"])
+
+    def test_queue_has_an_end(self):
+        self.world(25)
+        self.assertIn("Refused 10", self.run_agent("start", "--batch", batch(60), code=4))
+        self.assertEqual(len(self.queue()), 50)
+        self.run_agent("queue", "--clear")
+        self.assertEqual(self.queue(), [])
+
+    def test_names_stay_unique(self):
+        self.run_agent("start", "--batch", '[{"name": "a"}, {"name": "a"}]')
+        self.assertEqual([p["title"] for p in self.claudes()], ["a", "a-2"])
+
+
+class Chat(World):
+    def test_reply_log_and_conversation(self):
+        self.world(1)
+        self.assertIn("All quiet.", self.run_agent("chat", "how", "is it"))
+        self.run_agent("chat", "and now")
+        first, second = self.calls()
+        self.assertIn("topic 1.", first["text"])
+        self.assertIn("1 of 25", first["text"])
+        self.assertTrue(first["text"].endswith("The user says:\nhow is it"))
+        self.assertEqual(first["chat"], "1")
+        self.assertNotIn("--resume", first["args"])
+        self.assertEqual(second["args"][second["args"].index("--resume") + 1], "c1")
+        log = self.run_agent("chat", "--log")
+        self.assertIn("$ rex-agent queue", log)
+        self.assertNotIn("\x1b", log)
+
+    def test_runs_only_its_own_commands(self):
+        self.run_agent("chat", "x")
+        args = self.calls()[0]["args"]
+        self.assertEqual(args[args.index("--permission-mode") + 1], "dontAsk")
+        self.assertEqual(args[args.index("--allowedTools") + 1:args.index("--disallowedTools")], ["Bash(rex-agent:*)", "Bash(rex:*)"])
+        self.assertIn("Bash(rex *claude*)", args)
+        self.assertIn("--safe-mode", args)
+
+    def test_new_conversation_when_the_old_one_is_gone(self):
+        os.makedirs(self.cache(""))
+        with open(self.cache("chat.json"), "w") as f:
+            json.dump({"conversation": "gone", "model": "opus"}, f)
+        self.assertIn("All quiet.", self.run_agent("chat", "x"))
+        with open(self.cache("chat.json")) as f:
+            self.assertEqual(json.load(f), {"conversation": "c1", "model": "opus"})
+
+    def test_one_message_at_a_time_and_stop(self):
+        first = self.spawn("chat", "wait here")
+        deadline = time.time() + 20
+        while not os.path.exists(os.path.join(self.home, "claude.jsonl")) and time.time() < deadline:
+            time.sleep(0.1)
+        self.assertIn("still works", self.run_agent("chat", "x", code=1))
+        self.assertIn("Stopped", self.run_agent("chat", "--stop"))
+        self.assertIn("Stopped.", first.communicate(timeout=20)[1])
+        self.assertIn("All quiet.", self.run_agent("chat", "x"))
+
+    def test_the_chat_cannot_start_itself_or_guess_a_folder(self):
+        self.run_agent("chat", "x", code=2, REX_AGENT_CHAT="1")
+        self.assertIn("--dir", self.run_agent("start", "x", code=2, REX_AGENT_CHAT="1"))
+
+
+class List(World):
+    def open(self, rows=24, cols=70):
+        import fcntl
+        import termios
+
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        proc = subprocess.Popen([sys.executable, AGENT, "ui"], env=self.env, cwd=self.home, stdin=slave, stdout=slave,
+                                stderr=subprocess.PIPE, start_new_session=True)
+        os.close(slave)
+        self.seen = ""
+
+        def stop():
+            proc.send_signal(signal.SIGTERM)
+            deadline = time.time() + 10
+            while proc.poll() is None and time.time() < deadline:
+                if select.select([master], [], [], 0.1)[0]:
+                    try:
+                        os.read(master, 65536)
+                    except OSError:
+                        break
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            proc.stderr.close()
+            os.close(master)
+
+        self.addCleanup(stop)
+        return master
+
+    def wait_for(self, master, text, seconds=20):
+        deadline = time.time() + seconds
+        while text not in self.seen:
+            if time.time() > deadline:
+                self.fail("%r did not show:\n%s" % (text, self.seen[-3000:]))
+            if select.select([master], [], [], 0.2)[0]:
+                self.seen += os.read(master, 65536).decode("utf-8", "ignore")
+
+    def test_type_a_message_and_read_the_reply(self):
+        self.world(2)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        self.assertIn("tell your agents what to do", self.seen)
+        os.write(master, b"/")
+        self.wait_for(master, "Enter send")
+        os.write(master, "qирж 1\x7f2\r".encode())
+        self.wait_for(master, "All quiet.")
+        self.assertEqual(self.calls()[0]["text"].split("\n")[-1], "qирж 2")
+        self.assertEqual(self.get()["sent"], [])
+
+    def test_the_list_starts_the_queue_when_a_session_closes(self):
+        self.run_agent("start", "--batch", batch(26))
+        world = self.get()
+        world["panes"] = world["panes"][:-1]
+        self.put(world)
+        master = self.open(rows=40)
+        self.wait_for(master, "s25")
+        self.assertEqual(len(self.claudes()), 25)
+
+
+if __name__ == "__main__":
+    unittest.main()
