@@ -81,9 +81,9 @@ SCENES = {
         ],
         "ask": {
             "kind": "Tool use",
-            "command": "mail - create_draft(subject: \"Pilot: next steps\") (MCP)",
-            "why": "Save the reply as a draft in the thread with Halden Foods",
-            "options": ["Yes", "Yes, and don't ask again for mail - create_draft commands", "No, and tell Claude what to do differently (esc)"],
+            "command": "mail - create_draft(\"Pilot: next steps\") (MCP)",
+            "why": "Save the reply to Halden Foods as a draft",
+            "options": ["Yes", "Yes, and don't ask again for this tool", "No, and tell Claude what to do differently (esc)"],
         },
     },
     "pitch": {

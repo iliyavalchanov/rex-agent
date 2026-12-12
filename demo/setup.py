@@ -36,8 +36,8 @@ ROWS = {
     "blog": ("blog-08", "idle", None, 9 * 3600),
 }
 SHIP = {"flaky": "fix/cart-fixture"}
-CHAT = [{"role": "user", "text": "have Codex upgrade us to React 19 while Claude fixes the flaky test"},
-        {"role": "assistant", "text": "I started both in the shop repo. shop-3f is Claude Code, shop-d9 is Codex."}]
+CHAT = [{"role": "user", "text": "Codex: upgrade to React 19. Claude: fix the flaky test"},
+        {"role": "assistant", "text": "Both run now. shop-3f is Claude Code, shop-d9 is Codex."}]
 
 
 def rex(*args):
@@ -90,9 +90,9 @@ def up():
             {"name": "week", "percent": 42, "resets_at": reset}, {"name": "Fable", "percent": 31, "resets_at": reset}]}}, f, indent=1)
     for anchor in anchors:
         call(session, "session.new_split", {
-            "anchor_id": anchor, "direction": "vertical", "side": "before", "ratio": 0.38, "focus": False,
+            "anchor_id": anchor, "direction": "vertical", "side": "before", "ratio": 0.43, "focus": False,
             "layout": {"block": {"flavor": SHELL, "label": "rex-agent", "options": {"command": [
-                "/usr/bin/env", "REX_AGENT_DEMO=" + DATA, PY, os.path.join(ROOT, "bin", "rex-agent"), "ui", "--docked"]}}}})
+                "/usr/bin/env", "REX_AGENT_DEMO=" + DATA, PY, os.path.join(ROOT, "bin", "rex-agent"), "ui"]}}}})
     print(session)
 
 
