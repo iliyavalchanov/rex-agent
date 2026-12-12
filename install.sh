@@ -138,6 +138,7 @@ if [ -d "$OLD_DEST" ]; then
   "$TARGET" undock >/dev/null 2>&1 || true
 fi
 rm -rf "$OLD_DEST" "$OLD_CACHE" "$CLAUDE_HOME/skills/$OLD"
+rm -f "$CACHE/chat.jsonl" "$CACHE/chat.json" "$CACHE/chat-run.json" "$CACHE/chat-run.json.lock"
 
 mkdir -p "$(dirname "$CONFIG")"
 if [ ! -f "$CONFIG" ] || ! grep -qF "$LOADS" "$CONFIG" || grep -qF "$OLD_LOADS" "$CONFIG"; then

@@ -36,8 +36,6 @@ ROWS = {
     "blog": ("blog-08", "idle", None, 9 * 3600),
 }
 SHIP = {"flaky": "fix/cart-fixture"}
-CHAT = [{"role": "user", "text": "Codex: upgrade to React 19. Claude: fix the flaky test"},
-        {"role": "assistant", "text": "Both run now. shop-3f is Claude Code, shop-d9 is Codex."}]
 
 
 def rex(*args):
@@ -86,7 +84,7 @@ def up():
         anchors.append(blocks[-1])
     with open(DATA, "w") as f:
         reset = time.time() + 3 * 86400
-        json.dump({"session_id": session, "sessions": rows, "chat": CHAT, "limits": {"fetched_at": None, "windows": [
+        json.dump({"session_id": session, "sessions": rows, "limits": {"fetched_at": None, "windows": [
             {"name": "week", "percent": 42, "resets_at": reset}, {"name": "Fable", "percent": 31, "resets_at": reset}]}}, f, indent=1)
     for anchor in anchors:
         call(session, "session.new_split", {
