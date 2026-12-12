@@ -88,6 +88,24 @@ esac
 '''
 
 
+def in_terminal(command, **more):
+    """Run a command with a terminal, and return its exit code and what it printed."""
+    ours, theirs = os.openpty()
+    proc = subprocess.Popen(command, stdin=theirs, stdout=theirs, stderr=theirs, **more)
+    os.close(theirs)
+    out = b""
+    while True:
+        try:
+            data = os.read(ours, 4096)
+        except OSError:
+            break
+        if not data:
+            break
+        out += data
+    os.close(ours)
+    return proc.wait(timeout=60), out.decode("utf-8", "replace").replace("\r\n", "\n")
+
+
 class World(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory()

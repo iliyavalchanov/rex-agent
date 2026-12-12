@@ -1,8 +1,12 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fakes import in_terminal
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OLD = "rex-claude-sessions"
@@ -143,6 +147,22 @@ class Install(unittest.TestCase):
         done = self.wrapper("send", "two words", "", "a:b *")
         self.assertEqual((done.returncode, done.stdout), (7, "[send]\n[two words]\n[]\n[a:b *]\n"))
         self.assertEqual(self.wrapper().returncode, 7)
+
+    def test_plain_rex_opens_a_session_in_a_terminal(self):
+        self.script("install.sh")
+        self.write("tools/rex", "#!/bin/sh\necho real rex\n", 0o755)
+        self.write(".local/bin/rex-agent", '#!/bin/sh\necho "agent $*"\n', 0o755)
+
+        def typed(*args):
+            return in_terminal([self.path(".local/bin/rex"), *args], env=self.env)[1]
+
+        self.assertIn("real rex", typed())
+        self.write(".local/bin/claude", "#!/bin/sh\n", 0o755)
+        self.assertIn("agent home", typed())
+        self.assertIn("real rex", typed("help"))
+        os.rename(self.path(".local/bin/claude"), self.path(".local/bin/codex"))
+        self.assertIn("agent home", typed())
+        self.assertEqual(self.wrapper().stdout, "real rex\n")
 
     def test_wrapper_never_runs_itself(self):
         self.script("install.sh")
