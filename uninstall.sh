@@ -1,32 +1,42 @@
 #!/bin/sh
 set -eu
 
-MARK="rex-claude-sessions"
-DEST="$HOME/.local/share/rex-claude-sessions"
-TARGET="$HOME/.local/bin/sessions"
+MARK="rex-agent"
+OLD="rex-claude-sessions"
+DEST="$HOME/.local/share/rex-agent"
+TARGET="$HOME/.local/bin/rex-agent"
+ALIAS="$HOME/.local/bin/sessions"
 CONFIG="${REX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua}"
+LOADS="rex-agent/rex/rex-agent.lua"
+OLD_LOADS="$OLD/rex/claude-sessions.lua"
 CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 
 say() { printf '%s\n' "$*"; }
+ours() { [ -f "$1" ] && [ ! -L "$1" ] && grep -q -e "# $MARK" -e "# $OLD" "$1" 2>/dev/null; }
 
-ours=0
-if [ -f "$TARGET" ] && [ ! -L "$TARGET" ] && grep -q "$MARK" "$TARGET" 2>/dev/null; then ours=1; fi
+for command in "$TARGET" "$ALIAS"; do
+  if ours "$command"; then
+    "$command" hook --remove >/dev/null 2>&1 || true
+    "$command" undock 2>/dev/null || true
+    break
+  fi
+done
 
-if [ "$ours" = 1 ]; then
-  "$TARGET" hook --remove >/dev/null 2>&1 || true
-  "$TARGET" undock 2>/dev/null || true
-  rm -f "$TARGET"
-  say "Removed $TARGET"
-fi
+for command in "$TARGET" "$ALIAS"; do
+  if ours "$command"; then
+    rm -f "$command"
+    say "Removed $command"
+  fi
+done
 
-if [ -f "$CONFIG" ] && grep -q "$MARK" "$CONFIG"; then
-  grep -v "$MARK" "$CONFIG" > "$CONFIG.tmp-$MARK" || true
+if [ -f "$CONFIG" ] && grep -qF -e "$LOADS" -e "$OLD_LOADS" "$CONFIG"; then
+  grep -vF -e "$LOADS" -e "$OLD_LOADS" "$CONFIG" > "$CONFIG.tmp-$MARK" || true
   cat "$CONFIG.tmp-$MARK" > "$CONFIG"
   rm -f "$CONFIG.tmp-$MARK"
-  say "Removed the rex-claude-sessions line from $CONFIG"
+  say "Removed the rex-agent line from $CONFIG"
 fi
 
-rm -rf "$CLAUDE_HOME/skills/rex-claude-sessions" "$HOME/.cache/rex-claude-sessions"
+rm -rf "$CLAUDE_HOME/skills/rex-agent" "$CLAUDE_HOME/skills/$OLD" "$HOME/.cache/rex-agent" "$HOME/.cache/$OLD"
 
 if command -v rex >/dev/null 2>&1; then
   rex config reload >/dev/null 2>&1 || true
@@ -34,5 +44,5 @@ elif [ -n "${REX_BIN_DIR:-}" ] && [ -x "$REX_BIN_DIR/rex" ]; then
   "$REX_BIN_DIR/rex" config reload >/dev/null 2>&1 || true
 fi
 
-rm -rf "$DEST"
-say "rex-claude-sessions is removed."
+rm -rf "$DEST" "$HOME/.local/share/$OLD"
+say "rex-agent is removed."

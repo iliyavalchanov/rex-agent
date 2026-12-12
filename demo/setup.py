@@ -84,7 +84,7 @@ def up():
         call(session, "session.new_split", {
             "anchor_id": blocks[-1], "direction": "vertical", "side": "before", "ratio": 0.38, "focus": False,
             "layout": {"block": {"flavor": SHELL, "label": "rex-agent", "options": {"command": [
-                "/usr/bin/env", "REX_CLAUDE_SESSIONS_DEMO=" + DATA, PY, os.path.join(ROOT, "bin", "sessions"), "ui", "--docked"]}}}})
+                "/usr/bin/env", "REX_AGENT_DEMO=" + DATA, PY, os.path.join(ROOT, "bin", "rex-agent"), "ui", "--docked"]}}}})
     with open(DATA, "w") as f:
         reset = time.time() + 3 * 86400
         json.dump({"session_id": session, "sessions": rows, "limits": {"fetched_at": None, "windows": [

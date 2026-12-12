@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rex-claude-sessions: which Claude Code session is waiting for you?</title>
+<title>rex-agent: which Claude Code session is waiting for you?</title>
 <meta name="description" content="One list, in every tab of the Rex terminal. It shows the Claude Code session that needs you, the ones that are done and the ones still working. Click a line and you are there.">
 <meta property="og:title" content="Which Claude Code session is waiting for you right now?">
 <meta property="og:description" content="One list, in every Rex tab. It shows the session that needs you. Click a line and you are there. Open source, one command to install.">
@@ -144,10 +144,10 @@
 <body>
 <div class="bar">
   <div class="bar-in">
-    <a class="name" href="/">rex-claude-sessions</a>
+    <a class="name" href="/">rex-agent</a>
     <nav>
       <a href="#install">Install</a>
-      <a class="btn" href="https://github.com/iliyavalchanov/rex-claude-sessions"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+      <a class="btn" href="https://github.com/iliyavalchanov/rex-agent"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
     </nav>
   </div>
 </div>
@@ -224,7 +224,7 @@
       </div>
       <div class="row">
         <h3>A command for your scripts</h3>
-        <p><code>sessions</code> prints the same list as a table. <code>sessions --json</code> gives it to your own scripts.</p>
+        <p><code>rex-agent</code> prints the same list as a table. <code>rex-agent --json</code> gives it to your own scripts.</p>
       </div>
     </div>
   </section>
@@ -241,36 +241,37 @@
 
     <h3 class="sub-h">Or let Claude Code do it</h3>
     <p>Paste this into a Claude Code session that runs in Rex.</p>
-    <pre class="block wrap-text" id="ask">Install rex-claude-sessions for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` in this Rex pane, then run `sessions doctor` and tell me what changed on my machine.</pre>
+    <pre class="block wrap-text" id="ask">Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` in this Rex pane, then run `rex-agent doctor` and tell me what changed on my machine.</pre>
     <button class="copylink" data-copy="ask">Copy prompt</button>
 
     <h3 class="sub-h">What the installer changes</h3>
     <p>Everything runs on your Mac. The tool sends nothing to a server itself. For the plan limits, it runs Claude Code, which asks Anthropic for them with your own login.</p>
     <dl class="files">
-      <div><dt>~/.local/share/rex-claude-sessions</dt><dd>The files.</dd></div>
-      <div><dt>~/.local/bin/sessions</dt><dd>The command.</dd></div>
+      <div><dt>~/.local/share/rex-agent</dt><dd>The files.</dd></div>
+      <div><dt>~/.local/bin/rex-agent</dt><dd>The command.</dd></div>
+      <div><dt>~/.local/bin/sessions</dt><dd>A second name for the command.</dd></div>
       <div><dt>~/.config/rex/init.lua</dt><dd>One line at the end, which loads the picker and the jump.</dd></div>
-      <div><dt>~/.claude/skills/rex-claude-sessions</dt><dd>The skill.</dd></div>
+      <div><dt>~/.claude/skills/rex-agent</dt><dd>The skill.</dd></div>
       <div><dt>~/.claude/settings.json</dt><dd>One hook after Bash commands. It notes each commit that a session makes, for the ship mark.</dd></div>
     </dl>
 
     <h3 class="sub-h">Remove it</h3>
-    <pre class="block">sh ~/.local/share/rex-claude-sessions/uninstall.sh</pre>
+    <pre class="block">sh ~/.local/share/rex-agent/uninstall.sh</pre>
   </section>
 
   <section>
     <h2>Commands</h2>
     <table>
-      <tr><td>sessions</td><td>Print every session: state, age, tab, pane and topic.</td></tr>
-      <tr><td>sessions limits</td><td>Print how much of your plan limits is used. Add --off to hide them.</td></tr>
-      <tr><td>sessions dock</td><td>Add the list to every tab that has none.</td></tr>
-      <tr><td>sessions undock</td><td>Close the list in every tab.</td></tr>
-      <tr><td>sessions go NAME</td><td>Switch Rex to a session.</td></tr>
-      <tr><td>sessions show NAME</td><td>Print the end of a session's screen.</td></tr>
-      <tr><td>sessions tell NAME "text"</td><td>Type text into a session's prompt and press Enter. It refuses when that session waits for an answer.</td></tr>
-      <tr><td>sessions close NAME</td><td>Exit a session, close its pane and print the command that resumes it.</td></tr>
-      <tr><td>sessions idle NAME</td><td>Make a done session idle. Press <code>i</code> in the list for the same.</td></tr>
-      <tr><td>sessions doctor</td><td>Check the installation and say what to fix.</td></tr>
+      <tr><td>rex-agent</td><td>Print every session: state, age, tab, pane and topic.</td></tr>
+      <tr><td>rex-agent limits</td><td>Print how much of your plan limits is used. Add --off to hide them.</td></tr>
+      <tr><td>rex-agent dock</td><td>Add the list to every tab that has none.</td></tr>
+      <tr><td>rex-agent undock</td><td>Close the list in every tab.</td></tr>
+      <tr><td>rex-agent go NAME</td><td>Switch Rex to a session.</td></tr>
+      <tr><td>rex-agent show NAME</td><td>Print the end of a session's screen.</td></tr>
+      <tr><td>rex-agent tell NAME "text"</td><td>Type text into a session's prompt and press Enter. It refuses when that session waits for an answer.</td></tr>
+      <tr><td>rex-agent close NAME</td><td>Exit a session, close its pane and print the command that resumes it.</td></tr>
+      <tr><td>rex-agent idle NAME</td><td>Make a done session idle. Press <code>i</code> in the list for the same.</td></tr>
+      <tr><td>rex-agent doctor</td><td>Check the installation and say what to fix.</td></tr>
     </table>
   </section>
 
@@ -290,22 +291,22 @@
     </div>
     <div class="qa">
       <h3>The list is gone. How do I get it back?</h3>
-      <p>Run <code>sessions dock</code>, or open the Rex command palette and choose "Claude: Open Sessions List".</p>
+      <p>Run <code>rex-agent dock</code>, or open the Rex command palette and choose "Claude: Open Sessions List".</p>
     </div>
     <div class="qa">
       <h3>Cmd+J is taken on my Mac.</h3>
-      <p>Put <code>CLAUDE_SESSIONS_KEY = "cmd+shift+j"</code> in your init.lua, above the rex-claude-sessions line. Use <code>false</code> for no key.</p>
+      <p>Put <code>REX_AGENT_KEY = "cmd+shift+j"</code> in your init.lua, above the rex-agent line. Use <code>false</code> for no key.</p>
     </div>
     <div class="qa">
       <h3>Something does not work.</h3>
-      <p>Run <code>sessions doctor</code>. If that does not help, <a href="https://github.com/iliyavalchanov/rex-claude-sessions/issues">open an issue</a>.</p>
+      <p>Run <code>rex-agent doctor</code>. If that does not help, <a href="https://github.com/iliyavalchanov/rex-agent/issues">open an issue</a>.</p>
     </div>
   </section>
 </div>
 
 <footer>
   <div class="foot">
-    <p>Built by <a href="https://iliya.ai">Iliya Valchanov</a>. <a href="https://github.com/iliyavalchanov/rex-claude-sessions">Source on GitHub</a>, MIT license.</p>
+    <p>Built by <a href="https://iliya.ai">Iliya Valchanov</a>. <a href="https://github.com/iliyavalchanov/rex-agent">Source on GitHub</a>, MIT license.</p>
     <p>Not affiliated with Anthropic or Superlogical.</p>
   </div>
 </footer>

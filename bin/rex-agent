@@ -12,13 +12,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-VERSION = "1.8.1"
+VERSION = "1.9.0"
+NAME = "rex-agent"
+OLD_NAME = "rex-claude-sessions"
 HOME = os.path.expanduser("~")
 CLAUDE_HOME = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
 REGISTRY = os.path.join(CLAUDE_HOME, "sessions")
 PROJECTS = os.path.join(CLAUDE_HOME, "projects")
 TERMINAL = "com.superlogical.terminal"
-STATE_DIR = os.path.join(HOME, ".cache", "rex-claude-sessions")
+STATE_DIR = os.path.join(HOME, ".cache", NAME)
 GO_FILE = os.path.join(STATE_DIR, "go.json")
 SHIP_DIR = os.path.join(STATE_DIR, "ship")
 LABELS_OFF = os.path.join(STATE_DIR, "labels-off")
@@ -27,11 +29,11 @@ LIMITS_OFF = os.path.join(STATE_DIR, "limits-off")
 LIMITS_TRIED = os.path.join(STATE_DIR, "limits-tried")
 CLAUDE_STATE = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or HOME, ".claude.json")
 ALERT_DIR = os.path.join(STATE_DIR, "alerts")
-ALERT = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "rex-claude-sessions", "alert")
+ALERT = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), NAME, "alert")
 SETTINGS = os.path.join(CLAUDE_HOME, "settings.json")
 REX_CONFIG = os.environ.get("REX_CONFIG") or os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "rex", "init.lua")
-DEMO = os.environ.get("REX_CLAUDE_SESSIONS_DEMO")
+DEMO = os.environ.get("REX_AGENT_DEMO") or os.environ.get("REX_CLAUDE_SESSIONS_DEMO")
 SHARED = os.path.join(STATE_DIR, "list-%s" % hashlib.sha1(("1 " + (os.environ.get("REX_SERVER") or "")).encode()).hexdigest()[:8])
 
 
@@ -671,12 +673,12 @@ def cmd_limits(args):
         if args.off:
             with open(LIMITS_OFF, "w"):
                 pass
-            print("The limits are off. `sessions limits --on` turns them on.")
+            print("The limits are off. `rex-agent limits --on` turns them on.")
             return
         if os.path.exists(LIMITS_OFF):
             os.remove(LIMITS_OFF)
     elif os.path.exists(LIMITS_OFF):
-        print("The limits are off. `sessions limits --on` turns them on.")
+        print("The limits are off. `rex-agent limits --on` turns them on.")
         return
     refresh_limits(60)
     print(limits_line(shutil.get_terminal_size((120, 24)).columns, sys.stdout.isatty())
@@ -739,7 +741,7 @@ def find(rows, ref):
     if len(hits) == 1:
         return hits[0]
     if not hits:
-        die("No session matches '%s'. Run `sessions` to see the names." % ref, 2)
+        die("No session matches '%s'. Run `rex-agent` to see the names." % ref, 2)
     die("'%s' matches %d sessions: %s. Use the full session name." % (ref, len(hits), ", ".join(h["name"] for h in hits)), 2)
 
 
@@ -872,11 +874,11 @@ def guard(row, force, action):
     if force:
         return
     if row["state"] == "needs you":
-        die("%s waits for an answer (%s). Look first with `sessions show %s`. Add --force to %s anyway."
+        die("%s waits for an answer (%s). Look first with `rex-agent show %s`. Add --force to %s anyway."
             % (row["name"], row["kind"] or "blocked", row["name"], action), 3)
     pending = unsent_text(row)
     if pending is None:
-        die("No prompt box found on the screen of %s. Look first with `sessions show %s`. Add --force to %s anyway."
+        die("No prompt box found on the screen of %s. Look first with `rex-agent show %s`. Add --force to %s anyway."
             % (row["name"], row["name"], action), 3)
     if pending:
         die("The prompt box of %s already holds unsent text: \"%s\". Add --force to %s anyway."
@@ -982,7 +984,7 @@ def cmd_idle(args):
     else:
         row = next((r for r in rows if r["me"]), None)
         if row is None:
-            die("No Claude session runs in this pane. Name the session: `sessions idle NAME`.", 2)
+            die("No Claude session runs in this pane. Name the session: `rex-agent idle NAME`.", 2)
     if args.after_turn:
         idle_after_turn(row)
         return
@@ -1092,7 +1094,7 @@ def cmd_label(args):
     elif os.path.exists(LABELS_OFF):
         os.remove(LABELS_OFF)
     print("%d pane label%s updated." % (changed, "" if changed == 1 else "s"))
-    print("The list leaves the labels alone until you run `sessions label`." if args.reset
+    print("The list leaves the labels alone until you run `rex-agent label`." if args.reset
           else "The list keeps each label equal to its session's topic.")
 
 
@@ -1119,7 +1121,7 @@ def alert(row):
 
 
 GROUPS = {"needs you": "NEEDS YOU", "error": "FAILED", "done": "DONE, NOT READ YET", "working": "WORKING", "idle": "IDLE", "unknown": "UNKNOWN"}
-SELF = os.path.join(HOME, ".local", "bin", "sessions")
+SELF = os.path.join(HOME, ".local", "bin", NAME)
 if not os.path.exists(SELF):
     SELF = os.path.abspath(__file__)
 PANEL_COLS = 67
@@ -1200,7 +1202,7 @@ def cmd_ui(args):
     import tty
 
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        die("`sessions ui` needs a terminal.", 2)
+        die("`rex-agent ui` needs a terminal.", 2)
 
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
@@ -1773,9 +1775,13 @@ def cmd_ui(args):
 COMMITS = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|-\S+))*\s+(?:commit|merge|rebase|cherry-pick|revert|am)\b")
 FOLDERS = re.compile(r"(?:\bcd|\s-C)\s+(?:\"([^\"]+)\"|'([^']+)'|([^\s;&|]+))")
 ASSIGNED = re.compile(r"(?:^|[\s;&|])([A-Za-z_]\w*)=(?:\"([^\"]*)\"|'([^']*)'|([^\s;&|]+))")
-HOOK_MARK = "rex-claude-sessions"
-HOOK = {"type": "command", "command": '"$HOME/.local/bin/sessions" hook 2>/dev/null || true # %s' % HOOK_MARK,
+HOOK = {"type": "command", "command": '"$HOME/.local/bin/%s" hook 2>/dev/null || true # %s' % (NAME, NAME),
         "async": True, "timeout": 30}
+
+
+def hook_of(hook):
+    command = (hook.get("command") or "").rstrip()
+    return next((name for name in (NAME, OLD_NAME) if command.endswith("# " + name)), None)
 
 
 def commit_folders(command, cwd):
@@ -1793,8 +1799,9 @@ def commit_folders(command, cwd):
 def hooked():
     try:
         with open(SETTINGS) as f:
-            return HOOK_MARK in f.read()
-    except OSError:
+            groups = (json.load(f).get("hooks") or {}).get("PostToolUse") or []
+        return any(hook_of(h) == NAME for group in groups for h in group.get("hooks") or [])
+    except (OSError, ValueError, AttributeError, TypeError):
         return False
 
 
@@ -1813,7 +1820,7 @@ def set_hook(on):
     groups = (settings.get("hooks") or {}).get("PostToolUse") or []
     kept = []
     for group in groups:
-        ours = [h for h in group.get("hooks") or [] if HOOK_MARK in (h.get("command") or "")]
+        ours = [h for h in group.get("hooks") or [] if hook_of(h)]
         if not ours:
             kept.append(group)
         elif len(ours) < len(group.get("hooks") or []):
@@ -1831,8 +1838,8 @@ def set_hook(on):
         settings["hooks"] = hooks
     else:
         settings.pop("hooks", None)
-    if text and not os.path.exists(SETTINGS + ".before-" + HOOK_MARK):
-        shutil.copy2(SETTINGS, SETTINGS + ".before-" + HOOK_MARK)
+    if text and not os.path.exists(SETTINGS + ".before-" + NAME):
+        shutil.copy2(SETTINGS, SETTINGS + ".before-" + NAME)
     indent = re.search(r"\n([ \t]+)\"", text)
     os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
     with open(SETTINGS + ".tmp", "w") as f:
@@ -1880,18 +1887,18 @@ def cmd_doctor(args):
     check("rex command: %s" % REX, os.path.isfile(REX), "Install Rex from https://rex.superlogical.com and open it once.")
     who = rex_json("whoami", "--json", check=False)
     check("Rex server answers", bool(who), "Open the Rex app, then run this again.")
-    check("this shell runs in a Rex pane", bool(os.environ.get("REX_BLOCK")), "Run `sessions` from a pane in Rex.")
+    check("this shell runs in a Rex pane", bool(os.environ.get("REX_BLOCK")), "Run `rex-agent` from a pane in Rex.")
     try:
         with open(REX_CONFIG) as f:
-            loaded = "rex-claude-sessions" in f.read()
+            loaded = "%s/rex/%s.lua" % (NAME, NAME) in f.read()
     except OSError:
         loaded = False
-    check("Rex config loads claude-sessions.lua: %s" % REX_CONFIG, loaded, "Run the installer again. It adds one line to that file.")
+    check("Rex config loads %s.lua: %s" % (NAME, REX_CONFIG), loaded, "Run the installer again. It adds one line to that file.")
     listed = rex("actions", check=False)
     check("Rex knows the claude_go action", "claude_go" in listed, "Run `rex config reload`, then `rex config check`.")
     check("Claude Code session folder: %s" % REGISTRY, os.path.isdir(REGISTRY), "Start Claude Code once. Set CLAUDE_CONFIG_DIR if you moved its folder.")
-    check("`sessions` is on your PATH", bool(shutil.which("sessions")), "Add ~/.local/bin to your PATH.")
-    check("Claude Code runs the commit hook for the ship mark: %s" % SETTINGS, hooked(), "Run `sessions hook --install`.")
+    check("`rex-agent` is on your PATH", bool(shutil.which(NAME)), "Add ~/.local/bin to your PATH.")
+    check("Claude Code runs the commit hook for the ship mark: %s" % SETTINGS, hooked(), "Run `rex-agent hook --install`.")
     if all(checks):
         rows, other = collect()
         print("\n%d Claude Code session%s found, %d other pane%s." % (len(rows), "" if len(rows) == 1 else "s", other, "" if other == 1 else "s"))
@@ -1909,8 +1916,8 @@ def cmd_list(args):
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="sessions", description="One list of every running Claude Code session in Rex, with actions.")
-    ap.add_argument("--version", action="version", version="rex-claude-sessions %s" % VERSION)
+    ap = argparse.ArgumentParser(prog=NAME, description="One list of every running Claude Code session in Rex, with actions.")
+    ap.add_argument("--version", action="version", version="%s %s" % (NAME, VERSION))
     ap.add_argument("--json", action="store_true", help="print JSON")
     ap.add_argument("--detail", action="store_true", help="with --json: add the last prompt and the end of the last reply")
     ap.set_defaults(func=cmd_list)

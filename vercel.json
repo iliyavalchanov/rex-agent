@@ -7,22 +7,22 @@
   "redirects": [
     {
       "source": "/install.sh",
-      "destination": "https://raw.githubusercontent.com/iliyavalchanov/rex-claude-sessions/main/install.sh",
+      "destination": "https://raw.githubusercontent.com/iliyavalchanov/rex-agent/main/install.sh",
       "permanent": false
     },
     {
       "source": "/install",
-      "destination": "https://raw.githubusercontent.com/iliyavalchanov/rex-claude-sessions/main/install.sh",
+      "destination": "https://raw.githubusercontent.com/iliyavalchanov/rex-agent/main/install.sh",
       "permanent": false
     },
     {
       "source": "/uninstall.sh",
-      "destination": "https://raw.githubusercontent.com/iliyavalchanov/rex-claude-sessions/main/uninstall.sh",
+      "destination": "https://raw.githubusercontent.com/iliyavalchanov/rex-agent/main/uninstall.sh",
       "permanent": false
     },
     {
       "source": "/github",
-      "destination": "https://github.com/iliyavalchanov/rex-claude-sessions",
+      "destination": "https://github.com/iliyavalchanov/rex-agent",
       "permanent": false
     }
   ],

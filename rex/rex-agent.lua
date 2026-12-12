@@ -1,6 +1,6 @@
-local home     = os.getenv("HOME")
-local sessions = home .. "/.local/bin/sessions"
-local go_file  = home .. "/.cache/rex-claude-sessions/go.json"
+local home    = os.getenv("HOME")
+local agent   = home .. "/.local/bin/rex-agent"
+local go_file = home .. "/.cache/rex-agent/go.json"
 
 local function jump(target)
   local _, err = rex.call("session.focus_block", { session_id = target.session_id, block_id = target.block_id })
@@ -15,9 +15,9 @@ rex.action{
   keywords = "sessions list control center agents jump",
   args     = { dry = "boolean?" },
   run      = function(ctx, args)
-    local r, err = rex.exec({ sessions, "--json" }, { timeout = 20 })
+    local r, err = rex.exec({ agent, "--json" }, { timeout = 20 })
     if r == nil or not r.ok then
-      error("sessions failed: " .. (err or (r and r.stderr) or "unknown"), 0)
+      error("rex-agent failed: " .. (err or (r and r.stderr) or "unknown"), 0)
     end
     local data = rex.json.decode(r.stdout) or {}
     local icons = { ["needs you"] = "person", error = "tag", done = "star", working = "gear", idle = "clock" }
@@ -74,13 +74,14 @@ rex.action{
   category = "Claude",
   keywords = "sessions control center links list dock",
   run      = function()
-    local r, err = rex.exec({ sessions, "dock" }, { timeout = 30 })
+    local r, err = rex.exec({ agent, "dock" }, { timeout = 30 })
     if r == nil or not r.ok then
-      error("sessions dock failed: " .. (err or (r and r.stderr) or "unknown"), 0)
+      error("rex-agent dock failed: " .. (err or (r and r.stderr) or "unknown"), 0)
     end
   end,
 }
 
-local key = rawget(_G, "CLAUDE_SESSIONS_KEY")
+local key = rawget(_G, "REX_AGENT_KEY")
+if key == nil then key = rawget(_G, "CLAUDE_SESSIONS_KEY") end
 if key == nil then key = "cmd+j" end
 if key then rex.bind(key, "claude_sessions") end
