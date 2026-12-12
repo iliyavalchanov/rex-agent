@@ -1247,6 +1247,8 @@ PANEL_COLS = 67
 PANEL_ROWS = 20
 CELL = 46
 TAG = 18
+BOXED = 14
+BOX_WIDTH = 100
 
 
 def window_cells(sessions=None):
@@ -1267,7 +1269,7 @@ def dock(only=None):
     rows, _ = collect()
     windows, everything = list(LAST["windows"]), list(LAST["panes"])
     cells = window_cells({w["session_id"] for w in windows if w["window_id"] in only} if only else None)
-    want = min(32, max(PANEL_ROWS, len(rows) + 9))
+    want = min(32, max(PANEL_ROWS, len(rows) + 11))
     made = 0
     for w in windows:
         if only and w["window_id"] not in only:
@@ -1327,7 +1329,7 @@ def cmd_ui(args):
     dirty, redraw, stop = threading.Event(), threading.Event(), threading.Event()
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
-             "typing": False, "text": "", "at": 0, "hidden": 0, "input": None, "pasting": False}
+             "typing": False, "text": "", "at": 0, "hidden": 0, "input": (), "pasting": False}
     listeners, owned, settled, worked, tabs = {}, {}, {}, {}, {}
     server, ended, hosted = "server", set(), set()
     lead = {"fd": None}
@@ -1775,7 +1777,9 @@ def cmd_ui(args):
             lines, body = grid(), height
         else:
             lines = listing()
-            room = height - (3 if usage_line else 2) - 1
+            boxed = height >= BOXED
+            foot = 2 if usage_line else 1
+            room = height - foot - (3 if boxed else 1) - 1
             talk = chat_lines(max(20, cols - 2), max(2, min(12 if typing else 6, room // 2)), typing) if chat_stamp() != hidden else []
             body = max(1, room - len(talk))
         top = 0
@@ -1790,25 +1794,35 @@ def cmd_ui(args):
                 hit[y] = spans
         out.append("\033[J")
         if not compact:
-            y = height - 1 - (1 if usage_line else 0) - len(talk)
+            y = len(view) + 2
             for n, (color, line) in enumerate(talk):
                 out.append("\033[%d;1H \033[%sm%s\033[0m\033[K" % (y + n, color, line))
-            room = max(8, cols - 4)
+            y += len(talk)
+            wide = min(cols - 2, BOX_WIDTH)
+            room = max(8, wide - 6 if boxed else cols - 4)
             first = max(0, at - room + 1)
             if typing:
                 cursor = draft[at:at + 1] or " "
-                shown_text = "%s\033[7m%s\033[0m%s" % (draft[first:at], cursor, draft[at + 1:first + room])
-                out.append("\033[%d;1H \033[1m›\033[0m %s\033[K" % (height - 1, shown_text))
+                line = "%s\033[7m%s\033[0m%s" % (draft[first:at], cursor, draft[at + 1:first + room])
             else:
-                out.append("\033[%d;1H \033[2m› %s\033[0m\033[K" % (height - 1, clip(draft, room) or "tell your agents what to do"))
+                line = clip(draft or "tell your agents what to do", room)
+            if boxed:
+                edge = "36" if typing else "0"
+                out.append("\033[%d;2H\033[%sm╭%s╮\033[0m" % (y, edge, "─" * (wide - 2)))
+                out.append("\033[%d;2H\033[%sm│\033[0m \033[1m›\033[0m %s\033[K" % (y + 1, edge, line))
+                out.append("\033[%d;%dH\033[%sm│\033[0m" % (y + 1, wide + 1, edge))
+                out.append("\033[%d;2H\033[%sm╰%s╯\033[0m" % (y + 2, edge, "─" * (wide - 2)))
+            else:
+                out.append("\033[%d;1H \033[1m›\033[0m %s\033[K" % (y, line))
+            entry = range(y, y + (3 if boxed else 1))
         if usage_line:
-            out.append("\033[%d;1H %s\033[K" % (height - 2, usage_line))
+            out.append("\033[%d;1H %s\033[K" % (height - 1, usage_line))
         if problem or not compact:
             footer = problem or ("Enter send · Esc leave · Ctrl+N new chat · Ctrl+C stop" if typing else
                                  note or "/ chat · ↑↓ Enter · 1-9 · i idle · g projects · r refresh · q quit")
             out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (height, "31" if problem else "2", clip(footer, max(10, cols - 2))))
         with lock:
-            state["hit"], state["input"] = hit, None if compact else height - 1
+            state["hit"], state["input"] = hit, () if compact else entry
         sys.stdout.write("".join(out))
         sys.stdout.flush()
 
@@ -1929,7 +1943,7 @@ def cmd_ui(args):
                 elif mouse.group(4) == "M" and button & 3 == 0 and not button & 32:
                     with lock:
                         key = next((k for x0, x1, k in state["hit"].get(y, []) if x0 <= x <= x1), None)
-                        if y == state["input"]:
+                        if y in state["input"]:
                             state["typing"] = True
                             redraw.set()
                     if key:
