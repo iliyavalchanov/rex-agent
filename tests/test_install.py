@@ -123,13 +123,44 @@ class Install(unittest.TestCase):
         self.assertEqual(self.read(".local/bin/sessions"), "#!/bin/sh\necho mine\n")
         self.assertTrue(os.access(self.path(".local/bin/rex-agent"), os.X_OK))
 
+    def wrapper(self, *args, **env):
+        return subprocess.run([self.path(".local/bin/rex"), *args], env=dict(self.env, **env), capture_output=True, text=True, timeout=30)
+
+    def test_rex_ui_and_pass_through(self):
+        self.script("install.sh")
+        self.write("tools/rex", '#!/bin/sh\nfor a in "$@"; do echo "[$a]"; done\nexit 7\n', 0o755)
+        self.assertIn("`rex-agent ui` needs a terminal.", self.wrapper("ui").stderr)
+        done = self.wrapper("send", "two words", "", "a:b *")
+        self.assertEqual((done.returncode, done.stdout), (7, "[send]\n[two words]\n[]\n[a:b *]\n"))
+        self.assertEqual(self.wrapper().returncode, 7)
+
+    def test_wrapper_never_runs_itself(self):
+        self.script("install.sh")
+        folder = self.path(".local/bin")
+        path = folder + ":" + self.env["PATH"]
+        self.assertEqual(self.wrapper("ls", REX_BIN_DIR=folder, PATH=path).returncode, 127)
+        found = self.wrapper("whoami", REX_BIN_DIR="", PATH=path + ":" + self.path("tools"))
+        self.assertEqual((found.returncode, found.stdout), (0, "{}\n"))
+
+    def test_leaves_a_rex_command_of_the_user(self):
+        self.write(".local/bin/rex", "#!/bin/sh\necho mine\n", 0o755)
+        self.assertIn("Use 'rex-agent ui'", self.script("install.sh"))
+        self.script("uninstall.sh")
+        self.assertEqual(self.read(".local/bin/rex"), "#!/bin/sh\necho mine\n")
+
+    def test_wrapper_can_be_turned_off(self):
+        self.script("install.sh")
+        self.env["REX_AGENT_WRAPPER"] = "0"
+        self.script("install.sh")
+        self.assertFalse(os.path.exists(self.path(".local/bin/rex")))
+
     def test_uninstall(self):
         self.write(".config/rex/init.lua", "-- mine\n")
         self.write(".claude/settings.json", json.dumps({"model": "x"}))
         self.script("install.sh")
         out = self.script("uninstall.sh")
         self.assertIn("rex-agent is removed.", out)
-        for gone in (".local/bin/rex-agent", ".local/bin/sessions", ".local/share/rex-agent", ".cache/rex-agent",
+        for gone in (".local/bin/rex-agent", ".local/bin/sessions", ".local/bin/rex", ".local/share/rex-agent", ".cache/rex-agent",
                      ".claude/skills/rex-agent"):
             self.assertFalse(os.path.exists(self.path(gone)), gone)
         self.assertEqual(self.read(".config/rex/init.lua").strip(), "-- mine")

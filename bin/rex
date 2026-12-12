@@ -1,0 +1,13 @@
+#!/bin/sh
+# rex-agent
+# Adds `rex ui`. Every other command goes to the real rex, unchanged.
+if [ "${1:-}" = "ui" ]; then exec "$HOME/.local/bin/rex-agent" "$@"; fi
+IFS=:
+for dir in "${REX_BIN_DIR:-}" "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS" $PATH; do
+  if [ -f "$dir/rex" ] && [ -x "$dir/rex" ] && ! head -c 24 "$dir/rex" | grep -q '^# rex-agent$'; then
+    unset IFS
+    exec "$dir/rex" "$@"
+  fi
+done
+echo "rex: the Rex command was not found. Install Rex from https://rex.superlogical.com." >&2
+exit 127

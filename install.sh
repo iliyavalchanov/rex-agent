@@ -10,6 +10,7 @@ OLD_DEST="$HOME/.local/share/$OLD"
 BIN="$HOME/.local/bin"
 TARGET="$BIN/rex-agent"
 ALIAS="$BIN/sessions"
+WRAPPER="$BIN/rex"
 CACHE="$HOME/.cache/rex-agent"
 OLD_CACHE="$HOME/.cache/$OLD"
 OWN="${XDG_CONFIG_HOME:-$HOME/.config}/rex-agent"
@@ -102,6 +103,18 @@ else
   say "Left $ALIAS alone, because it is not from rex-agent. Use 'rex-agent' for every command."
 fi
 
+UI=""
+if [ "${REX_AGENT_WRAPPER:-1}" = "0" ]; then
+  if ours "$WRAPPER"; then rm -f "$WRAPPER"; fi
+elif ours "$WRAPPER" || { [ ! -e "$WRAPPER" ] && [ ! -L "$WRAPPER" ]; }; then
+  cp "$DEST/bin/rex" "$WRAPPER.tmp-$MARK"
+  chmod +x "$WRAPPER.tmp-$MARK"
+  mv -f "$WRAPPER.tmp-$MARK" "$WRAPPER"
+  UI="$WRAPPER"
+else
+  say "Left $WRAPPER alone, because it is not from rex-agent. Use 'rex-agent ui' in place of 'rex ui'."
+fi
+
 MOVED=""
 if [ -d "$OLD_DEST" ]; then
   MOVED=1
@@ -146,6 +159,7 @@ say "rex-agent is installed."
 if [ -n "$MOVED" ]; then say "It replaces rex-claude-sessions on this Mac. Your settings moved with it."; fi
 say "  command   $TARGET"
 if [ -n "$SECOND" ]; then say "  also      $SECOND, a second name for the same command"; fi
+if [ -n "$UI" ]; then say "  rex ui    $UI, which passes every other command to Rex"; fi
 say "  files     $DEST"
 say "  Rex       one line added to $CONFIG"
 if [ -n "$SKILL" ]; then say "  skill     $SKILL"; fi
