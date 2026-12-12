@@ -2602,6 +2602,8 @@ def cmd_doctor(args):
 
 
 def cmd_list(args):
+    if not args.json and sys.stdin.isatty() and sys.stdout.isatty():
+        return cmd_ui(args)
     rows, other = collect(with_detail=getattr(args, "detail", False))
     if getattr(args, "json", False):
         json.dump({"generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -2664,7 +2666,7 @@ def main():
     label = sub.add_parser("label", help="set each Claude pane's label to its topic, and let the list keep it so")
     label.add_argument("--reset", action="store_true", help="set the labels back to 'shell', and let the list leave them alone")
     label.set_defaults(func=cmd_label)
-    ui = sub.add_parser("ui", help="live list of sessions; click a line to go to that session")
+    ui = sub.add_parser("ui", help="live list of sessions; click a line to go to that session; the same as no command")
     ui.add_argument("--docked", action="store_true", help=argparse.SUPPRESS)
     ui.set_defaults(func=cmd_ui)
     sub.add_parser("dock", help="put the compact sessions list in every tab").set_defaults(func=cmd_dock)

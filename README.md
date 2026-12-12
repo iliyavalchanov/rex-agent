@@ -40,7 +40,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 - **Pane labels that follow.** The label of a Claude pane in Rex shows the session's topic. It follows when the topic changes, for example after `/rename`, and it goes back to `shell` when Claude exits. A label that you set by hand stays.
 - **Cmd+J picker.** Press Cmd+J anywhere in Rex, type a few letters of a session's topic and press Enter.
 - **A skill for Claude Code.** Ask any session "what waits for me?" and it reports on the others. It can pass your instruction to another session or close one. Those two actions go through Claude Code's normal permission prompt.
-- **A plain command.** `rex-agent` prints the same list as a table. `rex-agent --json` gives it to your own scripts.
+- **A command for your scripts.** `rex-agent --json` gives the same list to your own scripts. `rex-agent | cat` prints it as a table.
 
 | Mark | State | Meaning |
 | --- | --- | --- |
@@ -62,9 +62,9 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 
 | Command | What it does |
 | --- | --- |
-| `rex-agent` | Print every session: state, age, tab, pane and topic. |
-| `rex-agent --json --detail` | The same as JSON, with the last prompt and the end of the last reply. |
-| `rex ui` | Open the list in the pane you are in. `rex-agent ui` does the same. |
+| `rex-agent` | Open the list in the pane you are in. `rex-agent ui` and `rex ui` do the same. |
+| `rex-agent \| cat` | Print every session as a table: state, age, tab, pane and topic. |
+| `rex-agent --json --detail` | The same sessions as JSON, with the last prompt and the end of the last reply. |
 | `rex-agent dock` | Add the list to every tab that has none. |
 | `rex-agent undock` | Close the list in every tab. |
 | `rex-agent go NAME` | Switch Rex to a session. |

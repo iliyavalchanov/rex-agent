@@ -228,7 +228,7 @@
       </div>
       <div class="row">
         <h3>A command for your scripts</h3>
-        <p><code>rex-agent</code> prints the same list as a table. <code>rex-agent --json</code> gives it to your own scripts.</p>
+        <p><code>rex-agent --json</code> gives the same list to your own scripts. <code>rex-agent | cat</code> prints it as a table.</p>
       </div>
     </div>
   </section>
@@ -267,9 +267,9 @@
   <section>
     <h2>Commands</h2>
     <table>
-      <tr><td>rex-agent</td><td>Print every session: state, age, tab, pane and topic.</td></tr>
+      <tr><td>rex-agent</td><td>Open the list in the pane you are in. rex ui does the same.</td></tr>
+      <tr><td>rex-agent | cat</td><td>Print every session as a table: state, age, tab, pane and topic.</td></tr>
       <tr><td>rex-agent limits</td><td>Print how much of your plan limits is used. Add --off to hide them.</td></tr>
-      <tr><td>rex ui</td><td>Open the list in the pane you are in.</td></tr>
       <tr><td>rex-agent chat "text"</td><td>Tell the chat what to do with your sessions. --log prints everything it did.</td></tr>
       <tr><td>rex-agent start "text"</td><td>Start a session in a new tab. At most 25 run at once, the rest wait.</td></tr>
       <tr><td>rex-agent queue</td><td>Print the sessions that wait for a place.</td></tr>
