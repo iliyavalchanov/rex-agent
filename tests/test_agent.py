@@ -353,6 +353,19 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 2.")
         self.assertNotIn("Update to", self.seen)
 
+    def test_the_button_shows_when_an_older_list_leads(self):
+        import fcntl
+        import hashlib
+
+        self.world(1)
+        self.release("v99.0.0")
+        path = self.cache("list-%s.lock" % hashlib.sha1(b"1 ").hexdigest()[:8])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        lock = open(path, "w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        self.wait_for(self.open(), " Update to 99.0.0 ")
+
     def test_a_failed_update_says_so_and_keeps_the_button(self):
         self.world(1)
         self.release("v99.0.0", "exit 3\n")
