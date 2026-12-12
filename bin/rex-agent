@@ -1599,7 +1599,7 @@ def cmd_ui(args):
     dirty, redraw, stop = threading.Event(), threading.Event(), threading.Event()
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
-             "typing": False, "text": "", "at": 0, "hidden": 0, "input": (), "pasting": False, "room": 60,
+             "help": False, "foot": 0, "typing": False, "text": "", "at": 0, "hidden": 0, "input": (), "pasting": False, "room": 60,
              "button": None, "updating": False}
     listeners, owned, settled, worked, tabs = {}, {}, {}, {}, {}
     server, ended, hosted = "server", set(), set()
@@ -2059,6 +2059,7 @@ def cmd_ui(args):
         with lock:
             selected, note, problem, loaded = state["selected"], state["note"], state["problem"], state["loaded"]
             typing, draft, at, hidden = state["typing"], state["text"], state["at"], state["hidden"]
+            shortcuts = state["help"]
 
         def age(r):
             return age_text(now - r["since"]) if r.get("since") else "-"
@@ -2117,14 +2118,18 @@ def cmd_ui(args):
                               [(1, cols, key)]))
             return lines
 
+        def helped():
+            return [("\033[1m Shortcuts\033[0m", [])] + [(" \033[1m%-9s\033[0m\033[2m%s\033[0m" % (keys, clip(does, max(4, cols - 11))), [])
+                                                        for keys, does in SHORTCUTS if keys != "u" or newer()]
+
         compact = height <= 6
         usage_line = "" if compact else limits_line(cols - 2)
         tag = "" if compact else newer()
         last = height - 1 if tag else height
         if compact:
-            lines, body = grid(), height
+            lines, body = helped() if shortcuts else grid(), height
         else:
-            lines = listing()
+            lines = helped() if shortcuts else listing()
             boxed = height >= BOXED
             foot = (2 if usage_line else 1) + (1 if tag else 0)
             wide = min(cols - 2, BOX_WIDTH)
@@ -2177,7 +2182,7 @@ def cmd_ui(args):
         if problem or not compact:
             color, said = chat_status() if not compact and not (typing and draft) and chat_stamp() != hidden else ("2", "")
             footer = problem or said or ("Enter send · Esc leave · Ctrl+N new chat · Ctrl+C stop" if typing else
-                                 note or "/ chat · ↑↓ Enter · 1-9 · i idle · g projects · r refresh · q quit")
+                                 note or ("s close" if shortcuts else "s shortcuts"))
             out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (last, "31" if problem else color, clip(footer, max(10, cols - 2))))
         button = None
         if tag:
@@ -2187,7 +2192,7 @@ def cmd_ui(args):
                 height, "2;7" if updating else "1;7;32", text, "" if updating or cols < len(text) + 14 else "\033[2m  or press u\033[0m"))
             button = (height, 2, len(text) + 3)
         with lock:
-            state["button"] = button
+            state["button"], state["foot"] = button, 0 if compact or typing else last
             state["hit"], state["input"] = hit, () if compact else box
             if not compact:
                 state["room"] = width
@@ -2286,7 +2291,7 @@ def cmd_ui(args):
                         back = state["before"] or state["current"]
                     if back:
                         rex("focus", "-s", home, back, check=False)
-                note = note or "→ %s · %s" % (row["name"], row["topic"])
+                note = note or ""
             except RexError as e:
                 note = str(e)
         with lock:
@@ -2308,6 +2313,10 @@ def cmd_ui(args):
     def handle(data):
         for token in re.findall(r"\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[A-D]|\x1bO[A-D]|\x1b\[[\d;]*~|.", data, re.S):
             mouse = re.match(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])", token)
+            if not (mouse or state["typing"] or state["pasting"]):
+                with lock:
+                    state["help"], state["note"] = token == "s" and not state["help"], ""
+                redraw.set()
             if mouse:
                 button, x, y = int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3))
                 if button & 64:
@@ -2316,9 +2325,12 @@ def cmd_ui(args):
                     with lock:
                         key = next((k for x0, x1, k in state["hit"].get(y, []) if x0 <= x <= x1), None)
                         button = state["button"]
+                        state["note"] = ""
+                        if y == state["foot"]:
+                            state["help"] = not state["help"]
+                        redraw.set()
                         if y in state["input"]:
-                            state["typing"] = True
-                            redraw.set()
+                            state["typing"], state["help"] = True, False
                     if button and y == button[0] and button[1] <= x <= button[2]:
                         update()
                     if key:
@@ -2358,8 +2370,6 @@ def cmd_ui(args):
                     dirty.set()
                     redraw.set()
             elif token == "r":
-                with lock:
-                    state["note"] = ""
                 load_limits(60)
                 look_for_release(60)
                 dirty.set()
@@ -2446,6 +2456,17 @@ def cmd_ui(args):
         os.execv(sys.executable, [sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
 
 
+SHORTCUTS = (
+    ("↑ ↓", "select an agent"),
+    ("Enter", "go to the selected agent"),
+    ("1-9", "go to the agent with that number"),
+    ("/", "write to the chat"),
+    ("i", "make the selected agent idle"),
+    ("g", "show or hide project names"),
+    ("r", "refresh"),
+    ("u", "update rex-agent"),
+    ("q", "quit"),
+)
 MAX_SESSIONS = 25
 MAX_QUEUE = 50
 QUEUE_AGE = 86400

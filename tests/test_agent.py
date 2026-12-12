@@ -557,13 +557,53 @@ mv "$HOME/next" %s
     def test_the_input_is_a_box_under_the_sessions(self):
         self.world(2)
         master = self.open()
-        self.wait_for(master, "q quit")
+        self.wait_for(master, "s shortcuts")
         self.wait_for(master, "topic 2.")
         self.wait_for(master, "\033[6;2H\033[0m╭")
         self.assertIn("\033[7;2H\033[0m│\033[0m \033[1m›\033[0m tell your agents what to do", self.seen)
         self.assertNotIn("Enter send", self.seen)
         os.write(master, b"\033[<0;30;8M")
         self.wait_for(master, "Enter send")
+
+    def test_s_shows_the_shortcuts_and_goes_back(self):
+        self.world(2)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        self.wait_for(master, "s shortcuts")
+        self.assertNotIn("q quit", self.seen)
+        for press, back in ((b"s", b"s"), (b"s", b"\x1b"), (b"\x1b[<0;5;24M", b"\x1b[<0;5;24M")):
+            self.seen = ""
+            os.write(master, press)
+            self.wait_for(master, "make the selected agent idle")
+            self.wait_for(master, "s close")
+            self.assertNotIn("topic 2.", self.seen)
+            self.seen = ""
+            os.write(master, back)
+            self.wait_for(master, "topic 2.")
+            self.wait_for(master, "s shortcuts")
+
+    def test_s_is_a_letter_in_the_input(self):
+        self.world(2)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        os.write(master, b"/sss")
+        self.wait_for(master, "sss\x1b[7m ")
+        self.assertNotIn("make the selected agent idle", self.seen)
+
+    def test_a_jump_leaves_the_shortcuts_line(self):
+        self.world(2)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        self.wait_for(master, "s shortcuts")
+        self.seen = ""
+        os.write(master, b"1")
+        self.wait_for(master, "s shortcuts")
+        time.sleep(1)
+        try:
+            self.wait_for(master, "→", 1)
+        except AssertionError:
+            pass
+        self.assertNotIn("→", self.seen)
 
     def test_the_input_grows_with_the_text(self):
         self.world(2)
