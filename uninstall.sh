@@ -38,6 +38,7 @@ if [ -f "$CONFIG" ] && grep -qF -e "$LOADS" -e "$OLD_LOADS" "$CONFIG"; then
 fi
 
 rm -rf "$CLAUDE_HOME/skills/rex-agent" "$CLAUDE_HOME/skills/$OLD" "$HOME/.cache/rex-agent" "$HOME/.cache/$OLD"
+rm -f "${CODEX_HOME:-$HOME/.codex}/rex-agent.config.toml"
 
 if command -v rex >/dev/null 2>&1; then
   rex config reload >/dev/null 2>&1 || true

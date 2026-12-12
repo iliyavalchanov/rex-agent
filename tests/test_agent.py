@@ -1,3 +1,4 @@
+import base64
 import importlib.machinery
 import importlib.util
 import json
@@ -367,6 +368,171 @@ class Tab(World):
     def test_a_pane_that_is_gone(self):
         self.assertIn("No pane b9.", self.run_agent("dock", "--tab", "b9", code=2))
         self.assertIn("No pane b9.", self.run_agent("undock", "--tab", "b9", code=2))
+
+
+RECORDER = """#!%s
+import json, os, sys
+if "--version" in sys.argv:
+    print("codex-cli 0.177.3")
+    sys.exit()
+with open(os.path.join(os.environ["HOME"], "started.jsonl"), "a") as f:
+    f.write(json.dumps({"agent": os.path.basename(sys.argv[0]), "args": sys.argv[1:], "cwd": os.getcwd(), "new": os.environ.get("REX_AGENT_NEW")}) + "\\n")
+""" % sys.executable
+
+
+class New(World):
+    def setUp(self):
+        super().setUp()
+        for agent in ("claude", "codex"):
+            with open(os.path.join(self.home, "tools", agent), "w") as f:
+                f.write(RECORDER)
+        self.general = os.path.join(self.home, "general")
+        os.makedirs(self.general)
+        self.run_agent("new", "--dir", "~/general")
+        self.world(1)
+
+    def started(self):
+        with open(os.path.join(self.home, "started.jsonl")) as f:
+            one, = [json.loads(line) for line in f]
+        self.assertEqual((one["cwd"], one["new"]), (self.general, "1"))
+        return one["agent"], one["args"]
+
+    def test_the_switch_the_folder_and_the_agent(self):
+        self.assertIn("A new tab starts Claude Code in ~/general.", self.run_agent("new", "--on"))
+        self.assertIn("A new tab stays a shell. `rex-agent new --on` makes it start Claude Code.", self.run_agent("new", "--off"))
+        self.assertIn("A new tab starts Codex in ~/general.", self.run_agent("new", "--on", "--agent", "codex"))
+        self.assertIn("is not a folder", self.run_agent("new", "--dir", "~/nope", code=2))
+
+    def test_claude_code_starts_with_the_brief(self):
+        self.run_agent("new")
+        agent, args = self.started()
+        self.assertEqual((agent, args[0]), ("claude", "--append-system-prompt-file"))
+        with open(args[1]) as f:
+            brief = f.read()
+        for text in ("opened by itself in a new tab", "a normal, full session", "topic 1."):
+            self.assertIn(text, brief)
+        self.assertNotIn("rex-agent hand", brief)
+
+    def test_codex_starts_with_the_brief_and_the_projects(self):
+        saft = os.path.join(self.home, "work", "Saft")
+        subprocess.run(["git", "init", "-q", saft], check=True)
+        world = self.get()
+        world["panes"][1]["dir"] = saft
+        self.put(world)
+        self.run_agent("new", "--agent", "codex")
+        self.run_agent("new")
+        self.assertEqual(self.started(), ("codex", ["--profile", "rex-agent"]))
+        with open(os.path.join(self.home, ".codex", "rex-agent.config.toml")) as f:
+            key, _, value = f.read().partition(" = ")
+        brief = json.loads(value)
+        self.assertEqual(key, "developer_instructions")
+        for text in ("opened by itself in a new tab", "a normal, full session", "topic 1.", "run `rex-agent hand NAME`", "- saft: ~/work/Saft"):
+            self.assertIn(text, brief)
+
+    def test_a_mac_with_only_codex_starts_codex(self):
+        os.remove(os.path.join(self.home, "tools", "claude"))
+        self.run_agent("new")
+        self.assertEqual(self.started()[0], "codex")
+
+
+class Hand(World):
+    def setUp(self):
+        super().setUp()
+        self.saft = os.path.join(self.home, "work", "Saft")
+        os.makedirs(os.path.join(self.home, "work", "notes"))
+        subprocess.run(["git", "init", "-q", self.saft], check=True)
+        self.world(2)
+        proc = subprocess.Popen(["/bin/sleep", "60"])
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        world = self.get()
+        world["panes"][1]["pid"] = proc.pid
+        world["panes"][2]["dir"] = self.saft
+        self.put(world)
+        folder = os.path.join(self.home, ".claude", "sessions")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "%d.json" % proc.pid), "w") as f:
+            json.dump({"pid": proc.pid, "name": "general", "sessionId": "abcd1234-0000", "cwd": self.home, "status": "busy"}, f)
+        folder = os.path.join(self.home, ".claude", "projects", "general")
+        os.makedirs(folder)
+        self.transcript = os.path.join(folder, "abcd1234-0000.jsonl")
+
+    def say(self, *lines):
+        with open(self.transcript, "w") as f:
+            for line in lines:
+                f.write(json.dumps(line) + "\n")
+
+    def test_hands_the_message_and_its_pictures_to_the_project(self):
+        picture = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "cGljdHVyZQ=="}}
+        self.say({"type": "user", "message": {"content": "an older message"}},
+                 {"type": "user", "imagePasteIds": [3], "message": {"content": [{"type": "text", "text": "In saft, fix the bar [Image #3]"}, picture]}},
+                 {"type": "user", "isMeta": True, "message": {"content": [{"type": "text", "text": "[Image: source: /tmp/x.png]"}]}},
+                 {"type": "user", "message": {"content": [{"type": "tool_result", "content": "done"}]}})
+        out = self.run_agent("hand", "saft", REX_BLOCK="b1")
+        self.assertIn("Handed over to a new session in ~/work/Saft.", out)
+        file = self.cache(os.path.join("handed", "abcd1234-3.png"))
+        with open(file, "rb") as f:
+            self.assertEqual(f.read(), b"picture")
+        panes = {p["block"]: p for p in self.get()["panes"]}
+        self.assertNotIn("b1", panes)
+        self.assertEqual(panes["b3"]["command"], ["claude", "--", "In saft, fix the bar [Image #3]\n[Image #3] is the file %s" % file])
+        self.assertEqual((panes["b3"]["dir"], panes["b3"]["window"]), (self.saft, "w1"))
+
+    def test_a_folder_is_a_project_too(self):
+        self.say({"type": "user", "message": {"content": "go"}})
+        os.makedirs(os.path.join(self.home, "other"))
+        self.run_agent("hand", "~/other", REX_BLOCK="b1")
+        self.assertEqual(self.get()["panes"][-1]["dir"], os.path.join(self.home, "other"))
+
+    def test_the_projects_are_the_repositories(self):
+        world = self.get()
+        world["panes"][1]["dir"] = os.path.join(self.home, "work", "notes")
+        self.put(world)
+        self.assertEqual(self.run_agent("hand", "--list"), "saft\t~/work/Saft\n")
+
+    def test_a_codex_session_hands_its_message_to_codex(self):
+        import sqlite3
+
+        world = self.get()
+        world["panes"][1].update({"runs": "codex", "title": "Fix the bar | %s" % os.path.basename(self.home)})
+        self.put(world)
+        for registered in os.listdir(os.path.join(self.home, ".claude", "sessions")):
+            os.remove(os.path.join(self.home, ".claude", "sessions", registered))
+        rollout = os.path.join(self.home, "rollout.jsonl")
+        picture = base64.b64encode(b"a picture").decode()
+        last = [{"type": "input_text", "text": '<image name=[Image #2] path="/gone.png">'},
+                {"type": "input_image", "image_url": "data:image/png;base64," + picture, "detail": "high"},
+                {"type": "input_text", "text": "</image>"}, {"type": "input_text", "text": "In saft, fix the bar of [Image #2]"}]
+        with open(rollout, "w") as f:
+            for role, content in (("user", [{"type": "input_text", "text": "an older message"}]), ("user", last),
+                                  ("assistant", [{"type": "output_text", "text": "On it."}])):
+                f.write(json.dumps({"payload": {"role": role, "content": content}}) + "\n")
+        os.makedirs(os.path.join(self.home, ".codex"))
+        db = sqlite3.connect(os.path.join(self.home, ".codex", "state_5.sqlite"))
+        db.execute("CREATE TABLE threads(id TEXT, rollout_path TEXT, archived INTEGER, cwd TEXT, name TEXT, title TEXT, model TEXT)")
+        db.execute("INSERT INTO threads VALUES ('thread-one', ?, 0, ?, NULL, 'Fix the bar', 'gpt')", (rollout, self.home))
+        db.commit()
+        db.close()
+        self.assertIn("Handed over to a new session in ~/work/Saft.", self.run_agent("hand", "saft", REX_BLOCK="b1"))
+        panes = {p["block"]: p for p in self.get()["panes"]}
+        self.assertNotIn("b1", panes)
+        kept = os.path.join(self.home, ".cache", "rex-agent", "handed", "thread-o-2.png")
+        self.assertEqual((panes["b3"]["command"], panes["b3"]["dir"]),
+                         (["codex", "--", "In saft, fix the bar of [Image #2]\n[Image #2] is the file %s" % kept], self.saft))
+        with open(kept, "rb") as f:
+            self.assertEqual(f.read(), b"a picture")
+
+    def test_a_project_can_have_one_more_name(self):
+        self.assertIn("safty is ~/work/Saft now.", self.run_agent("hand", "saft", "--name", "Safty"))
+        self.assertEqual(self.run_agent("hand", "--list"), "saft\t~/work/Saft\nsafty\t~/work/Saft\n")
+        self.assertIn("A name holds", self.run_agent("hand", "saft", "--name", "the app", code=2))
+
+    def test_nothing_starts_without_a_project_a_message_or_a_session(self):
+        self.assertIn("This session holds no message", self.run_agent("hand", "saft", code=2, REX_BLOCK="b1"))
+        self.say({"type": "user", "message": {"content": "go"}})
+        self.assertIn("No project nope. Name its folder, or one of: saft.", self.run_agent("hand", "nope", code=2, REX_BLOCK="b1"))
+        self.assertIn("Only an agent session in a Rex pane", self.run_agent("hand", "saft", code=2))
+        self.assertEqual(len(self.claudes()), 2)
 
 
 class Ask(World):
@@ -831,6 +997,56 @@ mv "$HOME/next" %s
         master = self.open(rows=40)
         self.wait_for(master, "s25")
         self.assertEqual(len(self.claudes()), 25)
+
+    def tab(self, runs="zsh", active="w5"):
+        self.world(1, active=active, events=[{"type": "window_created", "payload": {"window_id": "w5"}}])
+        world = self.get()
+        world["panes"].append({"block": "b5", "window": "w5", "label": "shell", "pid": 5, "runs": runs, "dir": self.home, "title": "", "state": "idle"})
+        self.put(world)
+        path = os.path.join(self.home, ".claude", "skills", "rex-agent", "hooks", "register.tsx")
+        os.makedirs(os.path.dirname(path))
+        open(path, "w").close()
+        self.env["TMPDIR"] = os.path.join(self.home, "tmp")
+        os.makedirs(self.env["TMPDIR"])
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+
+    def typed(self, seconds):
+        deadline = time.time() + seconds
+        while time.time() < deadline and len(self.get()["sent"]) < 2:
+            time.sleep(0.2)
+        return self.get()["sent"]
+
+    def docked(self):
+        return [p for p in self.get()["panes"] if p["window"] == "w5" and p["label"] == "rex-agent"]
+
+    def test_a_new_tab_with_an_idle_shell_starts_a_session(self):
+        self.tab()
+        self.assertEqual(self.typed(15), [["send", "b5", " %s new" % AGENT], ["send-key", "b5", "enter"]])
+        time.sleep(2)
+        self.assertEqual(self.docked(), [])
+
+    def test_a_new_codex_tab_gets_the_list_pane_at_once(self):
+        self.run_agent("new", "--agent", "codex")
+        self.tab()
+        self.assertEqual(len(self.typed(15)), 2)
+        deadline = time.time() + 5
+        while time.time() < deadline and not self.docked():
+            time.sleep(0.2)
+        self.assertEqual(len(self.docked()), 1)
+
+    def test_a_new_tab_that_runs_a_command_stays_as_it_is(self):
+        self.tab(runs="npm")
+        self.assertEqual(self.typed(4), [])
+
+    def test_a_new_tab_in_the_background_stays_as_it_is(self):
+        self.tab(active="w0")
+        self.assertEqual(self.typed(4), [])
+
+    def test_off(self):
+        self.run_agent("new", "--off")
+        self.tab()
+        self.assertEqual(self.typed(4), [])
 
 
 if __name__ == "__main__":
