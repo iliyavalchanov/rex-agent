@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>rex-agent: turn Rex into an agent orchestrator</title>
-<meta name="description" content="Run Claude Code and Codex side by side in the Rex terminal. See every agent in one list, jump to the one that needs you, or tell them all what to do from one chat.">
+<meta name="description" content="Run Claude Code and Codex side by side in the Rex terminal. See every agent in one list, jump to the one that needs you, or write one message to start a new one that knows all the others.">
 <meta property="og:title" content="Rex is the best terminal. rex-agent makes it an orchestrator.">
-<meta property="og:description" content="Claude Code and Codex, side by side. One list in every tab, one chat that runs them all. Open source, one command to install.">
+<meta property="og:description" content="Claude Code and Codex, side by side. One list in every tab, one input that starts an agent that knows all the others. Open source, one command to install.">
 <meta property="og:image" content="https://rex.iliya.ai/assets/og.png">
 <meta property="og:url" content="https://rex.iliya.ai">
 <meta property="og:type" content="website">
@@ -155,7 +155,7 @@
 <div class="col hero">
   <p class="eyebrow">For the Rex terminal · Open source</p>
   <h1>Rex is the best terminal. <span style="white-space: nowrap">rex-agent</span> makes it an orchestrator.</h1>
-  <p class="sub">Run Claude Code and Codex side by side, each on its own subscription. See every agent in one list, in every <a href="https://rex.superlogical.com">Rex</a> tab. Jump to the one that needs you, or tell them all what to do from one chat.</p>
+  <p class="sub">Run Claude Code and Codex side by side, each on its own subscription. See every agent in one list, in every <a href="https://rex.superlogical.com">Rex</a> tab. Jump to the one that needs you, or write one message to start a new one that knows all the others.</p>
   <div class="install">
     <div class="cmd"><span class="prompt">$</span><span id="cmd-text">curl -fsSL https://rex.iliya.ai/install.sh | sh</span></div>
     <button class="btn" data-copy="cmd-text">Copy</button>
@@ -200,7 +200,7 @@
       </div>
       <div class="row">
         <h3>Tell your agents what to do</h3>
-        <p>Press <code>/</code> in the list and write it: "start three agents in the api repo, one per failing test", or "let Codex review what Claude just wrote". The chat knows what each agent does. It starts, instructs, answers and closes them for you. At most 25 run at once, and the rest wait in a queue.</p>
+        <p>Press <code>/</code> in the list and write it: "start three agents in the api repo, one per failing test", or "let Codex review what Claude just wrote". Enter opens a full Claude Code session in a new tab. It knows what each of your agents does, so it can start, instruct, answer and close them for you, or do the task itself. At most 25 run at once, and the rest wait in a queue.</p>
       </div>
       <div class="row">
         <h3>Use the subscriptions you already pay for</h3>
@@ -208,7 +208,7 @@
       </div>
       <div class="row">
         <h3>It remembers every Claude Code session</h3>
-        <p>Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each one on your Mac, with an index. Ask the chat "what did we decide about the pricing page?" or "continue the calendar work from October". It finds the session and opens it again.</p>
+        <p>Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each one on your Mac, with an index. Ask "what did we decide about the pricing page?" or "continue the calendar work from October". A new session finds the old one and opens it again.</p>
       </div>
       <div class="row">
         <h3>One click and you are there</h3>
@@ -257,7 +257,7 @@
     <button class="copylink" data-copy="ask">Copy prompt</button>
 
     <h3 class="sub-h">What the installer changes</h3>
-    <p>Everything runs on your Mac. Once a day, the list asks GitHub for the number of the newest version. The tool sends nothing else to a server itself. For the plan limits and the chat, it runs Claude Code with your own login, which sends them to Anthropic, together with what the chat reads in your session history.</p>
+    <p>Everything runs on your Mac. Once a day, the list asks GitHub for the number of the newest version. The tool sends nothing else to a server itself. For the plan limits, it runs Claude Code with your own login. A session that you open from the list is a normal Claude Code session: it sends Anthropic your message, the state of your other sessions, and what it reads in your session history.</p>
     <dl class="files">
       <div><dt>~/.local/share/rex-agent</dt><dd>The files.</dd></div>
       <div><dt>~/.local/bin/rex-agent</dt><dd>The command.</dd></div>
@@ -283,7 +283,7 @@
       <tr><td>rex-agent | cat</td><td>Print every agent as a table: state, age, tab, pane and topic.</td></tr>
       <tr><td>rex-agent limits</td><td>Print how much of your Claude plan limits is used. Add --off to hide them.</td></tr>
       <tr><td>rex-agent sound</td><td>Play the sound for a session that is done or needs you. Add --off to turn it off.</td></tr>
-      <tr><td>rex-agent chat "text"</td><td>Tell the chat what to do with your sessions. --log prints everything it did.</td></tr>
+      <tr><td>rex-agent ask "text"</td><td>Open a new session that knows your other sessions, and go to it.</td></tr>
       <tr><td>rex-agent start "text"</td><td>Start an agent in a new tab. Add --agent codex for Codex. At most 25 run at once, the rest wait.</td></tr>
       <tr><td>rex-agent history "words"</td><td>Search every saved session. Add --show ID to read one, or --resume ID to open it again.</td></tr>
       <tr><td>rex-agent queue</td><td>Print the sessions that wait for a place.</td></tr>
@@ -307,7 +307,7 @@
     </div>
     <div class="qa">
       <h3>What works only with Claude Code?</h3>
-      <p>The chat itself runs on Claude Code and your Claude plan. It starts and instructs Codex too. The history, the plan limits, the 🚢 mark and the skill are also for Claude Code only. With Codex alone, you get the list, the jump and the commands.</p>
+      <p>The input of the list opens Claude Code, on your Claude plan. That session can start and instruct Codex too. The history, the plan limits, the 🚢 mark and the skill are also for Claude Code only. With Codex alone, you get the list, the jump and the commands.</p>
     </div>
     <div class="qa">
       <h3>Does it work in other terminals?</h3>

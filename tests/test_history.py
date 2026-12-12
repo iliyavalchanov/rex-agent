@@ -131,11 +131,6 @@ class History(World):
         self.assertIn("No saved session", self.run_agent("history", "later"))
         self.assertIn("aaaa1111", self.run_agent("history", "timezone"))
 
-    def test_the_chat_cannot_change_it(self):
-        for change in (["--off"], ["--on"], ["--import", self.home]):
-            self.assertIn("Only the user", self.run_agent("history", *change, code=2, REX_AGENT_CHAT="1"))
-        self.assertIn("aaaa1111", self.run_agent("history", "timezone", REX_AGENT_CHAT="1"))
-
 
 if __name__ == "__main__":
     unittest.main()

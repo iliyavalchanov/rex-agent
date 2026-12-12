@@ -71,22 +71,7 @@ json.dump(world, open(path, "w"))
 print(json.dumps(out))
 ''' % sys.executable
 
-CLAUDE = r'''#!%s
-import json, os, subprocess, sys
-home, text = os.environ["HOME"], sys.stdin.read()
-with open(os.path.join(home, "claude.jsonl"), "a") as f:
-    f.write(json.dumps({"args": sys.argv[1:], "text": text, "cwd": os.getcwd(), "chat": os.environ.get("REX_AGENT_CHAT")}) + "\n")
-if "--resume" in sys.argv and "gone" in sys.argv:
-    print("No conversation found with session ID: gone", file=sys.stderr)
-    sys.exit(1)
-if "wait here" in text:
-    import time
-    time.sleep(60)
-command = "rex-agent queue"
-print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": command}}]}}), flush=True)
-print(json.dumps({"type": "result", "subtype": "success", "session_id": "c1", "result": "All quiet.\x1b[2J"}))
-''' % sys.executable
-
+CLAUDE = "#!/bin/sh\nexit 1\n"
 
 CODEX = "#!/bin/sh\necho codex-cli 0.177.3\n"
 
@@ -148,9 +133,10 @@ class World(unittest.TestCase):
     def claudes(self):
         return [p for p in self.get()["panes"] if p["block"] != "b0"]
 
-    def calls(self):
-        with open(os.path.join(self.home, "claude.jsonl")) as f:
-            return [c for c in map(json.loads, f) if c["chat"]]
+    def brief(self, pane):
+        command = pane["command"]
+        with open(command[command.index("--append-system-prompt-file") + 1]) as f:
+            return f.read()
 
     def spawn(self, *args, **env):
         return subprocess.Popen([sys.executable, AGENT, *args], env=dict(self.env, **env), cwd=self.home, stdin=subprocess.DEVNULL,

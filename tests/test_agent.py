@@ -138,7 +138,7 @@ class Codex(World):
         os.remove(os.path.join(self.home, "tools", "claude"))
         self.run_agent("start", "go")
         self.assertEqual(self.claudes()[0]["command"], ["codex", "--", "go"])
-        self.assertIn("needs Claude Code", self.run_agent("chat", "hello", code=1))
+        self.assertIn("needs Claude Code", self.run_agent("ask", "hello", code=1))
 
 
 class NothingLeft(unittest.TestCase):
@@ -310,51 +310,57 @@ class Tab(World):
         self.assertIn("No pane b9.", self.run_agent("undock", "--tab", "b9", code=2))
 
 
-class Chat(World):
-    def test_reply_log_and_conversation(self):
-        self.world(1)
-        self.assertIn("All quiet.", self.run_agent("chat", "how", "is it"))
-        self.run_agent("chat", "and now")
-        first, second = self.calls()
-        self.assertIn("topic 1.", first["text"])
-        self.assertIn("1 of 25", first["text"])
-        self.assertTrue(first["text"].endswith("The user says:\nhow is it"))
-        self.assertEqual(first["chat"], "1")
-        self.assertNotIn("--resume", first["args"])
-        self.assertEqual(second["args"][second["args"].index("--resume") + 1], "c1")
-        log = self.run_agent("chat", "--log")
-        self.assertIn("$ rex-agent queue", log)
-        self.assertNotIn("\x1b", log)
+class Ask(World):
+    def go(self):
+        with open(self.cache("go.json")) as f:
+            return json.load(f)
 
-    def test_runs_only_its_own_commands(self):
-        self.run_agent("chat", "x")
-        args = self.calls()[0]["args"]
-        self.assertEqual(args[args.index("--permission-mode") + 1], "dontAsk")
-        self.assertEqual(args[args.index("--allowedTools") + 1:args.index("--disallowedTools")], ["Bash(rex-agent:*)", "Bash(rex:*)"])
-        self.assertIn("Bash(rex *claude*)", args)
-        self.assertIn("--safe-mode", args)
+    def test_opens_a_full_session_that_knows_the_others_and_goes_there(self):
+        self.world(2)
+        self.run_agent("ask", "how", "is it")
+        pane = self.claudes()[-1]
+        self.assertEqual(pane["command"][0], "claude")
+        self.assertEqual(pane["command"][-2:], ["--", "how is it"])
+        self.assertEqual(len(pane["command"]), 5)
+        self.assertEqual(pane["dir"], self.home)
+        self.assertEqual(self.go()["block_id"], pane["block"])
+        brief = self.brief(pane)
+        self.assertIn("2 of 25", brief)
+        self.assertIn("topic 1.", brief)
+        self.assertIn("topic 2.", brief)
+        self.assertIn("rex-agent history", brief)
+        path = pane["command"][2]
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(os.path.dirname(path)).st_mode & 0o777, 0o700)
 
-    def test_new_conversation_when_the_old_one_is_gone(self):
-        os.makedirs(self.cache(""))
-        with open(self.cache("chat.json"), "w") as f:
-            json.dump({"conversation": "gone", "model": "opus"}, f)
-        self.assertIn("All quiet.", self.run_agent("chat", "x"))
-        with open(self.cache("chat.json")) as f:
-            self.assertEqual(json.load(f), {"conversation": "c1", "model": "opus"})
+    def test_each_message_opens_its_own_session(self):
+        self.run_agent("ask", "--dir", self.home, "one")
+        self.run_agent("ask", "two")
+        self.assertEqual([p["command"][-1] for p in self.claudes()], ["one", "two"])
 
-    def test_one_message_at_a_time_and_stop(self):
-        first = self.spawn("chat", "wait here")
-        deadline = time.time() + 20
-        while not os.path.exists(os.path.join(self.home, "claude.jsonl")) and time.time() < deadline:
-            time.sleep(0.1)
-        self.assertIn("still works", self.run_agent("chat", "x", code=1))
-        self.assertIn("Stopped", self.run_agent("chat", "--stop"))
-        self.assertIn("Stopped.", first.communicate(timeout=20)[1])
-        self.assertIn("All quiet.", self.run_agent("chat", "x"))
+    def test_waits_in_the_queue_above_the_ceiling(self):
+        self.world(25)
+        self.assertIn("waits in the queue", self.run_agent("ask", "later"))
+        self.assertEqual(len(self.claudes()), 25)
+        self.assertFalse(os.path.exists(self.cache("go.json")))
+        world = self.get()
+        world["panes"] = world["panes"][:-1]
+        self.put(world)
+        self.run_agent("start", "x")
+        self.assertIn("24 of 25", self.brief(self.claudes()[-1]))
+        self.assertFalse(os.path.exists(self.cache("go.json")))
 
-    def test_the_chat_cannot_start_itself_or_guess_a_folder(self):
-        self.run_agent("chat", "x", code=2, REX_AGENT_CHAT="1")
-        self.assertIn("--dir", self.run_agent("start", "x", code=2, REX_AGENT_CHAT="1"))
+    def test_no_text_or_no_folder_opens_nothing(self):
+        self.assertIn("No text", self.run_agent("ask", code=2))
+        self.assertIn("is not a folder", self.run_agent("ask", "--dir", "/no/such", "x", code=2))
+        self.assertEqual(self.claudes(), [])
+
+    def test_old_briefs_go(self):
+        self.run_agent("ask", "one")
+        old = self.claudes()[0]["command"][2]
+        os.utime(old, (1, 1))
+        self.run_agent("ask", "two")
+        self.assertFalse(os.path.exists(old))
 
 
 class Update(World):
@@ -439,7 +445,7 @@ mv "$HOME/next" %s
             f.write("def broken(\n")
         time.sleep(1)
         os.write(master, b"/")
-        self.wait_for(master, "Enter send")
+        self.wait_for(master, "Enter opens a new tab")
 
     def played(self):
         try:
@@ -523,18 +529,34 @@ mv "$HOME/next" %s
             if select.select([master], [], [], 0.2)[0]:
                 self.seen += os.read(master, 65536).decode("utf-8", "ignore")
 
-    def test_type_a_message_and_see_that_it_was_answered(self):
+    def test_a_message_opens_a_new_session(self):
         self.world(2)
         master = self.open()
         self.wait_for(master, "topic 2.")
         self.assertIn("tell your agents what to do", self.seen)
         os.write(master, b"/")
-        self.wait_for(master, "Enter send")
+        self.wait_for(master, "Enter opens a new tab")
+        self.seen = ""
         os.write(master, "qирж 1\x7f2\r".encode())
-        self.wait_for(master, "Answered.")
-        self.assertNotIn("All quiet.", self.seen)
-        self.assertEqual(self.calls()[0]["text"].split("\n")[-1], "qирж 2")
+        self.wait_for(master, "new 3")
+        self.assertEqual(self.claudes()[-1]["command"][-2:], ["--", "qирж 2"])
         self.assertEqual(self.get()["sent"], [])
+        self.wait_for(master, "s shortcuts")
+        os.write(master, b"/\x1b[A")
+        self.wait_for(master, "qирж 2\x1b[7m ")
+
+    def test_a_message_opens_in_the_folder_of_the_tab(self):
+        self.world(2)
+        folder = os.path.join(self.home, "project")
+        os.makedirs(folder)
+        world = self.get()
+        world["panes"][1]["window"], world["panes"][1]["dir"] = "w0", folder
+        self.put(world)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        os.write(master, b"/hello\r")
+        self.wait_for(master, "new 3")
+        self.assertEqual(self.claudes()[-1]["dir"], folder)
 
     def test_a_mac_with_only_codex(self):
         os.remove(os.path.join(self.home, "tools", "claude"))
@@ -546,9 +568,10 @@ mv "$HOME/next" %s
         master = self.open()
         self.wait_for(master, "topic 2.")
         os.write(master, b"/")
-        self.wait_for(master, "Enter send")
+        self.wait_for(master, "Enter opens a new tab")
         os.write(master, b"hello\r")
         self.wait_for(master, "needs Claude Code")
+        self.wait_for(master, "hello\x1b[K")
         world["panes"][2]["title"] = "another topic"
         self.put(world)
         os.write(master, b"\x1b")
@@ -606,9 +629,9 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 2.")
         self.wait_for(master, "\033[6;2H\033[0m╭")
         self.assertIn("\033[7;2H\033[0m│\033[0m \033[1m›\033[0m tell your agents what to do", self.seen)
-        self.assertNotIn("Enter send", self.seen)
+        self.assertNotIn("Enter opens a new tab", self.seen)
         os.write(master, b"\033[<0;30;8M")
-        self.wait_for(master, "Enter send")
+        self.wait_for(master, "Enter opens a new tab")
 
     def test_s_shows_the_shortcuts_and_goes_back(self):
         self.world(2)
@@ -665,8 +688,8 @@ mv "$HOME/next" %s
             self.assertIn("word%02d" % n, frame)
         self.assertEqual(frame.count("│"), 2 * 4)
         os.write(master, b"\033[AX\x15\r")
-        self.wait_for(master, "Answered.")
-        self.assertTrue(words.endswith(self.calls()[0]["text"].split("\n")[-1]))
+        self.wait_for(master, "new 3")
+        self.assertTrue(words.endswith(self.claudes()[-1]["command"][-1]))
 
     def test_a_short_list_has_an_input_without_a_box(self):
         self.world(2)
