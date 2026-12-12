@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.15.0"
+VERSION = "1.15.1"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
 HOME = os.path.expanduser("~")
@@ -1749,7 +1749,10 @@ def cmd_ui(args):
             if mark == seen:
                 return None, seen
             with open(SHARED + ".json") as f:
-                return json.load(f), mark
+                found = json.load(f)
+            for r in found.get("rows") or []:
+                r.setdefault("agent", "claude")
+            return found, mark
         except (OSError, ValueError):
             return None, seen
 
