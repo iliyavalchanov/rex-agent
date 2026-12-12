@@ -1207,7 +1207,7 @@ def cmd_ui(args):
     lock = threading.Lock()
     dirty, redraw, stop = threading.Event(), threading.Event(), threading.Event()
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
-             "projects": project_view(), "current": None, "place": None, "window": None}
+             "projects": project_view(), "current": None, "place": None, "window": None, "before": None}
     listeners, owned, settled, worked = {}, {}, {}, {}
     server, ended = "server", set()
     lead = {"fd": None}
@@ -1275,6 +1275,8 @@ def cmd_ui(args):
             "ratio": round(min(0.9, max(0.05, new)), 4)}), check=False)
 
     def track(tab, rows):
+        if tab["focused"] not in (None, me):
+            state["before"] = tab["focused"]
         here = [r["rex"]["block_id"] for r in rows if r["rex"] and r["rex"]["window_id"] == tab["window_id"]]
         current = state["current"]
         if tab["focused"] in here:
@@ -1646,7 +1648,13 @@ def cmd_ui(args):
             note = "%s runs outside Rex. No pane to go to." % row["name"]
         else:
             try:
-                note = focus_pane(row["rex"], home) or "→ %s · %s" % (row["name"], row["topic"])
+                note = focus_pane(row["rex"], home)
+                if not note and me and home and row["rex"]["session_id"] != home:
+                    with lock:
+                        back = state["before"] or state["current"]
+                    if back:
+                        rex("focus", "-s", home, back, check=False)
+                note = note or "→ %s · %s" % (row["name"], row["topic"])
             except RexError as e:
                 note = str(e)
         with lock:
