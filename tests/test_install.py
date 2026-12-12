@@ -1,0 +1,148 @@
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OLD = "rex-claude-sessions"
+LINE = 'pcall(dofile, os.getenv("HOME") .. "/.local/share/rex-agent/rex/rex-agent.lua") -- rex-agent'
+OLD_LINE = 'pcall(dofile, os.getenv("HOME") .. "/.local/share/%s/rex/claude-sessions.lua") -- %s' % (OLD, OLD)
+OLD_HOOK = '"$HOME/.local/bin/sessions" hook 2>/dev/null || true # %s' % OLD
+OTHER_HOOK = "echo other"
+VIEW = {"session_id": "s1", "active_window_id": "w1", "windows": [{"window_id": "w1", "label": "Window 1", "layers": [
+    {"kind": "tiled", "layout": {"block_id": "b1"},
+     "blocks": [{"block_id": "b1", "label": "Sessions", "creator_name": "com.superlogical.terminal"}]}]}]}
+FAKE_REX = """#!/bin/sh
+echo "$*" >> "$CALLS"
+case "$1 $2" in
+  "ls --json") echo '{"sessions":[{"session_id":"s1"}]}' ;;
+  "session inspect") echo '%s' ;;
+  *) echo '{}' ;;
+esac
+""" % json.dumps(VIEW)
+
+
+class Install(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = os.path.realpath(tmp.name)
+        tools = self.path("tools")
+        os.makedirs(tools)
+        self.write("tools/rex", FAKE_REX, 0o755)
+        os.makedirs(self.path(".claude"))
+        self.env = {"HOME": self.home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "REX_BIN_DIR": tools,
+                    "CALLS": self.path("calls")}
+
+    def path(self, *parts):
+        return os.path.join(self.home, *parts)
+
+    def write(self, name, text, mode=0o644):
+        os.makedirs(os.path.dirname(self.path(name)), exist_ok=True)
+        with open(self.path(name), "w") as f:
+            f.write(text)
+        os.chmod(self.path(name), mode)
+
+    def read(self, name):
+        with open(self.path(name)) as f:
+            return f.read()
+
+    def script(self, name):
+        done = subprocess.run(["/bin/sh", os.path.join(ROOT, name)], env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout
+
+    def hooks(self):
+        groups = (json.loads(self.read(".claude/settings.json")).get("hooks") or {}).get("PostToolUse") or []
+        return [h["command"] for group in groups for h in group["hooks"]]
+
+    def old_install(self):
+        self.write(".local/share/%s/bin/sessions" % OLD, "old\n")
+        self.write(".local/bin/sessions", '#!/bin/sh\n# %s\nexec false\n' % OLD, 0o755)
+        self.write(".cache/%s/project-view" % OLD, "all")
+        self.write(".config/%s/alert" % OLD, "#!/bin/sh\n", 0o755)
+        self.write(".claude/skills/%s/SKILL.md" % OLD, "old\n")
+        self.write(".config/rex/init.lua", 'CLAUDE_SESSIONS_KEY = "cmd+shift+j"\n\n%s\n' % OLD_LINE)
+        self.write(".claude/settings.json", json.dumps({"model": "x", "hooks": {"PostToolUse": [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": OTHER_HOOK}]},
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": OLD_HOOK}]}]}}, indent=2))
+
+    def test_new_install(self):
+        out = self.script("install.sh")
+        self.assertIn("rex-agent is installed.", out)
+        self.assertNotIn(OLD, out)
+        for command in ("rex-agent", "sessions"):
+            version = subprocess.run([self.path(".local/bin", command), "--version"], env=self.env, capture_output=True, text=True)
+            self.assertTrue(version.stdout.startswith("rex-agent "), version.stdout + version.stderr)
+        self.assertEqual(self.read(".config/rex/init.lua").count(LINE), 1)
+        self.assertTrue(os.path.isfile(self.path(".claude/skills/rex-agent/SKILL.md")))
+        self.assertTrue(os.path.isdir(self.path(".cache/rex-agent")))
+        self.assertEqual(self.hooks(), ['"$HOME/.local/bin/rex-agent" hook 2>/dev/null || true # rex-agent'])
+
+    def test_second_run_adds_nothing(self):
+        self.script("install.sh")
+        self.script("install.sh")
+        self.assertEqual(self.read(".config/rex/init.lua").count("rex-agent.lua"), 1)
+        self.assertEqual(len(self.hooks()), 1)
+
+    def test_moves_an_old_install(self):
+        self.old_install()
+        out = self.script("install.sh")
+        self.assertIn("It replaces %s on this Mac." % OLD, out)
+        for gone in (".local/share/" + OLD, ".cache/" + OLD, ".config/" + OLD, ".claude/skills/" + OLD):
+            self.assertFalse(os.path.exists(self.path(gone)), gone)
+        self.assertEqual(self.read(".cache/rex-agent/project-view"), "all")
+        self.assertTrue(os.access(self.path(".config/rex-agent/alert"), os.X_OK))
+        config = self.read(".config/rex/init.lua")
+        self.assertNotIn(OLD, config)
+        self.assertEqual(config.count(LINE), 1)
+        self.assertIn('CLAUDE_SESSIONS_KEY = "cmd+shift+j"', config)
+        self.assertIn(OLD_LINE, self.read(".config/rex/init.lua.before-rex-agent"))
+        self.assertEqual(self.hooks(), [OTHER_HOOK, '"$HOME/.local/bin/rex-agent" hook 2>/dev/null || true # rex-agent'])
+        self.assertEqual(json.loads(self.read(".claude/settings.json"))["model"], "x")
+        self.assertIn("share/rex-agent/bin/rex-agent", self.read(".local/bin/sessions"))
+        self.assertIn("block close -s s1 b1", self.read("calls"))
+
+    def test_keeps_old_settings_beside_new_ones(self):
+        self.old_install()
+        self.write(".cache/rex-agent/limits-off", "")
+        self.script("install.sh")
+        self.assertEqual(self.read(".cache/rex-agent/project-view"), "all")
+        self.assertTrue(os.path.exists(self.path(".cache/rex-agent/limits-off")))
+        self.assertFalse(os.path.exists(self.path(".cache/" + OLD)))
+
+    def test_new_install_leaves_the_lists_open(self):
+        self.script("install.sh")
+        self.assertNotIn("block close", self.read("calls"))
+
+    def test_leaves_a_sessions_command_of_the_user(self):
+        self.write(".local/bin/sessions", "#!/bin/sh\necho mine\n", 0o755)
+        out = self.script("install.sh")
+        self.assertIn("Left %s alone" % self.path(".local/bin/sessions"), out)
+        self.assertEqual(self.read(".local/bin/sessions"), "#!/bin/sh\necho mine\n")
+        self.assertTrue(os.access(self.path(".local/bin/rex-agent"), os.X_OK))
+
+    def test_uninstall(self):
+        self.write(".config/rex/init.lua", "-- mine\n")
+        self.write(".claude/settings.json", json.dumps({"model": "x"}))
+        self.script("install.sh")
+        out = self.script("uninstall.sh")
+        self.assertIn("rex-agent is removed.", out)
+        for gone in (".local/bin/rex-agent", ".local/bin/sessions", ".local/share/rex-agent", ".cache/rex-agent",
+                     ".claude/skills/rex-agent"):
+            self.assertFalse(os.path.exists(self.path(gone)), gone)
+        self.assertEqual(self.read(".config/rex/init.lua").strip(), "-- mine")
+        self.assertEqual(json.loads(self.read(".claude/settings.json")), {"model": "x"})
+
+    def test_uninstall_removes_an_old_install(self):
+        self.old_install()
+        self.write(".local/bin/sessions", '#!/bin/sh\n# %s\nexit 0\n' % OLD, 0o755)
+        self.script("uninstall.sh")
+        for gone in (".local/bin/sessions", ".local/share/" + OLD, ".cache/" + OLD, ".claude/skills/" + OLD):
+            self.assertFalse(os.path.exists(self.path(gone)), gone)
+        self.assertNotIn(OLD, self.read(".config/rex/init.lua"))
+
+
+if __name__ == "__main__":
+    unittest.main()

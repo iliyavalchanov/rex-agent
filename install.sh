@@ -1,18 +1,28 @@
 #!/bin/sh
 set -eu
 
-REPO="iliyavalchanov/rex-claude-sessions"
-REF="${REX_CLAUDE_SESSIONS_REF:-main}"
-MARK="rex-claude-sessions"
-DEST="$HOME/.local/share/rex-claude-sessions"
+REPO="iliyavalchanov/rex-agent"
+REF="${REX_AGENT_REF:-${REX_CLAUDE_SESSIONS_REF:-main}}"
+MARK="rex-agent"
+OLD="rex-claude-sessions"
+DEST="$HOME/.local/share/rex-agent"
+OLD_DEST="$HOME/.local/share/$OLD"
 BIN="$HOME/.local/bin"
-TARGET="$BIN/sessions"
+TARGET="$BIN/rex-agent"
+ALIAS="$BIN/sessions"
+CACHE="$HOME/.cache/rex-agent"
+OLD_CACHE="$HOME/.cache/$OLD"
+OWN="${XDG_CONFIG_HOME:-$HOME/.config}/rex-agent"
+OLD_OWN="${XDG_CONFIG_HOME:-$HOME/.config}/$OLD"
 CONFIG="${REX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua}"
+LOADS="rex-agent/rex/rex-agent.lua"
+OLD_LOADS="$OLD/rex/claude-sessions.lua"
 CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 BUNDLED_REX="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
 
 say() { printf '%s\n' "$*"; }
-fail() { printf 'rex-claude-sessions: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'rex-agent: %s\n' "$*" >&2; exit 1; }
+ours() { [ -f "$1" ] && [ ! -L "$1" ] && grep -q -e "# $MARK" -e "# $OLD" "$1" 2>/dev/null; }
 
 [ "$(uname -s)" = "Darwin" ] || fail "this needs macOS. The Rex app and the jump between tabs are Mac only."
 
@@ -39,7 +49,7 @@ SRC=""
 case "$0" in
   *install.sh)
     here="$(cd "$(dirname "$0")" && pwd)"
-    if [ -f "$here/bin/sessions" ]; then SRC="$here"; fi
+    if [ -f "$here/bin/rex-agent" ]; then SRC="$here"; fi
     ;;
 esac
 if [ -z "$SRC" ]; then
@@ -52,7 +62,14 @@ if [ -z "$SRC" ]; then
   SRC="$TMP/src"
 fi
 
-mkdir -p "$DEST" "$BIN" "$HOME/.cache/rex-claude-sessions"
+mkdir -p "$DEST" "$BIN"
+if [ -d "$OLD_CACHE" ] && [ ! -e "$CACHE" ]; then
+  mv "$OLD_CACHE" "$CACHE"
+elif [ -d "$OLD_CACHE" ]; then
+  cp -Rn "$OLD_CACHE/." "$CACHE/" 2>/dev/null || true
+fi
+if [ -d "$OLD_OWN" ] && [ ! -e "$OWN" ]; then mv "$OLD_OWN" "$OWN"; fi
+mkdir -p "$CACHE"
 if [ "$SRC" != "$DEST" ]; then
   for part in bin rex skill; do
     rm -rf "${DEST:?}/$part"
@@ -60,50 +77,75 @@ if [ "$SRC" != "$DEST" ]; then
   done
   cp "$SRC/install.sh" "$SRC/uninstall.sh" "$SRC/README.md" "$SRC/LICENSE" "$DEST/"
 fi
-chmod +x "$DEST/bin/sessions" "$DEST/install.sh" "$DEST/uninstall.sh"
+chmod +x "$DEST/bin/rex-agent" "$DEST/install.sh" "$DEST/uninstall.sh"
 
-if [ -L "$TARGET" ]; then
-  mv -f "$TARGET" "$TARGET.before-$MARK"
-  say "Kept your old $TARGET as $TARGET.before-$MARK"
-elif [ -e "$TARGET" ] && ! grep -q "$MARK" "$TARGET" 2>/dev/null; then
+wrap() {
+  cat > "$1" <<EOF
+#!/bin/sh
+# $MARK
+exec "$PY" "$DEST/bin/rex-agent" "\$@"
+EOF
+  chmod +x "$1"
+}
+
+if [ -L "$TARGET" ] || { [ -e "$TARGET" ] && ! ours "$TARGET"; }; then
   mv -f "$TARGET" "$TARGET.before-$MARK"
   say "Kept your old $TARGET as $TARGET.before-$MARK"
 fi
-cat > "$TARGET" <<EOF
-#!/bin/sh
-# $MARK
-exec "$PY" "$DEST/bin/sessions" "\$@"
-EOF
-chmod +x "$TARGET"
+wrap "$TARGET"
+
+SECOND=""
+if ours "$ALIAS" || { [ ! -e "$ALIAS" ] && [ ! -L "$ALIAS" ]; }; then
+  wrap "$ALIAS"
+  SECOND="$ALIAS"
+else
+  say "Left $ALIAS alone, because it is not from rex-agent. Use 'rex-agent' for every command."
+fi
+
+MOVED=""
+if [ -d "$OLD_DEST" ]; then
+  MOVED=1
+  "$TARGET" undock >/dev/null 2>&1 || true
+fi
+rm -rf "$OLD_DEST" "$OLD_CACHE" "$CLAUDE_HOME/skills/$OLD"
 
 mkdir -p "$(dirname "$CONFIG")"
-if [ ! -f "$CONFIG" ] || ! grep -q "$MARK" "$CONFIG"; then
-  if [ -f "$CONFIG" ]; then cp "$CONFIG" "$CONFIG.before-$MARK"; fi
-  printf '\npcall(dofile, os.getenv("HOME") .. "/.local/share/rex-claude-sessions/rex/claude-sessions.lua") -- %s\n' "$MARK" >> "$CONFIG"
+if [ ! -f "$CONFIG" ] || ! grep -qF "$LOADS" "$CONFIG" || grep -qF "$OLD_LOADS" "$CONFIG"; then
+  if [ -f "$CONFIG" ]; then
+    cp "$CONFIG" "$CONFIG.before-$MARK"
+    grep -vF "$OLD_LOADS" "$CONFIG" > "$CONFIG.tmp-$MARK" || true
+    cat "$CONFIG.tmp-$MARK" > "$CONFIG"
+    rm -f "$CONFIG.tmp-$MARK"
+  fi
+  if ! grep -qF "$LOADS" "$CONFIG" 2>/dev/null; then
+    printf '\npcall(dofile, os.getenv("HOME") .. "/.local/share/%s") -- %s\n' "$LOADS" "$MARK" >> "$CONFIG"
+  fi
 fi
 "$REX" config reload >/dev/null 2>&1 || say "Rex did not reload its config. Run 'rex config reload' in a Rex pane."
 
 SKILL=""
-if [ -d "$CLAUDE_HOME" ] && [ "${REX_CLAUDE_SESSIONS_SKILL:-1}" != "0" ]; then
-  SKILL="$CLAUDE_HOME/skills/rex-claude-sessions"
+if [ -d "$CLAUDE_HOME" ] && [ "${REX_AGENT_SKILL:-${REX_CLAUDE_SESSIONS_SKILL:-1}}" != "0" ]; then
+  SKILL="$CLAUDE_HOME/skills/rex-agent"
   mkdir -p "$SKILL"
   cp "$DEST/skill/SKILL.md" "$SKILL/SKILL.md"
 fi
 
-if [ "${REX_CLAUDE_SESSIONS_LIMITS:-1}" = "0" ]; then "$TARGET" limits --off >/dev/null; fi
+if [ "${REX_AGENT_LIMITS:-${REX_CLAUDE_SESSIONS_LIMITS:-1}}" = "0" ]; then "$TARGET" limits --off >/dev/null; fi
 
 HOOK=""
-if [ -d "$CLAUDE_HOME" ] && [ "${REX_CLAUDE_SESSIONS_HOOK:-1}" != "0" ]; then
+if [ -d "$CLAUDE_HOME" ] && [ "${REX_AGENT_HOOK:-${REX_CLAUDE_SESSIONS_HOOK:-1}}" != "0" ]; then
   if "$TARGET" hook --install >/dev/null 2>&1; then
     HOOK="$CLAUDE_HOME/settings.json"
   else
-    say "The commit hook for the ship mark was not added. Run 'sessions hook --install' to see why."
+    say "The commit hook for the ship mark was not added. Run 'rex-agent hook --install' to see why."
   fi
 fi
 
 say ""
-say "rex-claude-sessions is installed."
+say "rex-agent is installed."
+if [ -n "$MOVED" ]; then say "It replaces rex-claude-sessions on this Mac. Your settings moved with it."; fi
 say "  command   $TARGET"
+if [ -n "$SECOND" ]; then say "  also      $SECOND, a second name for the same command"; fi
 say "  files     $DEST"
 say "  Rex       one line added to $CONFIG"
 if [ -n "$SKILL" ]; then say "  skill     $SKILL"; fi
@@ -111,10 +153,10 @@ if [ -n "$HOOK" ]; then say "  hook      one entry in $HOOK"; fi
 say ""
 
 if [ -n "${REX_BLOCK:-}" ]; then
-  "$TARGET" dock || say "The list did not open. Run 'sessions doctor' to see why."
+  "$TARGET" dock || say "The list did not open. Run 'rex-agent doctor' to see why."
   say "Click a line in the list to go to that session. Press Cmd+J for the picker."
 else
-  say "Open a pane in Rex and run: sessions dock"
+  say "Open a pane in Rex and run: rex-agent dock"
 fi
 case ":$PATH:" in
   *":$BIN:"*) ;;
