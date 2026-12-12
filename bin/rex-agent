@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.17.0"
+VERSION = "1.17.1"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2011,7 +2011,6 @@ def cmd_ui(args):
                     usage["busy"] = time.time()
                 if usage["busy"] > (limits().get("fetched_at") or 0):
                     load_limits()
-                look_for_release()
             if not DEMO and server not in listeners:
                 listeners[server] = None
                 threading.Thread(target=watch, daemon=True).start()
@@ -2369,11 +2368,14 @@ def cmd_ui(args):
         termios.tcsetattr(fd, termios.TCSANOW, quiet)
         decoder, talked = codecs.getincrementaldecoder("utf-8")("ignore"), chat_stamp()
         sys.stdout.write("\033[?1049h\033[?25l\033[?1000h\033[?1006h\033[?2004h\033[2J")
-        last, title = 0, None
+        last, title, looked = 0, None, 0
         while not stop.is_set():
             again = replaced()
             if again:
                 break
+            if time.time() - looked > 60:
+                looked = time.time()
+                look_for_release()
             projects = project_view()
             with lock:
                 if projects != state["projects"]:

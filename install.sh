@@ -83,9 +83,8 @@ elif [ -d "$OLD_CACHE" ]; then
 fi
 if [ -d "$OLD_OWN" ] && [ ! -e "$OWN" ]; then mv "$OLD_OWN" "$OWN"; fi
 mkdir -p "$CACHE"
-if [ -n "${REX_BLOCK:-}" ] && [ -f "$DEST/bin/rex-agent" ] && ! grep -q "def replaced" "$DEST/bin/rex-agent"; then
-  "$PY" "$DEST/bin/rex-agent" undock >/dev/null 2>&1 || true
-fi
+STALE=""
+if [ -n "${REX_BLOCK:-}" ] && [ -f "$DEST/bin/rex-agent" ] && ! grep -q "def replaced" "$DEST/bin/rex-agent"; then STALE=1; fi
 if [ "$SRC" != "$DEST" ]; then
   for part in bin rex skill; do
     rm -rf "${DEST:?}/$part.new"
@@ -111,6 +110,7 @@ if [ -L "$TARGET" ] || { [ -e "$TARGET" ] && ! ours "$TARGET"; }; then
   say "Kept your old $TARGET as $TARGET.before-$MARK"
 fi
 wrap "$TARGET"
+if [ -n "$STALE" ]; then "$TARGET" undock >/dev/null 2>&1 || true; fi
 
 SECOND=""
 if ours "$ALIAS" || { [ ! -e "$ALIAS" ] && [ ! -L "$ALIAS" ]; }; then
