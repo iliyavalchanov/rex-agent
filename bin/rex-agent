@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.23.0"
+VERSION = "1.23.1"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -95,6 +95,7 @@ GOAL_CELLS = 2
 WAIT = "\033[33m◉\033[0m"
 WAIT_CELLS = 2
 COST = " · $"
+DRAFT = "REX_AGENT_DRAFT"
 COSTLY = re.compile(r"fable|mythos|astra|daybreak[- ]red", re.I)
 ALERTS = ("done", "needs you")
 AT_REST = ("done", "idle")
@@ -1697,6 +1698,10 @@ def cmd_ui(args):
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
              "help": False, "foot": 0, "typing": False, "text": "", "at": 0, "said": "", "input": (), "pasting": False, "room": 60,
              "button": None, "updating": False}
+    try:
+        state["text"], state["at"], state["typing"] = json.loads(os.environ.pop(DRAFT, ""))
+    except ValueError:
+        pass
     listeners, owned, settled, worked, tabs = {}, {}, {}, {}, {}
     server, ended, hosted = "server", set(), set()
     lead = {"fd": None}
@@ -1705,7 +1710,7 @@ def cmd_ui(args):
     me = os.environ.get("REX_BLOCK")
     docked = getattr(args, "docked", False)
 
-    fitted, started = {"done": False}, {"file": None}
+    fitted, started = {"done": False}, {"file": None, "key": 0}
 
     def row_key(r):
         return r["rex"]["block_id"] if r["rex"] else "pid:%s" % r["pid"]
@@ -2030,9 +2035,9 @@ def cmd_ui(args):
             return None
 
     def replaced():
-        """True when another version of this file is in place and it can start. A text in the input stays safe."""
+        """True when another version of this file is in place and it can start, but not while the user types."""
         mark = source()
-        if mark in (None, started["file"]) or state["text"]:
+        if mark in (None, started["file"]) or state["pasting"] or time.time() - started["key"] < 2:
             return False
         try:
             with open(os.path.abspath(__file__), encoding="utf-8") as f:
@@ -2530,6 +2535,7 @@ def cmd_ui(args):
                 last = time.time()
             ready, _, _ = select.select([fd], [], [], 0.2 if state["loaded"] else 0.02)
             if ready:
+                started["key"] = time.time()
                 handle(decoder.decode(os.read(fd, 4096)))
     except KeyboardInterrupt:
         pass
@@ -2545,6 +2551,8 @@ def cmd_ui(args):
         sys.stdout.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
     if again:
+        if state["text"]:
+            os.environ[DRAFT] = json.dumps([state["text"], state["at"], state["typing"]])
         os.execv(sys.executable, [sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
 
 
