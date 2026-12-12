@@ -89,6 +89,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | `rex-agent limits` | Print the plan limits. `--off` hides them and stops loading them, `--on` brings them back. |
 | `rex-agent label` | Set each agent pane's label to its topic, also where you set a label by hand. |
 | `rex-agent label --reset` | Set the labels back to `shell`. The list then leaves them alone until you run `rex-agent label`. |
+| `rex-agent update` | Install the newest version. `--off` stops the daily check for a new version, `--on` starts it again. |
 | `rex-agent doctor` | Check the installation and say what to fix. |
 
 `NAME` is a session name from the list, or any text that matches exactly one name or topic.
@@ -109,24 +110,27 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | `~/rex-sessions` | A copy of your Claude Code sessions, `INDEX.md` and the search index. Only your user account can read the folder. |
 | `~/.cache/rex-agent` | A small file with the target of the last jump, one small file per commit that waits to ship, the state that the open lists share, the queue, and the log of the chat. |
 
-The installer keeps a copy of your `init.lua` and of your `settings.json` next to each file before it changes it. Everything runs on your Mac. This tool sends nothing to a server itself. For the plan limits and the chat, it runs Claude Code with your own login. A chat message sends your words and the list of sessions to Anthropic, and also what the chat reads in your history to answer you. Transcripts can hold secrets that a session read or printed, so do not share `~/rex-sessions` or put it in a public repository.
+The installer keeps a copy of your `init.lua` and of your `settings.json` next to each file before it changes it. Everything runs on your Mac. Once a day, the list asks GitHub for the number of the newest version. This tool sends nothing else to a server itself. For the plan limits and the chat, it runs Claude Code with your own login. A chat message sends your words and the list of sessions to Anthropic, and also what the chat reads in your history to answer you. Transcripts can hold secrets that a session read or printed, so do not share `~/rex-sessions` or put it in a public repository.
 
 ## Settings
 
 - **Another key for the picker.** Put `REX_AGENT_KEY = "cmd+shift+j"` in your `init.lua`, above the rex-agent line. Use `false` for no key.
 - **Another key for the chat.** Put `REX_AGENT_CHAT_KEY = "cmd+shift+k"` in your `init.lua`, above the rex-agent line. Use `false` for no key.
-- **No `rex ui`.** Run the installer with `REX_AGENT_WRAPPER=0`. `rex-agent ui` still opens the list.
+- **No `rex ui`.** Run the installer with `REX_AGENT_WRAPPER=0`. `rex-agent ui` still opens the list. An update keeps this choice and the choices below. The value `1` turns a part on again.
 - **No skill.** Run the installer with `REX_AGENT_SKILL=0`.
 - **No ship mark.** Run the installer with `REX_AGENT_HOOK=0`. `rex-agent hook --remove` takes the hook out later and `rex-agent hook --install` puts it back.
 - **No history.** Run the installer with `REX_AGENT_HISTORY=0`, or run `rex-agent history --off`. The copies that exist stay until you delete `~/rex-sessions`.
 - **No limits.** Run the installer with `REX_AGENT_LIMITS=0`, or run `rex-agent limits --off`.
+- **No check for a new version.** Run `rex-agent update --off`. `rex-agent update` still installs the newest version.
 - **An alert.** Put an executable file at `~/.config/rex-agent/alert`. The list runs it once when a session moves to `done` or `needs you`, with the state, the session name and the topic as arguments. A session with an active goal alerts only when the goal is met. Use it for a sound or a notification. The list must be open for the alert to run.
 - **No labels.** Run `rex-agent label --reset`. `rex-agent label` turns them on again.
 - **Other folders.** The tool follows `CLAUDE_CONFIG_DIR` and `REX_CONFIG` when you set them.
 
 ## Update and remove
 
-To update, run the install command again.
+When a new version is out, the list shows an **Update** button at the bottom. Click it or press `u`. `rex-agent update` does the same from a shell. The open lists restart by themselves, and your settings stay. Your agent sessions are not touched.
+
+A version before 1.17 has no button. Run the install command again to update it.
 
 This project was rex-claude-sessions before version 1.9. The install command also moves that install to the new name: the files, the settings, the skill and the hook. `sessions` still works as a second name for `rex-agent`. The old setting names `CLAUDE_SESSIONS_KEY` and `REX_CLAUDE_SESSIONS_*` still work too. The Rex actions have new names: `rex_agent_pick`, `rex_agent_go` and `rex_agent_list`. If you bound a key to an old action name yourself, change it.
 

@@ -84,13 +84,23 @@ print(json.dumps({"type": "result", "subtype": "success", "session_id": "c1", "r
 
 CODEX = "#!/bin/sh\necho codex-cli 0.177.3\n"
 
+CURL = r'''#!/bin/sh
+echo "$*" >> "$HOME/curl.calls"
+for last; do :; done
+case "$last" in
+  */releases/latest) [ -f "$HOME/release" ] || exit 6; printf 'https://github.com/x/y/releases/tag/%s' "$(cat "$HOME/release")" ;;
+  */install.sh) while [ "$1" != "-o" ]; do shift; done; cp "$HOME/new-install.sh" "$2" ;;
+  *) exit 22 ;;
+esac
+'''
+
 
 class World(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = os.path.realpath(tmp.name)
-        for name, text in (("rex", REX), ("claude", CLAUDE), ("codex", CODEX)):
+        for name, text in (("rex", REX), ("claude", CLAUDE), ("codex", CODEX), ("curl", CURL)):
             path = os.path.join(self.home, "tools", name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as f:
@@ -118,6 +128,11 @@ class World(unittest.TestCase):
 
     def cache(self, name):
         return os.path.join(self.home, ".cache", "rex-agent", name)
+
+    def release(self, tag, script="exit 0\n"):
+        for name, text in (("release", tag), ("new-install.sh", script)):
+            with open(os.path.join(self.home, name), "w") as f:
+                f.write(text)
 
     def claudes(self):
         return [p for p in self.get()["panes"] if p["block"] != "b0"]

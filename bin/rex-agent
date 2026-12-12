@@ -20,7 +20,8 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.16.0"
+VERSION = "1.17.0"
+REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
 HOME = os.path.expanduser("~")
@@ -39,6 +40,12 @@ LABELS_OFF = os.path.join(STATE_DIR, "labels-off")
 PROJECT_VIEW = os.path.join(STATE_DIR, "project-view")
 LIMITS_OFF = os.path.join(STATE_DIR, "limits-off")
 CLOSING = os.path.join(STATE_DIR, "closing")
+HOOK_OFF = os.path.join(STATE_DIR, "hook-off")
+UPDATE = os.path.join(STATE_DIR, "update.json")
+UPDATE_OFF = os.path.join(STATE_DIR, "update-off")
+UPDATE_LOCK = os.path.join(STATE_DIR, "update.lock")
+UPDATE_LOG = os.path.join(STATE_DIR, "update.log")
+UPDATE_EVERY = 86400
 LIMITS_TRIED = os.path.join(STATE_DIR, "limits-tried")
 CLAUDE_STATE = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or HOME, ".claude.json")
 ALERT_DIR = os.path.join(STATE_DIR, "alerts")
@@ -892,6 +899,70 @@ def cmd_limits(args):
           or "Claude Code reports no plan limits. They exist only for a claude.ai subscription.")
 
 
+def version_of(text):
+    found = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", text or "")
+    return tuple(map(int, found.groups())) if found else ()
+
+
+def newer():
+    """The tag of the newest release, when it is newer than this version."""
+    if DEMO or os.path.exists(UPDATE_OFF):
+        return ""
+    tag = load(UPDATE, {}).get("tag")
+    return tag if version_of(tag) > version_of(VERSION) else ""
+
+
+def check_release(least=UPDATE_EVERY):
+    """GitHub redirects /releases/latest to the page of the newest release. Returns False when the check failed."""
+    known, now = load(UPDATE, {}), time.time()
+    if now - known.get("found", 0) < least or now - known.get("tried", 0) < min(least, 3600):
+        return True
+    try:
+        save(UPDATE, dict(known, tried=now))
+        done = subprocess.run(["curl", "-fsSI", "-m", "20", "-o", "/dev/null", "-w", "%{redirect_url}",
+                               "https://github.com/%s/releases/latest" % REPO], capture_output=True, text=True, timeout=30)
+        tag = done.stdout.strip().rpartition("/releases/tag/")[2]
+        if done.returncode or not version_of(tag):
+            return False
+        save(UPDATE, {"tried": now, "found": now, "tag": tag})
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def cmd_update(args):
+    if args.on or args.off:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        if args.off:
+            with open(UPDATE_OFF, "w"):
+                pass
+            print("The daily check for a new version is off. `rex-agent update --on` turns it on.")
+        else:
+            if os.path.exists(UPDATE_OFF):
+                os.remove(UPDATE_OFF)
+            print("The daily check for a new version is on.")
+        return
+    if not check_release(0):
+        die("GitHub did not say which version is the newest. Try again later.")
+    tag = load(UPDATE, {}).get("tag")
+    if version_of(tag) <= version_of(VERSION):
+        print("rex-agent %s is the newest version." % VERSION)
+        return
+    with locked(UPDATE_LOCK, wait=False) as mine:
+        if not mine:
+            die("Another update runs now.")
+        with tempfile.TemporaryDirectory() as folder:
+            script = os.path.join(folder, "install.sh")
+            try:
+                got = subprocess.run(["curl", "-fsSL", "-m", "60", "-o", script,
+                                      "https://raw.githubusercontent.com/%s/%s/install.sh" % (REPO, tag)]).returncode
+                if got or subprocess.run(["/bin/sh", script], env=dict(os.environ, REX_AGENT_REF=tag, REX_AGENT_DOCK="0")).returncode:
+                    die("The update to %s failed. Run `rex-agent update` to try again." % tag.lstrip("v"))
+            except OSError as e:
+                die("The update failed: %s" % e)
+    print("Updated rex-agent from %s to %s. The open lists restart by themselves." % (VERSION, tag.lstrip("v")))
+
+
 def where(row):
     p = row["rex"]
     if not p:
@@ -1496,7 +1567,8 @@ def cmd_ui(args):
     dirty, redraw, stop = threading.Event(), threading.Event(), threading.Event()
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
-             "typing": False, "text": "", "at": 0, "hidden": 0, "input": (), "pasting": False, "room": 60}
+             "typing": False, "text": "", "at": 0, "hidden": 0, "input": (), "pasting": False, "room": 60,
+             "button": None, "updating": False}
     listeners, owned, settled, worked, tabs = {}, {}, {}, {}, {}
     server, ended, hosted = "server", set(), set()
     lead = {"fd": None}
@@ -1505,7 +1577,7 @@ def cmd_ui(args):
     me = os.environ.get("REX_BLOCK")
     docked = getattr(args, "docked", False)
 
-    fitted = {"done": False}
+    fitted, started = {"done": False}, {"file": None}
 
     def row_key(r):
         return r["rex"]["block_id"] if r["rex"] else "pid:%s" % r["pid"]
@@ -1782,6 +1854,64 @@ def cmd_ui(args):
 
         threading.Thread(target=run, daemon=True).start()
 
+    def look_for_release(least=UPDATE_EVERY):
+        if DEMO or os.path.exists(UPDATE_OFF):
+            return
+
+        def run():
+            before = newer()
+            check_release(least)
+            if newer() != before:
+                redraw.set()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def update():
+        """The installer replaces the files, and then each open list starts again by itself. So the output goes to a file,
+        because a pipe to this list would break."""
+        with lock:
+            if state["updating"] or not newer():
+                return
+            state["updating"], state["note"] = True, ""
+
+        def run():
+            note = ""
+            try:
+                with open(UPDATE_LOG, "w") as log:
+                    code = subprocess.run([sys.executable, os.path.abspath(__file__), "update"], stdin=subprocess.DEVNULL,
+                                          stdout=log, stderr=log, start_new_session=True).returncode
+                if code:
+                    with open(UPDATE_LOG) as log:
+                        note = (log.read().strip().splitlines() or ["The update failed."])[-1]
+            except OSError as e:
+                note = str(e)
+            with lock:
+                state["updating"], state["note"] = False, note
+            redraw.set()
+
+        threading.Thread(target=run, daemon=True).start()
+        redraw.set()
+
+    def source():
+        try:
+            found = os.stat(os.path.abspath(__file__))
+            return found.st_ino, found.st_mtime_ns, found.st_size
+        except OSError:
+            return None
+
+    def replaced():
+        """True when another version of this file is in place and it can start. A text in the chat input stays safe."""
+        mark = source()
+        if mark in (None, started["file"]) or state["text"]:
+            return False
+        try:
+            with open(os.path.abspath(__file__), encoding="utf-8") as f:
+                compile(f.read(), __file__, "exec")
+            return True
+        except (OSError, SyntaxError, ValueError):
+            started["file"] = mark
+            return False
+
     def keep_history(rows):
         """Another process copies the sessions, so that the list stays quick. A closed session is copied soon."""
         pids = {r["pid"] for r in rows}
@@ -1881,6 +2011,7 @@ def cmd_ui(args):
                     usage["busy"] = time.time()
                 if usage["busy"] > (limits().get("fetched_at") or 0):
                     load_limits()
+                look_for_release()
             if not DEMO and server not in listeners:
                 listeners[server] = None
                 threading.Thread(target=watch, daemon=True).start()
@@ -1957,12 +2088,14 @@ def cmd_ui(args):
 
         compact = height <= 6
         usage_line = "" if compact else limits_line(cols - 2)
+        tag = "" if compact else newer()
+        last = height - 1 if tag else height
         if compact:
             lines, body = grid(), height
         else:
             lines = listing()
             boxed = height >= BOXED
-            foot = 2 if usage_line else 1
+            foot = (2 if usage_line else 1) + (1 if tag else 0)
             wide = min(cols - 2, BOX_WIDTH)
             width = max(8, wide - 6 if boxed else cols - 4)
             free = height - foot - (3 if boxed else 1)
@@ -2009,13 +2142,21 @@ def cmd_ui(args):
                 out.append("\033[%d;2H\033[%sm╰%s╯\033[0m" % (y + len(entry), edge, "─" * (wide - 2)))
             box = range(y - 1, y + len(entry) + 1) if boxed else range(y, y + len(entry))
         if usage_line:
-            out.append("\033[%d;1H %s\033[K" % (height - 1, usage_line))
+            out.append("\033[%d;1H %s\033[K" % (last - 1, usage_line))
         if problem or not compact:
             color, said = chat_status() if not compact and not (typing and draft) and chat_stamp() != hidden else ("2", "")
             footer = problem or said or ("Enter send · Esc leave · Ctrl+N new chat · Ctrl+C stop" if typing else
                                  note or "/ chat · ↑↓ Enter · 1-9 · i idle · g projects · r refresh · q quit")
-            out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (height, "31" if problem else color, clip(footer, max(10, cols - 2))))
+            out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (last, "31" if problem else color, clip(footer, max(10, cols - 2))))
+        button = None
+        if tag:
+            updating = state["updating"]
+            text = clip(("Updating to %s…" if updating else "Update to %s") % tag.lstrip("v"), max(4, cols - 4))
+            out.append("\033[%d;2H\033[%sm %s \033[0m%s\033[K" % (
+                height, "2;7" if updating else "1;7;32", text, "" if updating or cols < len(text) + 14 else "\033[2m  or press u\033[0m"))
+            button = (height, 2, len(text) + 3)
         with lock:
+            state["button"] = button
             state["hit"], state["input"] = hit, () if compact else box
             if not compact:
                 state["room"] = width
@@ -2143,9 +2284,12 @@ def cmd_ui(args):
                 elif mouse.group(4) == "M" and button & 3 == 0 and not button & 32:
                     with lock:
                         key = next((k for x0, x1, k in state["hit"].get(y, []) if x0 <= x <= x1), None)
+                        button = state["button"]
                         if y in state["input"]:
                             state["typing"] = True
                             redraw.set()
+                    if button and y == button[0] and button[1] <= x <= button[2]:
+                        update()
                     if key:
                         go(key)
             elif token == CHAT_KEY or (token == "/" and not state["typing"]):
@@ -2186,7 +2330,10 @@ def cmd_ui(args):
                 with lock:
                     state["note"] = ""
                 load_limits(60)
+                look_for_release(60)
                 dirty.set()
+            elif token == "u":
+                update()
             elif token == "g":
                 view = (project_view() + 1) % 3
                 try:
@@ -2211,8 +2358,10 @@ def cmd_ui(args):
     signal.signal(signal.SIGWINCH, lambda *_: (redraw.set(), fitted["done"] or dirty.set()))
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGHUP, lambda *_: stop.set())
+    started["file"] = source()
     threading.Thread(target=refresher, daemon=True).start()
     dirty.set()
+    again = False
     try:
         tty.setcbreak(fd)
         quiet = termios.tcgetattr(fd)
@@ -2222,6 +2371,9 @@ def cmd_ui(args):
         sys.stdout.write("\033[?1049h\033[?25l\033[?1000h\033[?1006h\033[?2004h\033[2J")
         last, title = 0, None
         while not stop.is_set():
+            again = replaced()
+            if again:
+                break
             projects = project_view()
             with lock:
                 if projects != state["projects"]:
@@ -2256,6 +2408,8 @@ def cmd_ui(args):
         sys.stdout.write("\033[?2004l\033[?1006l\033[?1000l\033[?25h\033[?1049l\033]0;\007")
         sys.stdout.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+    if again:
+        os.execv(sys.executable, [sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
 
 
 MAX_SESSIONS = 25
@@ -3189,6 +3343,12 @@ def set_hook(on):
 def cmd_hook(args):
     if args.install or args.remove:
         changed = set_hook(args.install)
+        os.makedirs(STATE_DIR, exist_ok=True)
+        if args.remove:
+            with open(HOOK_OFF, "w"):
+                pass
+        elif os.path.exists(HOOK_OFF):
+            os.remove(HOOK_OFF)
         if args.install:
             print("Added the commit hook to %s." % SETTINGS if changed else "%s already has the commit hook." % SETTINGS)
             print("A Claude Code session that runs now may need a restart to get the hook.")
@@ -3242,7 +3402,9 @@ def cmd_doctor(args):
     if claude:
         check("Claude Code session folder: %s" % REGISTRY, os.path.isdir(REGISTRY), "Start Claude Code once. Set CLAUDE_CONFIG_DIR if you moved its folder.")
     check("`rex-agent` is on your PATH", bool(shutil.which(NAME)), "Add ~/.local/bin to your PATH.")
-    if claude:
+    if claude and os.path.exists(HOOK_OFF) and not hooked():
+        print("ok       commit hook for the ship mark: off")
+    elif claude:
         check("Claude Code runs the commit hook for the ship mark: %s" % SETTINGS, hooked(), "Run `rex-agent hook --install`.")
     if os.path.exists(HISTORY_OFF):
         print("ok       session history: off")
@@ -3354,6 +3516,10 @@ def main():
     plan.add_argument("--on", action="store_true", help="show the limits in the list")
     plan.add_argument("--off", action="store_true", help="hide the limits and stop loading them")
     plan.set_defaults(func=cmd_limits)
+    fresh = sub.add_parser("update", help="install the newest version and restart the open lists")
+    fresh.add_argument("--on", action="store_true", help="look for a new version once a day")
+    fresh.add_argument("--off", action="store_true", help="do not look for new versions")
+    fresh.set_defaults(func=cmd_update)
     sub.add_parser("doctor", help="check the installation").set_defaults(func=cmd_doctor)
     args = ap.parse_args()
     try:

@@ -154,6 +154,44 @@ class Install(unittest.TestCase):
         self.script("install.sh")
         self.assertFalse(os.path.exists(self.path(".local/bin/rex")))
 
+    def test_an_update_keeps_what_is_off(self):
+        self.env.update(REX_AGENT_WRAPPER="0", REX_AGENT_SKILL="0", REX_AGENT_HOOK="0")
+        self.script("install.sh")
+        for name in ("WRAPPER", "SKILL", "HOOK"):
+            del self.env["REX_AGENT_" + name]
+        self.script("install.sh")
+        for gone in (".local/bin/rex", ".claude/skills/rex-agent", ".claude/settings.json"):
+            self.assertFalse(os.path.exists(self.path(gone)), gone)
+        self.env.update(REX_AGENT_WRAPPER="1", REX_AGENT_SKILL="1", REX_AGENT_HOOK="1")
+        self.script("install.sh")
+        for there in (".local/bin/rex", ".claude/skills/rex-agent", ".claude/settings.json"):
+            self.assertTrue(os.path.exists(self.path(there)), there)
+
+    def test_replaces_lists_that_cannot_restart(self):
+        self.env["REX_BLOCK"] = "b1"
+        self.script("install.sh")
+        self.script("install.sh")
+        self.assertNotIn("block close", self.read("calls"))
+        self.write(".local/share/rex-agent/bin/rex-agent",
+                   self.read(".local/share/rex-agent/bin/rex-agent").replace("def replaced", "def older").replace("= replaced()", "= older()"))
+        self.script("install.sh")
+        self.assertIn("block close -s s1 b1", self.read("calls"))
+
+    def test_downloads_the_newest_release(self):
+        self.write("tools/curl", """#!/bin/sh
+echo "$*" >> "$HOME/curl.calls"
+case "$*" in
+  *releases/latest) printf "%s" "$LATEST" ;;
+  *) exit 22 ;;
+esac
+""", 0o755)
+        self.env["PATH"] = self.path("tools") + ":" + self.env["PATH"]
+        for latest, ref in (("https://github.com/x/y/releases/tag/v9.1.0", "v9.1.0"), ("https://github.com/x/y/releases", "main")):
+            with open(os.path.join(ROOT, "install.sh")) as f:
+                done = subprocess.run(["/bin/sh"], stdin=f, env=dict(self.env, LATEST=latest), capture_output=True, text=True, timeout=60)
+            self.assertIn("could not download", done.stderr)
+            self.assertTrue(self.read("curl.calls").strip().endswith("/archive/%s.tar.gz" % ref), self.read("curl.calls"))
+
     def test_uninstall(self):
         self.write(".config/rex/init.lua", "-- mine\n")
         self.write(".claude/settings.json", json.dumps({"model": "x"}))
