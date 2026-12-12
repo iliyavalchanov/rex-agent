@@ -478,6 +478,24 @@ mv "$HOME/next" %s
         time.sleep(1)
         self.assertFalse(os.path.exists(os.path.join(self.home, "curl.calls")))
 
+    def test_a_list_with_unsent_text_starts_again_and_keeps_the_text(self):
+        self.world(1)
+        path = self.copy()
+        master = self.open(agent=path)
+        self.wait_for(master, "topic 1.")
+        os.write(master, b"/fix the caf\xc3\xa9 page\x1b")
+        self.wait_for(master, "fix the caf\u00e9 page")
+        with open(path) as f:
+            newer = f.read().replace(" Agents", " Newer agents")
+        with open(path + ".new", "w") as f:
+            f.write(newer)
+        os.replace(path + ".new", path)
+        self.wait_for(master, "Newer agents")
+        self.seen = ""
+        self.wait_for(master, "fix the caf\u00e9 page")
+        os.write(master, b"/!")
+        self.wait_for(master, "fix the caf\u00e9 page!")
+
     def test_a_broken_file_does_not_stop_the_list(self):
         self.world(1)
         path = self.copy()
