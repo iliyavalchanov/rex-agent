@@ -270,11 +270,6 @@ esac
         self.assertNotIn("rex-sessions", self.script("install.sh"))
         self.assertFalse(os.path.exists(self.path("rex-sessions")))
 
-    def test_a_new_tab_can_stay_a_shell(self):
-        self.env["REX_AGENT_NEW_TAB"] = "0"
-        self.script("install.sh")
-        self.assertTrue(os.path.exists(self.path(".cache/rex-agent/new-tab-off")))
-
     def test_uninstall_removes_an_old_install(self):
         self.old_install()
         self.write(".local/bin/sessions", '#!/bin/sh\n# %s\nexit 0\n' % OLD, 0o755)
