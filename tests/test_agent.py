@@ -251,6 +251,13 @@ class Ceiling(World):
         self.assertEqual(pane["command"], ["claude", "--name", "one", "--model", "opus", "--", "-fix it"])
         self.assertEqual(pane["dir"], self.home)
 
+    def test_start_reads_the_interactive_startup_files(self):
+        self.world(1)
+        for agent in ("claude", "codex"):
+            self.run_agent("start", "--agent", agent, "go")
+            self.run_agent("start", "--agent", agent, "--beside", "topic 1.", "go")
+        self.assertEqual([p["interactive"] for p in self.claudes() if "command" in p], [True] * 4)
+
     def test_start_beside(self):
         self.world(1)
         self.run_agent("start", "--beside", "topic 1.", "go")
