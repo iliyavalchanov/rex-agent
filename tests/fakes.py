@@ -90,6 +90,8 @@ print(json.dumps({"type": "result", "subtype": "success", "session_id": "c1", "r
 
 CODEX = "#!/bin/sh\necho codex-cli 0.177.3\n"
 
+AFPLAY = '#!/bin/sh\necho "$*" >> "$HOME/played"\n'
+
 CURL = r'''#!/bin/sh
 echo "$*" >> "$HOME/curl.calls"
 for last; do :; done
@@ -106,7 +108,7 @@ class World(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = os.path.realpath(tmp.name)
-        for name, text in (("rex", REX), ("claude", CLAUDE), ("codex", CODEX), ("curl", CURL)):
+        for name, text in (("rex", REX), ("claude", CLAUDE), ("codex", CODEX), ("curl", CURL), ("afplay", AFPLAY)):
             path = os.path.join(self.home, "tools", name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as f:

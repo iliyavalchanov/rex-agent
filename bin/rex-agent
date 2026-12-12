@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.18.0"
+VERSION = "1.19.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -46,6 +46,7 @@ UPDATE_OFF = os.path.join(STATE_DIR, "update-off")
 UPDATE_LOCK = os.path.join(STATE_DIR, "update.lock")
 UPDATE_LOG = os.path.join(STATE_DIR, "update.log")
 UPDATE_EVERY = 86400
+SOUND_OFF = os.path.join(STATE_DIR, "sound-off")
 LIMITS_TRIED = os.path.join(STATE_DIR, "limits-tried")
 CLAUDE_STATE = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or HOME, ".claude.json")
 ALERT_DIR = os.path.join(STATE_DIR, "alerts")
@@ -69,6 +70,7 @@ CHAT_KEY = "\033[97~"
 CHAT_SHOWN = 600
 CHAT_ANSWERED = 60
 ALERT = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), NAME, "alert")
+SOUND = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "sounds", "jobs-done.mp3")
 SETTINGS = os.path.join(CLAUDE_HOME, "settings.json")
 REX_CONFIG = os.environ.get("REX_CONFIG") or os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "rex", "init.lua")
@@ -1456,9 +1458,16 @@ def cmd_label(args):
           else "The list keeps each label equal to its session's topic.")
 
 
+PLAY = ["afplay", "-v", "0.3", SOUND]
+
+
 def alert(row):
-    if not os.access(ALERT, os.X_OK):
+    if os.access(ALERT, os.X_OK):
+        command = [ALERT, row["state"], row["name"], row["topic"] or ""]
+    elif DEMO or os.path.exists(SOUND_OFF):
         return
+    else:
+        command = PLAY
     mark = hashlib.sha1(("%s %s %s" % (row["pid"], row["state"], int(row["since"] or 0))).encode()).hexdigest()
     try:
         os.makedirs(ALERT_DIR, exist_ok=True)
@@ -1472,10 +1481,26 @@ def alert(row):
         except OSError:
             pass
     try:
-        subprocess.Popen([ALERT, row["state"], row["name"], row["topic"] or ""], stdin=subprocess.DEVNULL,
+        subprocess.Popen(command, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:
         pass
+
+
+def cmd_sound(args):
+    if args.off:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(SOUND_OFF, "w"):
+            pass
+    elif args.on and os.path.exists(SOUND_OFF):
+        os.remove(SOUND_OFF)
+    if os.access(ALERT, os.X_OK):
+        print("Your own alert runs in place of the sound: %s" % ALERT)
+    elif os.path.exists(SOUND_OFF):
+        print("The sound is off. `rex-agent sound --on` turns it on.")
+    else:
+        print("The sound is on. It plays when a session is done or needs you. `rex-agent sound --off` turns it off.")
+        subprocess.run(PLAY, check=False)
 
 
 GROUPS = {"needs you": "NEEDS YOU", "error": "FAILED", "done": "DONE, NOT READ YET", "working": "WORKING", "idle": "IDLE", "unknown": "UNKNOWN"}
@@ -3554,6 +3579,10 @@ def main():
     plan.add_argument("--on", action="store_true", help="show the limits in the list")
     plan.add_argument("--off", action="store_true", help="hide the limits and stop loading them")
     plan.set_defaults(func=cmd_limits)
+    sound = sub.add_parser("sound", help="play the sound for a session that is done or needs you")
+    sound.add_argument("--on", action="store_true", help="play the sound when a session is done or needs you")
+    sound.add_argument("--off", action="store_true", help="do not play the sound")
+    sound.set_defaults(func=cmd_sound)
     fresh = sub.add_parser("update", help="install the newest version and restart the open lists")
     fresh.add_argument("--on", action="store_true", help="look for a new version once a day")
     fresh.add_argument("--off", action="store_true", help="do not look for new versions")
