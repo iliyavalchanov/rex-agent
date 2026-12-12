@@ -521,13 +521,6 @@ def costly(row):
     return bool(COSTLY.search(row.get("model") or ""))
 
 
-def tail_of(tail):
-    """The end of a line, dim, with the cost mark in yellow."""
-    if tail.endswith(COST):
-        tail = tail[:-1] + "\033[0;33m$"
-    return "\033[2m  %s\033[0m" % tail
-
-
 CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`|https?://\S+", re.S)
 ASKS = re.compile(r"\?(?=[\"'”“’)\]*_]*(?:\s|$))|(?:^|[.!:]\s+|\n)[\s>*_-]*(?:say|reply|answer|tell me|choose|pick|confirm)\b", re.I)
 CLEARS = {}
@@ -2170,8 +2163,8 @@ def cmd_ui(args):
                     wait = WAIT_CELLS if backgrounded(r) else 0
                     topic = clip(r["topic"] or r["name"], max(4, width - 7 - ship - goal - wait - len(tail)))
                     style = "7" if key == selected else "1;33;4" if r["state"] == "needs you" else "4"
-                    text += " %s%s%s \033[%sm%s\033[0m%s%s" % (
-                        mark_of(r), " " + WAIT if wait else "", " " + GOAL if goal else "", style, topic, tail_of(tail),
+                    text += " %s%s%s \033[%sm%s\033[0m\033[2m  %s\033[0m%s" % (
+                        mark_of(r), " " + WAIT if wait else "", " " + GOAL if goal else "", style, topic, tail,
                         " " * max(0, width - 5 - ship - goal - wait - len(topic) - len(tail)))
                     spans.append((x, x + width - 1, key))
                     x += width
@@ -2202,9 +2195,9 @@ def cmd_ui(args):
                 topic = clip(r["topic"] or r["name"],
                              max(10, cols - 8 - wide - goal - wait - dot - len(tail) - (len(tag) + 3 if tag else 0)))
                 style = "7;4" if key == selected else "4"
-                lines.append((" \033[2m%s\033[0m %s%s%s%s %s\033[%sm%s\033[0m%s"
+                lines.append((" \033[2m%s\033[0m %s%s%s%s %s\033[%sm%s\033[0m\033[2m  %s\033[0m"
                               % (number, mark_of(r, wide), " " + WAIT if wait else "", " " + GOAL if goal else "",
-                                 " \033[2m·\033[0m" if dot else "", "%s \033[2m·\033[0m " % tag if tag else "", style, topic, tail_of(tail)),
+                                 " \033[2m·\033[0m" if dot else "", "%s \033[2m·\033[0m " % tag if tag else "", style, topic, tail),
                               [(1, cols, key)]))
             return lines
 
