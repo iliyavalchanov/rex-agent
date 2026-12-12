@@ -83,7 +83,7 @@ def up():
                                  "tab_label": tab, "block_id": block, "pane_label": SCENES[key]["title"], "position": place}})
         call(session, "session.new_split", {
             "anchor_id": blocks[-1], "direction": "vertical", "side": "before", "ratio": 0.38, "focus": False,
-            "layout": {"block": {"flavor": SHELL, "label": "Sessions", "options": {"command": [
+            "layout": {"block": {"flavor": SHELL, "label": "rex-agent", "options": {"command": [
                 "/usr/bin/env", "REX_CLAUDE_SESSIONS_DEMO=" + DATA, PY, os.path.join(ROOT, "bin", "sessions"), "ui", "--docked"]}}}})
     with open(DATA, "w") as f:
         reset = time.time() + 3 * 86400
