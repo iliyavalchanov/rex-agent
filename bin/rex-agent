@@ -2249,8 +2249,9 @@ def cmd_ui(args):
             return lines
 
         def helped():
-            return [("\033[1m Shortcuts\033[0m", [])] + [(" \033[1m%-9s\033[0m\033[2m%s\033[0m" % (keys, clip(does, max(4, cols - 11))), [])
-                                                        for keys, does in SHORTCUTS if keys != "u" or newer()]
+            title = "\033[1m Shortcuts\033[0m\033[2m · %s\033[0m" % clip("%s %s" % (NAME, VERSION), max(4, cols - 14))
+            return [(title, [])] + [(" \033[1m%-9s\033[0m\033[2m%s\033[0m" % (keys, clip(does, max(4, cols - 11))), [])
+                                    for keys, does in SHORTCUTS if keys != "u" or newer()]
 
         compact = height <= 6
         usage_line = "" if compact else limits_line(cols - 2)

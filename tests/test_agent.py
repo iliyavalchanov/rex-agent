@@ -758,6 +758,7 @@ mv "$HOME/next" %s
             os.write(master, press)
             self.wait_for(master, "make the selected agent idle")
             self.wait_for(master, "s close")
+            self.assertRegex(self.seen, r"Shortcuts\S* · rex-agent \d+\.\d+\.\d+")
             self.assertNotIn("topic 2.", self.seen)
             self.seen = ""
             os.write(master, back)
