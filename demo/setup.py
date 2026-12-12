@@ -57,9 +57,7 @@ def pane(key):
 
 def up():
     os.makedirs(STATE, exist_ok=True)
-    with open(DATA, "w") as f:
-        json.dump({"sessions": []}, f)
-    rows, session = [], None
+    rows, session, anchors = [], None, []
     for index, (tab, keys, ratios) in enumerate(TABS, 1):
         if session is None:
             made = json.loads(rex("new", LABEL, "--window", tab, "--shell=none", "--json", "--", *pane(keys[0])))
@@ -85,14 +83,16 @@ def up():
                          "ship": {"branch": SHIP[key]} if key in SHIP else None,
                          "rex": {"session_id": session, "session_label": LABEL, "window_id": window, "tab": index,
                                  "tab_label": tab, "block_id": block, "pane_label": SCENES[key]["title"], "position": place}})
-        call(session, "session.new_split", {
-            "anchor_id": blocks[-1], "direction": "vertical", "side": "before", "ratio": 0.38, "focus": False,
-            "layout": {"block": {"flavor": SHELL, "label": "rex-agent", "options": {"command": [
-                "/usr/bin/env", "REX_AGENT_DEMO=" + DATA, PY, os.path.join(ROOT, "bin", "rex-agent"), "ui", "--docked"]}}}})
+        anchors.append(blocks[-1])
     with open(DATA, "w") as f:
         reset = time.time() + 3 * 86400
         json.dump({"session_id": session, "sessions": rows, "chat": CHAT, "limits": {"fetched_at": None, "windows": [
             {"name": "week", "percent": 42, "resets_at": reset}, {"name": "Fable", "percent": 31, "resets_at": reset}]}}, f, indent=1)
+    for anchor in anchors:
+        call(session, "session.new_split", {
+            "anchor_id": anchor, "direction": "vertical", "side": "before", "ratio": 0.38, "focus": False,
+            "layout": {"block": {"flavor": SHELL, "label": "rex-agent", "options": {"command": [
+                "/usr/bin/env", "REX_AGENT_DEMO=" + DATA, PY, os.path.join(ROOT, "bin", "rex-agent"), "ui", "--docked"]}}}})
     print(session)
 
 
