@@ -35,6 +35,7 @@ SCENES = {
     },
     "react": {
         "title": "Upgrade to React 19",
+        "agent": "codex",
         "state": "working",
         "body": [
             ("user", "what version of react are we on and what blocks an upgrade"),
@@ -55,6 +56,7 @@ SCENES = {
     },
     "applicants": {
         "title": "Screen 14 backend applicants",
+        "agent": "codex",
         "state": "done",
         "body": [
             ("user", "screen the applicants for the backend role. the CVs are in hiring/backend/cv"),
@@ -139,6 +141,7 @@ SCENES = {
     },
     "blog": {
         "title": "Rework the blog post on pricing",
+        "agent": "codex",
         "state": "idle",
         "body": [
             ("user", "rework my post on pricing. it is too long and the point comes late"),
@@ -160,7 +163,7 @@ def osc(text):
 def report(scene):
     state = scene["state"]
     msg = base64.b64encode(scene["title"].encode()).decode()
-    pairs = "state=%s:app=claude-code:msg=%s" % (state, msg)
+    pairs = "state=%s:app=%s:msg=%s" % (state, scene.get("agent", "claude-code"), msg)
     if state == "blocked":
         pairs = "state=blocked:kind=permission:app=claude-code:msg=%s" % msg
     osc("7501;" + pairs)
@@ -171,7 +174,29 @@ def wrap(text, width, first, rest):
     return [first + lines[0]] + [rest + l for l in lines[1:]]
 
 
+def codex_body(scene, cols):
+    out, width = [], cols - 2
+    for item in scene["body"]:
+        if item[0] == "user":
+            out.extend(BOLD + "› " + RESET + l.strip() if n == 0 else "  " + l.strip() for n, l in enumerate(wrap(item[1], width, "  ", "  ")))
+        elif item[0] == "say":
+            out.extend("• " + l.strip() if n == 0 else l for n, l in enumerate(wrap(item[1], width, "  ", "  ")))
+        elif item[0] == "tool":
+            name, _, rest = item[1].partition("(")
+            verb = {"Bash": "Ran", "Read": "Read", "Write": "Wrote", "Update": "Edited"}[name]
+            out.append((DIM + "• " + RESET + BOLD + verb + RESET + " " + rest[:-1])[:width + 12])
+            out.extend(DIM + ("  └ " if n == 0 else "    ") + l[:width - 5] + RESET for n, l in enumerate(item[2]))
+        elif item[0] == "done":
+            out.append(DIM + "  " + item[1] + RESET)
+        elif item[0] == "work":
+            out.append("• " + BOLD + "Working" + RESET + DIM + " (" + item[1].split("(")[1].split(" ·")[0] + " • esc to interrupt)" + RESET)
+        out.append("")
+    return out
+
+
 def body_lines(scene, cols):
+    if scene.get("agent") == "codex":
+        return codex_body(scene, cols)
     out = []
     width = cols - 2
     for item in scene["body"]:
@@ -199,6 +224,8 @@ def body_lines(scene, cols):
 
 def foot_lines(scene, cols):
     rule = DIM + "─" * (cols - 2) + RESET
+    if scene.get("agent") == "codex":
+        return [rule, BOLD + "› " + RESET + DIM + "Ask Codex to do anything" + RESET, rule, DIM + "  ? for shortcuts" + RESET]
     ask = scene.get("ask")
     if ask:
         out = [BLUE + "─" * (cols - 2) + RESET, " " + BOLD + ask["kind"] + RESET, "", "   " + ask["command"], DIM + "   " + ask["why"] + RESET, "",

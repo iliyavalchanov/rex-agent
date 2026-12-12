@@ -29,7 +29,7 @@ def view():
 
 def info(p):
     return {"process": {"foreground": {"pid": p["pid"], "argv0": p["runs"], "cwd": p["dir"]}}, "title": {"title": p["title"]},
-            "program_status": {"records": [{"state": p["state"], "kind": p.get("kind")}] if p["runs"] == "claude" else []}}
+            "program_status": {"records": [{"state": p["state"], "kind": p.get("kind")}] if p["runs"] in ("claude", "codex") else []}}
 
 out = {}
 if args[0] == "events":
@@ -52,7 +52,7 @@ elif args[:2] == ["window", "new"] or args[0] == "split":
     title = after("--name") if "--name" in command else "new %%d" %% n
     old = next((p for p in world["panes"] if args[0] == "split" and p["block"] == after("-b")), None)
     world["panes"].append({"block": "b%%d" %% n, "window": old["window"] if old else "w%%d" %% n, "label": "shell", "pid": 900000 + n,
-                           "runs": world["new_runs"], "dir": after("--cwd"), "title": title, "state": "working", "command": command})
+                           "runs": "codex" if command[0] == "codex" else world["new_runs"], "dir": after("--cwd"), "title": title, "state": "working", "command": command})
     out = {"block_ids": ([old["block"]] if old else []) + ["b%%d" %% n]}
 elif args[:2] == ["block", "close"]:
     world["panes"] = [p for p in world["panes"] if p["block"] != args[-1]]
@@ -82,12 +82,15 @@ print(json.dumps({"type": "result", "subtype": "success", "session_id": "c1", "r
 ''' % sys.executable
 
 
+CODEX = "#!/bin/sh\necho codex-cli 0.177.3\n"
+
+
 class World(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = os.path.realpath(tmp.name)
-        for name, text in (("rex", REX), ("claude", CLAUDE)):
+        for name, text in (("rex", REX), ("claude", CLAUDE), ("codex", CODEX)):
             path = os.path.join(self.home, "tools", name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as f:

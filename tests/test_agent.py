@@ -81,6 +81,62 @@ class Sessions(World):
         self.assertEqual([s[2] for s in self.get()["sent"]], ["down", "enter"])
 
 
+class Codex(World):
+    def codex(self, **more):
+        self.world(2)
+        world = self.get()
+        world["panes"][2].update(dict({"runs": "codex", "title": "Fix the cart | shop", "dir": self.home + "/shop"}, **more))
+        self.put(world)
+
+    def row(self):
+        return next(r for r in json.loads(self.run_agent("--json"))["sessions"] if r["agent"] == "codex")
+
+    def test_row(self):
+        for title, state, shown in (("Fix the cart | shop", "done", "done"), ("\u280b Fix the cart | shop", "working", "working"),
+                                    ("[ . ] Action Required | Fix the cart | shop", "blocked", "needs you")):
+            self.codex(title=title, state=state)
+            row = self.row()
+            self.assertEqual((row["topic"], row["state"], row["name"]), ("Fix the cart", shown, "codex-900002"))
+
+    def test_topic_keeps_a_bar_of_its_own(self):
+        self.codex(title="a | b")
+        self.assertEqual(self.row()["topic"], "a | b")
+
+    def test_tell_reads_the_prompt_box_of_codex(self):
+        self.codex()
+        world = self.get()
+        world["screen"] = "\u203a \033[2mAsk Codex to do anything\033[0m"
+        self.put(world)
+        self.run_agent("tell", "fix the cart", "go")
+        self.assertEqual(self.get()["sent"], [["send", "b2", "go"], ["send-key", "b2", "enter"]])
+        world["screen"] = "\u203a half a thought"
+        self.put(world)
+        self.assertIn("unsent text", self.run_agent("tell", "fix the cart", "go", code=3))
+
+    def test_start(self):
+        self.run_agent("start", "--agent", "codex", "--name", "one", "--model", "gpt", "--", "-fix", "it")
+        pane, = self.claudes()
+        self.assertEqual(pane["command"], ["codex", "--model", "gpt", "--", "-fix it"])
+        self.assertEqual(self.row()["name"], "one")
+
+    def test_batch_of_both_holds_the_ceiling(self):
+        both = [{"dir": "~", "name": "x%d" % n, "agent": ("claude", "codex")[n % 2], "prompt": "go"} for n in range(28)]
+        self.assertIn("Started 25", self.run_agent("start", "--batch", json.dumps(both)))
+        rows = json.loads(self.run_agent("--json"))["sessions"]
+        self.assertEqual(sum(r["agent"] == "codex" for r in rows), 12)
+        self.assertEqual({r["name"] for r in rows if r["agent"] == "codex"}, {"x%d" % n for n in range(1, 25, 2)})
+
+    def test_unknown_agent_starts_nothing(self):
+        self.assertIn("is not an agent", self.run_agent("start", "--batch", '[{"dir": "~", "agent": "other"}]', code=2))
+        self.assertEqual(self.claudes(), [])
+
+    def test_only_codex_on_the_mac(self):
+        os.remove(os.path.join(self.home, "tools", "claude"))
+        self.run_agent("start", "go")
+        self.assertEqual(self.claudes()[0]["command"], ["codex", "--", "go"])
+        self.assertIn("needs Claude Code", self.run_agent("chat", "hello", code=1))
+
+
 class Ceiling(World):
     def queue(self):
         with open(self.cache("queue.json")) as f:

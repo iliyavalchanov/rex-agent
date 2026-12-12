@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rex-agent: which Claude Code session is waiting for you?</title>
-<meta name="description" content="One list, in every tab of the Rex terminal. It shows the Claude Code session that needs you, the ones that are done and the ones still working. Click a line and you are there.">
-<meta property="og:title" content="Which Claude Code session is waiting for you right now?">
-<meta property="og:description" content="One list, in every Rex tab. It shows the session that needs you. Click a line and you are there. Open source, one command to install.">
+<title>rex-agent: turn Rex into an agent orchestrator</title>
+<meta name="description" content="Run Claude Code and Codex side by side in the Rex terminal. See every agent in one list, jump to the one that needs you, or tell them all what to do from one chat.">
+<meta property="og:title" content="Rex is the best terminal. rex-agent makes it an orchestrator.">
+<meta property="og:description" content="Claude Code and Codex, side by side. One list in every tab, one chat that runs them all. Open source, one command to install.">
 <meta property="og:image" content="https://rex.iliya.ai/assets/og.png">
 <meta property="og:url" content="https://rex.iliya.ai">
 <meta property="og:type" content="website">
@@ -154,13 +154,13 @@
 
 <div class="col hero">
   <p class="eyebrow">For the Rex terminal · Open source</p>
-  <h1>Which Claude Code session is waiting for you right now?</h1>
-  <p class="sub">One list, in every <a href="https://rex.superlogical.com">Rex</a> tab. It shows the session that needs you, the ones that are done and the ones still working. Click a line and you are there.</p>
+  <h1>Rex is the best terminal. rex-agent makes it an orchestrator.</h1>
+  <p class="sub">Run Claude Code and Codex side by side, each on its own subscription. See every agent in one list, in every <a href="https://rex.superlogical.com">Rex</a> tab. Jump to the one that needs you, or tell them all what to do from one chat.</p>
   <div class="install">
     <div class="cmd"><span class="prompt">$</span><span id="cmd-text">curl -fsSL https://rex.iliya.ai/install.sh | sh</span></div>
     <button class="btn" data-copy="cmd-text">Copy</button>
   </div>
-  <p class="note">Paste it in a Rex pane. Needs macOS, Rex and Claude Code. Open source under the MIT license.</p>
+  <p class="note">Paste it in a Rex pane. Needs macOS, Rex, and Claude Code or Codex. Open source under the MIT license.</p>
 </div>
 
 <div class="wide">
@@ -175,9 +175,9 @@
 <div class="col">
   <section>
     <h2>Why I built this</h2>
-    <p>I keep about 10 Claude Code sessions open. Some write code. Others write a pitch deck or read a contract.</p>
-    <p>I work in one at a time. The others run in tabs I do not look at, and with that many tabs I lost the overview. Which session waits for my answer? Which one is done?</p>
-    <p>So I built this list. You can keep 25 sessions open. You just need a good overview.</p>
+    <p>I think Claude and GPT do much better work in the terminal than anywhere else. I also think Rex is the best terminal there is. So that is where I run my agents.</p>
+    <p>I keep about 10 sessions open. Some write code. Others write a pitch deck or read a contract. With that many tabs I lost the overview. Which agent waits for my answer? Which one is done?</p>
+    <p>rex-agent started as a list that answers those two questions. Now it also runs the agents. I write what I want, and it starts them, gives them their instructions and closes them when they finish. I no longer open Rex without it.</p>
   </section>
 
   <section>
@@ -186,24 +186,28 @@
       <div class="row pic">
         <div>
           <h3>A list that moves with you</h3>
-          <p>A compact pane sits above your top-right pane, in every tab. It has one line per session, grouped by state, and it updates when a session changes state. Open a new tab or a new Rex session and the list comes along.</p>
+          <p>A compact pane sits above your top-right pane, in every tab. It has one line per agent, grouped by state, and it updates when an agent changes state. When Claude Code and Codex both run, each line says which one it is. Open a new tab or a new Rex session and the list comes along.</p>
           <ul class="legend">
             <li><span class="mark needs">▲</span>needs you: a permission, a question or a login</li>
             <li><span class="mark done">✔</span>done, and you have not read it yet</li>
             <li><span class="mark work">●</span>working</li>
             <li><span class="mark idle">○</span>idle</li>
-            <li><span class="mark needs">◉</span>a background task of the session still runs</li>
-            <li><span class="mark">🚢</span>has a commit that is not pushed yet</li>
+            <li><span class="mark needs">◉</span>a background task of a Claude Code session still runs</li>
+            <li><span class="mark">🚢</span>has a commit that is not pushed yet, in Claude Code</li>
           </ul>
         </div>
-        <div class="thumb"><img src="/assets/list.png" alt="The sessions list: eight Claude Code sessions grouped under Needs you, Done, Working and Idle. One done session has the ship mark." loading="lazy"></div>
+        <div class="thumb"><img src="/assets/list.png" alt="The sessions list: eight agents, Claude Code and Codex, grouped under Needs you, Done, Working and Idle. One done session has the ship mark." loading="lazy"></div>
       </div>
       <div class="row">
         <h3>Tell your agents what to do</h3>
-        <p>Press <code>/</code> in the list and write it: "start three sessions in the api repo, one per failing test", or "tell the calendar one that staging is fixed". The chat knows what each session does. It starts, instructs, answers and closes sessions for you. At most 25 run at once, and the rest wait in a queue.</p>
+        <p>Press <code>/</code> in the list and write it: "start three agents in the api repo, one per failing test", or "let Codex review what Claude just wrote". The chat knows what each agent does. It starts, instructs, answers and closes them for you. At most 25 run at once, and the rest wait in a queue.</p>
       </div>
       <div class="row">
-        <h3>It remembers every session</h3>
+        <h3>Use the subscriptions you already pay for</h3>
+        <p>Claude Code runs on your Claude plan. Codex runs on your ChatGPT plan. rex-agent uses the logins you already have on your Mac.</p>
+      </div>
+      <div class="row">
+        <h3>It remembers every Claude Code session</h3>
         <p>Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each one on your Mac, with an index. Ask the chat "what did we decide about the pricing page?" or "continue the calendar work from October". It finds the session and opens it again.</p>
       </div>
       <div class="row">
@@ -215,12 +219,12 @@
         <p>Every session that is not idle starts with the name of its project, and sessions of one project stand together. Press <code>g</code> in the list to add the names to the idle sessions too, and press it again to hide all names.</p>
       </div>
       <div class="row">
-        <h3>See how much of your plan is left</h3>
+        <h3>See how much of your Claude plan is left</h3>
         <p>One line at the bottom of the list shows how much of your weekly limit is used and when it resets. A model with its own weekly limit, such as Fable, stands beside it, and so does the 5-hour limit when your plan has one.</p>
       </div>
       <div class="row">
         <h3>See what is ready to ship</h3>
-        <p>A session that made a commit and did not push it shows 🚢 while it rests. So you see which sessions wait for your word to ship.</p>
+        <p>A Claude Code session that made a commit and did not push it shows 🚢 while it rests. So you see which sessions wait for your word to ship.</p>
       </div>
       <div class="row">
         <h3>Cmd+J from anywhere</h3>
@@ -228,7 +232,7 @@
       </div>
       <div class="row">
         <h3>Ask "what waits for me?"</h3>
-        <p>Any session can report on all the others. It can also pass your instruction to another session, or close one. Those two actions go through Claude Code's normal permission prompt.</p>
+        <p>Any Claude Code session can report on all the others, Codex included. It can also pass your instruction to another session, or close one. Those two actions go through Claude Code's normal permission prompt.</p>
       </div>
       <div class="row">
         <h3>A command for your scripts</h3>
@@ -247,8 +251,8 @@
       <li>The list opens in every tab. Click a line.</li>
     </ol>
 
-    <h3 class="sub-h">Or let Claude Code do it</h3>
-    <p>Paste this into a Claude Code session that runs in Rex.</p>
+    <h3 class="sub-h">Or let an agent do it</h3>
+    <p>Paste this into an agent that runs in Rex.</p>
     <pre class="block wrap-text" id="ask">Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` in this Rex pane, then run `rex-agent doctor` and tell me what changed on my machine.</pre>
     <button class="copylink" data-copy="ask">Copy prompt</button>
 
@@ -260,8 +264,8 @@
       <div><dt>~/.local/bin/sessions</dt><dd>A second name for the command.</dd></div>
       <div><dt>~/.local/bin/rex</dt><dd>A small wrapper that adds <code>rex ui</code> and passes every other command to Rex.</dd></div>
       <div><dt>~/.config/rex/init.lua</dt><dd>One line at the end, which loads the picker and the jump.</dd></div>
-      <div><dt>~/.claude/skills/rex-agent</dt><dd>The skill.</dd></div>
-      <div><dt>~/.claude/settings.json</dt><dd>One hook after Bash commands. It notes each commit that a session makes, for the ship mark.</dd></div>
+      <div><dt>~/.claude/skills/rex-agent</dt><dd>The skill for Claude Code.</dd></div>
+      <div><dt>~/.claude/settings.json</dt><dd>One Claude Code hook after Bash commands. It notes each commit that a session makes, for the ship mark.</dd></div>
       <div><dt>~/rex-sessions</dt><dd>A copy of your Claude Code sessions, for the history. It stays when you remove rex-agent. <code>rex-agent history --off</code> stops the copying.</dd></div>
     </dl>
 
@@ -273,10 +277,10 @@
     <h2>Commands</h2>
     <table>
       <tr><td>rex-agent</td><td>Open the list in the pane you are in. rex ui does the same.</td></tr>
-      <tr><td>rex-agent | cat</td><td>Print every session as a table: state, age, tab, pane and topic.</td></tr>
-      <tr><td>rex-agent limits</td><td>Print how much of your plan limits is used. Add --off to hide them.</td></tr>
+      <tr><td>rex-agent | cat</td><td>Print every agent as a table: state, age, tab, pane and topic.</td></tr>
+      <tr><td>rex-agent limits</td><td>Print how much of your Claude plan limits is used. Add --off to hide them.</td></tr>
       <tr><td>rex-agent chat "text"</td><td>Tell the chat what to do with your sessions. --log prints everything it did.</td></tr>
-      <tr><td>rex-agent start "text"</td><td>Start a session in a new tab. At most 25 run at once, the rest wait.</td></tr>
+      <tr><td>rex-agent start "text"</td><td>Start an agent in a new tab. Add --agent codex for Codex. At most 25 run at once, the rest wait.</td></tr>
       <tr><td>rex-agent history "words"</td><td>Search every saved session. Add --show ID to read one, or --resume ID to open it again.</td></tr>
       <tr><td>rex-agent queue</td><td>Print the sessions that wait for a place.</td></tr>
       <tr><td>rex-agent dock</td><td>Add the list to every tab that has none.</td></tr>
@@ -293,6 +297,14 @@
   <section>
     <h2>Questions</h2>
     <div class="qa">
+      <h3>Which agents does it work with?</h3>
+      <p>Claude Code and Codex. Codex must be version 0.163 or newer, because older versions do not report their state. Run <code>codex update</code> to get it.</p>
+    </div>
+    <div class="qa">
+      <h3>What works only with Claude Code?</h3>
+      <p>The chat itself runs on Claude Code and your Claude plan. It starts and instructs Codex too. The history, the plan limits, the ship mark and the skill are also for Claude Code only. With Codex alone, you get the list, the jump and the commands.</p>
+    </div>
+    <div class="qa">
       <h3>Does it work in other terminals?</h3>
       <p>No. Rex provides the panes, the states and the jump between tabs.</p>
     </div>
@@ -302,7 +314,7 @@
     </div>
     <div class="qa">
       <h3>Where do the states come from?</h3>
-      <p>Claude Code reports its state to the terminal. Rex keeps it, and the list reads it from Rex.</p>
+      <p>Claude Code and Codex report their state to the terminal. Rex keeps it, and the list reads it from Rex.</p>
     </div>
     <div class="qa">
       <h3>The list is gone. How do I get it back?</h3>
@@ -322,7 +334,7 @@
 <footer>
   <div class="foot">
     <p>Built by <a href="https://iliya.ai">Iliya Valchanov</a>. <a href="https://github.com/iliyavalchanov/rex-agent">Source on GitHub</a>, MIT license.</p>
-    <p>Not affiliated with Anthropic or Superlogical.</p>
+    <p>Not affiliated with Anthropic, OpenAI or Superlogical.</p>
   </div>
 </footer>
 <script>

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -20,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
 HOME = os.path.expanduser("~")
@@ -28,6 +29,10 @@ CLAUDE_HOME = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude
 REGISTRY = os.path.join(CLAUDE_HOME, "sessions")
 PROJECTS = os.path.join(CLAUDE_HOME, "projects")
 TERMINAL = "com.superlogical.terminal"
+CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
+CODEX_LEAST = (0, 163)
+AGENTS = ("claude", "codex")
+PROMPT_BOX = {"claude": "❯", "codex": "›"}
 STATE_DIR = os.path.join(HOME, ".cache", NAME)
 GO_FILE = os.path.join(STATE_DIR, "go.json")
 SHIP_DIR = os.path.join(STATE_DIR, "ship")
@@ -40,6 +45,7 @@ CLAUDE_STATE = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or HOME, ".claud
 ALERT_DIR = os.path.join(STATE_DIR, "alerts")
 QUEUE = os.path.join(STATE_DIR, "queue.json")
 STARTED = os.path.join(STATE_DIR, "started.json")
+NAMES = os.path.join(STATE_DIR, "names.json")
 START_LOCK = os.path.join(STATE_DIR, "start.lock")
 CHAT_LOG = os.path.join(STATE_DIR, "chat.jsonl")
 CHAT_STATE = os.path.join(STATE_DIR, "chat.json")
@@ -88,7 +94,7 @@ ACTIVE = ("needs you", "error", "done", "working")
 READ_AFTER = 86400
 LIMITS_EVERY = 600
 LIMITS_CWD = os.path.realpath(STATE_DIR)
-IDLE_REPORT = b"\033]7501;state=idle:app=claude-code\033\\"
+IDLE_REPORT = {"claude": b"\033]7501;state=idle:app=claude-code\033\\", "codex": b"\033]7501;state=idle:app=codex\033\\"}
 
 
 class RexError(Exception):
@@ -506,13 +512,86 @@ def detail(session_id, limit=3_000_000):
     return out
 
 
+def codex_pid(fg, records):
+    """The Codex process of a pane, or None. An npm install runs Codex under node, so the status report counts too."""
+    if os.path.basename(fg.get("argv0") or "") == "codex":
+        return fg.get("pid")
+    for r in records:
+        owner = (r.get("owner") or {}).get("pid")
+        if r.get("app") == "codex" and owner and alive(owner):
+            return owner
+    return None
+
+
+def codex_topic(title, cwd):
+    """Codex puts a spinner or a call for action before the name of the session, and the folder after it."""
+    title = re.sub(r"^\[ . \] Action Required(?: \| |$)", "", title)
+    title = re.sub(r"^[\u2800-\u28ff]\s*", "", title)
+    folders = [f for f in cwd.split("/") if f]
+    head, _, last = title.rpartition(" | ")
+    return head if last in folders else title
+
+
+def codex_thread(row):
+    """The id and the transcript of a Codex session. Codex keeps no process id, so the folder and the name must match
+    exactly one session. The format of that database is not documented, so a failure means no answer."""
+    def version(path):
+        return int((re.findall(r"\d+", os.path.basename(path)) or ["0"])[0])
+
+    if not row["topic"]:
+        return None, None
+    for path in sorted(glob.glob(os.path.join(CODEX_HOME, "state_*.sqlite")), key=version, reverse=True)[:1]:
+        try:
+            db = sqlite3.connect("file:%s?mode=ro" % quote(path), uri=True, timeout=2)
+            try:
+                found = db.execute("SELECT id, rollout_path FROM threads WHERE archived = 0 AND cwd IN (?, ?) AND (name = ? OR title = ?)",
+                                   (row["cwd"], os.path.realpath(row["cwd"]), row["topic"], row["topic"])).fetchall()
+            finally:
+                db.close()
+        except sqlite3.Error:
+            return None, None
+        if len(found) == 1:
+            return found[0]
+    return None, None
+
+
+def codex_detail(row, limit=3_000_000):
+    out = {"last_prompt": None, "last_reply": None, "last_reply_at": None}
+    row["session_id"], path = codex_thread(row)
+    if not path:
+        return out
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - limit))
+            lines = f.read().decode("utf-8", "replace").split("\n")
+    except OSError:
+        return out
+    for line in reversed(lines):
+        if out["last_prompt"] is not None and out["last_reply"] is not None:
+            break
+        if '"input_text"' not in line and '"output_text"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+            role = d["payload"].get("role")
+            text = "\n".join(c.get("text") or "" for c in d["payload"]["content"]).strip()
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if role == "user" and out["last_prompt"] is None and text and not text.startswith(("<", "# AGENTS.md")):
+            out["last_prompt"] = text[:400]
+        elif role == "assistant" and out["last_reply"] is None and text:
+            out["last_reply"], out["last_reply_at"] = text[-1200:], d.get("timestamp")
+    return out
+
+
 def demo_rows():
     with open(DEMO) as f:
         rows = json.load(f)["sessions"]
     now = time.time()
     me = os.environ.get("REX_BLOCK")
     blank = {"topic": "", "kind": None, "activity": None, "subtasks": [], "project": "", "cwd": "",
-             "claude_session_id": None, "rex": None, "ship": None, "goal": None}
+             "claude_session_id": None, "session_id": None, "agent": "claude", "rex": None, "ship": None, "goal": None}
     for n, r in enumerate(rows):
         for key, value in blank.items():
             r.setdefault(key, value)
@@ -545,6 +624,7 @@ def collect(with_detail=False):
 
     now = time.time()
     rows, seen, other = [], set(), 0
+    names = load(NAMES, {})
     titled, plain = set(), set()
     for p in all_panes:
         i = info.get(p["block_id"]) or {}
@@ -552,7 +632,9 @@ def collect(with_detail=False):
         fg = proc.get("foreground") or {}
         candidates = [fg.get("pid"), (proc.get("child") or {}).get("pid")] + [a.get("pid") for a in proc.get("ancestors") or []]
         pid = next((c for c in candidates if c in reg), None)
-        if pid is None and fg.get("argv0") != "claude":
+        records = (i.get("program_status") or {}).get("records") or []
+        codex = codex_pid(fg, records) if pid is None else None
+        if pid is None and codex is None and fg.get("argv0") != "claude":
             other += 1
             if fg:
                 plain.add(p["block_id"])
@@ -560,9 +642,9 @@ def collect(with_detail=False):
         if "title" in (i.get("title") or {}):
             titled.add(p["block_id"])
         entry = reg.get(pid, {})
-        pid = pid or fg.get("pid")
+        agent = "codex" if codex else "claude"
+        pid = pid or codex or fg.get("pid")
         seen.add(pid)
-        records = (i.get("program_status") or {}).get("records") or []
         root = next((r for r in records if not r.get("id")), None)
         children = [r for r in records if r.get("id")]
         blocked = [r for r in ([root] if root else []) + children if r.get("state") == "blocked"]
@@ -572,15 +654,18 @@ def collect(with_detail=False):
             state, kind, msg = root.get("state", "unknown"), None, root.get("msg")
         else:
             state, kind, msg = {"busy": "working", "idle": "idle"}.get(entry.get("status"), "unknown"), None, None
-        since = parse_time(root.get("updated_at")) if root else None
+        told = root or (blocked[0] if blocked else None)
+        since = parse_time(told.get("updated_at")) if told else None
         if since is None and entry.get("statusUpdatedAt"):
             since = entry["statusUpdatedAt"] / 1000
         if state == "done" and since and now - since > READ_AFTER:
             state = "idle"
         cwd = entry.get("cwd") or fg.get("cwd") or ""
+        topic = (i.get("title") or {}).get("title") or ""
         rows.append({
-            "name": entry.get("name") or "claude-%s" % pid,
-            "topic": (i.get("title") or {}).get("title") or "",
+            "name": entry.get("name") or (codex and names.get(p["block_id"])) or "%s-%s" % (agent, pid),
+            "agent": agent,
+            "topic": codex_topic(topic, cwd) if codex else topic,
             "state": state,
             "kind": kind,
             "activity": msg,
@@ -592,6 +677,7 @@ def collect(with_detail=False):
             "cwd": cwd,
             "pid": pid,
             "claude_session_id": entry.get("sessionId"),
+            "session_id": entry.get("sessionId"),
             "ship": ship_of(entry.get("sessionId")),
             "goal": goal_of(entry.get("sessionId")),
             "me": p["block_id"] == me,
@@ -604,6 +690,7 @@ def collect(with_detail=False):
         since = entry.get("statusUpdatedAt")
         rows.append({
             "name": entry.get("name") or "claude-%s" % pid,
+            "agent": "claude",
             "topic": "",
             "state": {"busy": "working", "idle": "idle", "waiting": "needs you"}.get(entry.get("status"), "unknown"),
             "kind": None,
@@ -616,6 +703,7 @@ def collect(with_detail=False):
             "cwd": entry.get("cwd") or "",
             "pid": pid,
             "claude_session_id": entry.get("sessionId"),
+            "session_id": entry.get("sessionId"),
             "ship": ship_of(entry.get("sessionId")),
             "goal": goal_of(entry.get("sessionId")),
             "me": False,
@@ -625,7 +713,7 @@ def collect(with_detail=False):
     rows.sort(key=by_urgency)
     if with_detail:
         with ThreadPoolExecutor(max_workers=8) as pool:
-            details = list(pool.map(lambda r: detail(r["claude_session_id"]) if r["claude_session_id"] else {}, rows))
+            details = list(pool.map(lambda r: codex_detail(r) if r["agent"] == "codex" else detail(r["session_id"]) if r["session_id"] else {}, rows))
         for r, d in zip(rows, details):
             r.update(d)
     return rows, other
@@ -759,7 +847,8 @@ def clip(text, width):
 def table(rows, other):
     color = sys.stdout.isatty()
     width = shutil.get_terminal_size((120, 24)).columns
-    cols = [("STATE", 11), ("AGE", 4), ("TAB · PANE", max([10] + [len(where(r)) for r in rows])), ("SESSION", max([7] + [len(r["name"]) for r in rows]))]
+    cols = [("STATE", 11), ("AGE", 4), ("TAB · PANE", max([10] + [len(where(r)) for r in rows])), ("AGENT", 6),
+            ("SESSION", max([7] + [len(r["name"]) for r in rows]))]
     head = "  ".join(n.ljust(w) for n, w in cols) + "  TOPIC"
     print("\033[1m%s\033[0m" % head if color else head)
     used = sum(w for _, w in cols) + 2 * len(cols)
@@ -778,7 +867,8 @@ def table(rows, other):
         if r["me"]:
             topic += "  (this pane)"
         state = "%s %s" % (MARK.get(r["state"], "?"), r["state"])
-        cells = [state.ljust(cols[0][1]), r["age"].ljust(cols[1][1]), where(r).ljust(cols[2][1]), r["name"].ljust(cols[3][1])]
+        cells = [state.ljust(cols[0][1]), r["age"].ljust(cols[1][1]), where(r).ljust(cols[2][1]), r["agent"].ljust(cols[3][1]),
+                 r["name"].ljust(cols[4][1])]
         if color:
             cells[0] = "\033[%sm%s\033[0m" % (COLOR.get(r["state"], "0"), cells[0])
         print("  ".join(cells) + "  " + clip(topic, max(20, width - used)))
@@ -786,7 +876,7 @@ def table(rows, other):
     if line:
         print("\n" + line)
     if other:
-        print("\n%d other pane%s without Claude." % (other, "" if other == 1 else "s"))
+        print("\n%d other pane%s without an agent." % (other, "" if other == 1 else "s"))
 
 
 def find(rows, ref):
@@ -812,7 +902,7 @@ def need_pane(row):
 def screen(row, lines):
     p = need_pane(row)
     text = rex("capture", "-s", p["session_id"], "-b", p["block_id"], "--trim")
-    kept = [l.rstrip() for l in text.split("\n")]
+    kept = [l.rstrip() for l in text.rstrip().split("\n")]
     return "\n".join(kept[-lines:])
 
 
@@ -830,13 +920,13 @@ def is_dim(params):
 
 
 def unsent_text(row):
-    p = need_pane(row)
+    p, box = need_pane(row), PROMPT_BOX[row["agent"]]
     raw = rex("capture", "-s", p["session_id"], "-b", p["block_id"], "--trim", "--format=vt")
     for line in reversed(raw.replace("\r", "").split("\n")[-14:]):
-        if "❯" not in line:
+        if box not in line:
             continue
         typed, dim = "", False
-        for part in re.split(r"(\x1b\[[0-9;?]*[A-Za-z])", line.split("❯", 1)[1]):
+        for part in re.split(r"(\x1b\[[0-9;?]*[A-Za-z])", line.split(box, 1)[1]):
             m = re.match(r"\x1b\[([0-9;]*)m$", part)
             gap = re.match(r"\x1b\[(\d*)C$", part)
             if m:
@@ -959,7 +1049,9 @@ def cmd_tell(args):
             press(p, "ctrl+j")
     time.sleep(0.3)
     press(p, "enter")
-    note = " It was %s, so the message is queued until the current turn ends." % row["state"] if row["state"] == "working" else ""
+    note = ""
+    if row["state"] == "working":
+        note = " It was working, so %s." % ("Codex reads the message during the current turn" if row["agent"] == "codex" else "the message is queued until the current turn ends")
     print("Typed into %s (%s) and pressed Enter.%s" % (row["name"], row["topic"], note))
 
 
@@ -972,7 +1064,8 @@ def cmd_close(args):
     if row["state"] == "working" and not args.force:
         die("%s is working. Add --force to close it anyway." % row["name"], 3)
     guard(row, args.force, "close")
-    resume = "cd %s && claude --resume %s" % (row["cwd"], row["claude_session_id"]) if row["claude_session_id"] else None
+    session_id = codex_thread(row)[0] if row["agent"] == "codex" else row["session_id"]
+    resume = "cd %s && %s %s" % (shlex.quote(row["cwd"]), {"claude": "claude --resume", "codex": "codex resume"}[row["agent"]], session_id) if session_id else None
     if not args.force:
         rex("send", "-s", p["session_id"], "-b", p["block_id"], "/exit")
         time.sleep(0.3)
@@ -995,7 +1088,7 @@ def cmd_close(args):
 
 
 def make_idle(row):
-    """Claude Code reports done when a turn ends, and never that the user read the result.
+    """An agent reports done when a turn ends, and never that the user read the result.
     So this writes the idle report to the pane's terminal itself. Rex keeps it like any other report."""
     if not row["rex"]:
         return "%s does not run in a Rex pane." % row["name"]
@@ -1011,7 +1104,7 @@ def make_idle(row):
             return "No terminal found for %s." % row["name"]
         fd = os.open("/dev/" + tty, os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)
         try:
-            os.write(fd, IDLE_REPORT)
+            os.write(fd, IDLE_REPORT[row["agent"]])
         finally:
             os.close(fd)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -1046,7 +1139,7 @@ def cmd_idle(args):
     else:
         row = next((r for r in rows if r["me"]), None)
         if row is None:
-            die("No Claude session runs in this pane. Name the session: `rex-agent idle NAME`.", 2)
+            die("No agent runs in this pane. Name the session: `rex-agent idle NAME`.", 2)
     if args.after_turn:
         idle_after_turn(row)
         return
@@ -1078,14 +1171,14 @@ def follow_labels(rows, owned):
     if os.path.exists(LABELS_OFF):
         owned.clear()
         return
-    claude = {r["rex"]["block_id"]: r for r in rows if r["rex"]}
+    agents = {r["rex"]["block_id"]: r for r in rows if r["rex"]}
     live = set()
     for p in LAST["panes"]:
         block, have = p["block_id"], p["pane_label"]
         live.add(block)
         if owned.get(block, have) != have:
             del owned[block]
-        row = claude.get(block)
+        row = agents.get(block)
         if row and block in LAST["titled"]:
             want = label_of(row)
             if have == want or ((have == PLAIN_LABEL or block in owned) and relabel(p, want)):
@@ -1116,7 +1209,7 @@ def leave_lists(rows, last):
     Rex names a tab after its focused pane. session.focus_block also makes the tab active, so the
     script makes the old tab active again in the same call.
     """
-    claude = [r["rex"]["block_id"] for r in rows if r["rex"]]
+    agents = [r["rex"]["block_id"] for r in rows if r["rex"]]
     for w in LAST["windows"]:
         here = [p for p in LAST["panes"] if p["window_id"] == w["window_id"]]
         work = [p["block_id"] for p in here if p["pane_label"] not in BAR_LABELS]
@@ -1126,7 +1219,7 @@ def leave_lists(rows, last):
         if w["active"] or w["zoomed"] or not work or w["focused"] not in [p["block_id"] for p in here]:
             continue
         before = last.get(w["window_id"])
-        target = before if before in work else next((b for b in claude if b in work), work[0])
+        target = before if before in work else next((b for b in agents if b in work), work[0])
         rex("do", "-s", w["session_id"], "-e", LEAVE_LIST % (w["session_id"], w["focused"], target), check=False)
     for window_id in set(last) - {w["window_id"] for w in LAST["windows"]}:
         del last[window_id]
@@ -1180,7 +1273,7 @@ def after_close(session_id, more):
 
     With more tabs in the Rex session, Rex shows one of them. After the last tab, Rex shows another
     Rex session, and only the app knows which one. Nothing reports whether that last tab was on
-    screen, so the caller asks for this only when the tab held a Claude session.
+    screen, so the caller asks for this only when the tab held an agent.
     """
     try:
         if time.time() - os.path.getmtime(CLOSING) < 5:
@@ -1774,14 +1867,14 @@ def cmd_ui(args):
                       % (len(rows), " · %d to ship" % waits if waits else "", time.strftime("%H:%M")), [])]
             if not loaded:
                 lines.append(("\033[2m loading…\033[0m", []))
-            group = None
+            group, mixed = None, len({r["agent"] for r in rows}) > 1
             for n, r in enumerate(rows):
                 if r["state"] != group:
                     group = r["state"]
                     lines.append((" \033[%sm%s\033[0m" % (COLOR.get(group, "0"), GROUPS.get(group, group.upper())), []))
                 key = row_key(r)
                 number = ("%d" % (n + 1)) if n < 9 else " "
-                tail = age(r)
+                tail = "%s · %s" % (r["agent"], age(r)) if mixed else age(r)
                 if r["state"] == "needs you" and r["kind"]:
                     tail = "%s · %s" % (r["kind"], tail)
                 ship = SHIP_CELLS if to_ship(r) else 0
@@ -2091,7 +2184,7 @@ QUEUE_AGE = 86400
 STARTING = 90
 CHAT_LIMIT = 900
 CHAT_MODEL = "sonnet"
-CHAT_PROMPT = """You run the Claude Code sessions of one user, from a small chat line in the Rex terminal. Each session is a separate Claude Code agent in its own Rex pane. You do not do the work yourself: you start sessions, instruct them, read them, close them and arrange them.
+CHAT_PROMPT = """You run the agents of one user, from a small chat line in the Rex terminal. Each session is a separate agent in its own Rex pane: Claude Code or Codex. You do not do the work yourself: you start sessions, instruct them, read them, close them and arrange them.
 
 Every message starts with the current list of sessions, then the user's words. You have one tool, Bash, and only `rex-agent` and `rex` commands run. Run one command per call, with no pipes and no other programs.
 
@@ -2101,6 +2194,7 @@ rex-agent tell NAME "text"         type an instruction into a session and press 
 rex-agent press NAME KEY...        press keys in a session, for example: 1, enter, esc, down
 rex-agent start --dir FOLDER --name NAME "prompt"      start a session in a new tab
 rex-agent start --dir FOLDER --beside NAME "prompt"    start it in a pane next to a session
+rex-agent start --agent codex --dir FOLDER "prompt"    start Codex in place of Claude Code; in --batch, "agent": "codex"
 rex-agent start --batch '[{"dir": "...", "name": "...", "prompt": "..."}]'    start many with one command
 rex-agent queue                    the sessions that wait for a place; --clear empties the queue
 rex-agent close NAME               exit a session and close its pane; --force when it works
@@ -2113,7 +2207,8 @@ rex-agent go NAME                  move the user's view to a session, only when 
 rex ...                            tabs, panes and layout; `rex --help` explains it
 
 Rules:
-- At most %d sessions run at once. `start` enforces this: the rest wait in a queue and start by themselves when a session closes. So pass on the full number the user asks for, and tell them how many wait. Never start Claude in another way.
+- At most %d sessions run at once. `start` enforces this: the rest wait in a queue and start by themselves when a session closes. So pass on the full number the user asks for, and tell them how many wait. Never start an agent in another way.
+- Start Claude Code, unless the user asks for Codex, GPT or both. --model takes a model of the agent that you start. Leave it out unless the user names one.
 - A new session knows nothing of this chat. Give it a complete prompt, with the goal, the paths and what to deliver. Take the folder from the list of sessions, or from the user. If you cannot tell the folder, ask.
 - The user lets you close sessions and answer their prompts and questions without asking first. Do that only when it serves what the user asked for in this chat. Before you answer a prompt in a session, look at its screen with `show`. Name every session that you closed or answered.
 - The history holds what the user and their agents did, decided and wrote before. Search it when the user asks about earlier work or refers to something you do not see in the list, and before you start a session on a topic that can have a past. Search with one to three rare words, such as a name, and try other words when you find nothing. Read the session with --show before you state a fact from it, and say from which date it is.
@@ -2160,10 +2255,11 @@ def waiting():
 
 
 def launch(item, rows):
-    command = ["claude"]
+    agent = item.get("agent") or "claude"
+    command = [agent]
     if item.get("resume"):
         command += ["--resume", item["resume"]]
-    if item.get("name"):
+    if item.get("name") and agent == "claude":
         command += ["--name", item["name"]]
     if item.get("model"):
         command += ["--model", item["model"]]
@@ -2178,9 +2274,26 @@ def launch(item, rows):
         home = item.get("session") if item.get("session") in sessions else next(iter(sessions), None)
         out = rex("window", "new", *(["-s", home] if home else []), *place)
     try:
-        return next(b for b in json.loads(out)["block_ids"] if not beside or b != beside["block_id"])
+        block = next(b for b in json.loads(out)["block_ids"] if not beside or b != beside["block_id"])
     except (ValueError, KeyError, TypeError, StopIteration):
         raise RexError("Rex did not say which pane it opened.")
+    if item.get("name") and agent == "codex":
+        save(NAMES, dict(load(NAMES, {}), **{block: item["name"]}))
+    return block
+
+
+def installed(agent):
+    return bool(shutil.which(agent)) or os.path.isfile(os.path.join(HOME, ".local", "bin", agent))
+
+
+def codex_version():
+    try:
+        out = subprocess.run([shutil.which("codex") or os.path.join(HOME, ".local", "bin", "codex"), "--version"],
+                             capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = re.search(r"(\d+)\.(\d+)", out)
+    return (int(found.group(1)), int(found.group(2))) if found else None
 
 
 def fill(new=()):
@@ -2190,6 +2303,9 @@ def fill(new=()):
         now = time.time()
         there = {r["rex"]["block_id"] for r in rows if r["rex"]}
         open_panes = {p["block_id"] for p in LAST["panes"]}
+        names = load(NAMES, {})
+        if set(names) - open_panes:
+            save(NAMES, {block: name for block, name in names.items() if block in open_panes})
         started = [s for s in load(STARTED, []) if now - s["at"] < STARTING and s["block"] in open_panes and s["block"] not in there]
         free = max(0, MAX_SESSIONS - len(rows) - len(started))
         line = waiting() + [dict(item, at=now) for item in new]
@@ -2216,12 +2332,17 @@ def cmd_start(args):
         if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
             die("--batch needs a JSON list of objects with dir, name and prompt.", 2)
     else:
-        items = [{"dir": args.dir, "name": args.name, "model": args.model, "beside": args.beside, "prompt": " ".join(args.prompt)}]
+        items = [{"dir": args.dir, "name": args.name, "model": args.model, "agent": args.agent, "beside": args.beside, "prompt": " ".join(args.prompt)}]
     rows, _ = collect()
     taken = {r["name"] for r in rows} | {q.get("name") for q in waiting()}
     home, ready = my_rex_session(), []
     for item in items:
-        one = {key: str(item.get(key) or "").strip() for key in ("dir", "name", "model", "beside", "prompt")}
+        one = {key: str(item.get(key) or "").strip() for key in ("dir", "name", "model", "agent", "beside", "prompt")}
+        one["agent"] = one["agent"].lower() or ("codex" if installed("codex") and not installed("claude") else "claude")
+        if one["agent"] not in AGENTS:
+            die("%s is not an agent that this can start. Use claude or codex. Nothing was started." % one["agent"], 2)
+        if not installed(one["agent"]):
+            die("%s is not installed on this Mac. Nothing was started." % {"claude": "Claude Code", "codex": "Codex"}[one["agent"]], 2)
         if not one["dir"] and os.environ.get("REX_AGENT_CHAT"):
             die("Name the folder of the new session with --dir.", 2)
         one["dir"] = os.path.abspath(os.path.expanduser(one["dir"] or os.getcwd()))
@@ -2288,6 +2409,8 @@ def chat_note(role, text):
 
 
 def chat_log(limit=None):
+    if DEMO:
+        return [dict(e, at=time.time()) for e in load(DEMO, {}).get("chat") or []]
     out = []
     try:
         with open(CHAT_LOG) as f:
@@ -2311,7 +2434,7 @@ def board(rows):
     for r in rows:
         state = r["state"] + (" (%s)" % r["kind"] if r["kind"] else "")
         marks = [m for m, on in (("has a commit to ship", to_ship(r)), ("has a goal", r["goal"]), ("background task runs", backgrounded(r))) if on]
-        lines.append(" | ".join([r["name"], state, r["age"], "tab %s" % r["rex"]["tab"] if r["rex"] else "outside Rex",
+        lines.append(" | ".join([r["name"], r["agent"], state, r["age"], "tab %s" % r["rex"]["tab"] if r["rex"] else "outside Rex",
                                  r["cwd"].replace(HOME, "~", 1), clip(r["topic"], 70)] + marks))
     line = waiting()
     return "Sessions now, %d of %d, %d in the queue:\n%s" % (len(rows), MAX_SESSIONS, len(line), "\n".join(lines) or "none")
@@ -2319,11 +2442,13 @@ def board(rows):
 
 def ask_claude(message, resume, model, tell):
     """One turn without a screen. Returns the conversation, the reply and the problem."""
+    if not installed("claude"):
+        return None, "", "The chat needs Claude Code. Install it and log in once. The list works without it."
     claude = shutil.which("claude") or os.path.join(HOME, ".local", "bin", "claude")
     command = [claude, "-p", "--output-format", "stream-json", "--verbose", "--safe-mode", "--strict-mcp-config",
                "--tools", "Bash", "--permission-mode", "dontAsk", "--permission-prompts", "none",
                "--allowedTools", "Bash(rex-agent:*)", "Bash(rex:*)",
-               "--disallowedTools", "Bash(rex *claude*)", "Bash(rex-agent chat*)", "Bash(rex-agent ui*)",
+               "--disallowedTools", "Bash(rex *claude*)", "Bash(rex *codex*)", "Bash(rex-agent chat*)", "Bash(rex-agent ui*)",
                "--model", model, "--system-prompt", CHAT_PROMPT, "--system-prompt-snapshot", "off"]
     if resume:
         command += ["--resume", resume]
@@ -3007,13 +3132,19 @@ def cmd_doctor(args):
     except OSError:
         loaded = False
     check("Rex config loads %s.lua: %s" % (NAME, REX_CONFIG), loaded, "Run the installer again. It adds one line to that file.")
-    check("claude command, for the chat", bool(shutil.which("claude")) or os.path.isfile(os.path.join(HOME, ".local", "bin", "claude")),
-          "Install Claude Code, or add it to your PATH.")
+    claude, codex = installed("claude"), installed("codex")
+    check("an agent: Claude Code or Codex", claude or codex, "Install Claude Code or Codex, or add it to your PATH.")
+    if codex:
+        have = codex_version()
+        check("Codex reports its state (%s)" % (".".join(map(str, have)) if have else "unknown version"), bool(have) and have >= CODEX_LEAST,
+              "Codex %d.%d or newer is needed. Run `codex update`." % CODEX_LEAST)
     listed = rex("actions", check=False)
     check("Rex knows the rex_agent_go action", "rex_agent_go" in listed, "Run `rex config reload`, then `rex config check`.")
-    check("Claude Code session folder: %s" % REGISTRY, os.path.isdir(REGISTRY), "Start Claude Code once. Set CLAUDE_CONFIG_DIR if you moved its folder.")
+    if claude:
+        check("Claude Code session folder: %s" % REGISTRY, os.path.isdir(REGISTRY), "Start Claude Code once. Set CLAUDE_CONFIG_DIR if you moved its folder.")
     check("`rex-agent` is on your PATH", bool(shutil.which(NAME)), "Add ~/.local/bin to your PATH.")
-    check("Claude Code runs the commit hook for the ship mark: %s" % SETTINGS, hooked(), "Run `rex-agent hook --install`.")
+    if claude:
+        check("Claude Code runs the commit hook for the ship mark: %s" % SETTINGS, hooked(), "Run `rex-agent hook --install`.")
     if os.path.exists(HISTORY_OFF):
         print("ok       session history: off")
     else:
@@ -3028,7 +3159,7 @@ def cmd_doctor(args):
         check("session history: %d saved sessions in %s" % (saved, HISTORY), os.path.exists(HISTORY_DB), "Run `rex-agent history --sync`.")
     if all(checks):
         rows, other = collect()
-        print("\n%d Claude Code session%s found, %d other pane%s." % (len(rows), "" if len(rows) == 1 else "s", other, "" if other == 1 else "s"))
+        print("\n%d agent%s found, %d other pane%s." % (len(rows), "" if len(rows) == 1 else "s", other, "" if other == 1 else "s"))
     sys.exit(0 if all(checks) else 1)
 
 
@@ -3045,7 +3176,7 @@ def cmd_list(args):
 
 
 def main():
-    ap = argparse.ArgumentParser(prog=NAME, description="One list of every running Claude Code session in Rex, with actions.")
+    ap = argparse.ArgumentParser(prog=NAME, description="One list of every Claude Code and Codex session in Rex, with actions.")
     ap.add_argument("--version", action="version", version="%s %s" % (NAME, VERSION))
     ap.add_argument("--json", action="store_true", help="print JSON")
     ap.add_argument("--detail", action="store_true", help="with --json: add the last prompt and the end of the last reply")
@@ -3063,10 +3194,11 @@ def main():
     tell.add_argument("text", nargs="*", help="the text; read from stdin when omitted")
     tell.add_argument("--force", action="store_true")
     tell.set_defaults(func=cmd_tell)
-    start = sub.add_parser("start", help="start a Claude Code session in a new tab; at most %d run at once, the rest wait" % MAX_SESSIONS)
+    start = sub.add_parser("start", help="start an agent in a new tab; at most %d run at once, the rest wait" % MAX_SESSIONS)
     start.add_argument("prompt", nargs="*", help="the first prompt")
     start.add_argument("--dir", help="the folder; the current one when omitted")
     start.add_argument("--name", help="the name of the session")
+    start.add_argument("--agent", choices=AGENTS, help="claude or codex; claude when both are installed and this is omitted")
     start.add_argument("--model", help="the model of the session")
     start.add_argument("--beside", metavar="SESSION", help="open a pane next to this session, not a tab")
     start.add_argument("--batch", metavar="JSON", help="start many: a JSON list of objects with dir, name and prompt, or - for stdin")
@@ -3094,7 +3226,7 @@ def main():
     idle.add_argument("session", nargs="?", help="the session; when omitted, the one in this pane, at the end of its turn")
     idle.add_argument("--after-turn", action="store_true", help=argparse.SUPPRESS)
     idle.set_defaults(func=cmd_idle)
-    label = sub.add_parser("label", help="set each Claude pane's label to its topic, and let the list keep it so")
+    label = sub.add_parser("label", help="set each agent pane's label to its topic, and let the list keep it so")
     label.add_argument("--reset", action="store_true", help="set the labels back to 'shell', and let the list leave them alone")
     label.set_defaults(func=cmd_label)
     ui = sub.add_parser("ui", help="live list of sessions; click a line to go to that session; the same as no command")
