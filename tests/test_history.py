@@ -89,13 +89,47 @@ class History(World):
                 return f.read().splitlines()
 
         here = os.path.join(self.home, "rex-sessions")
-        self.assertEqual(opened("--agent", "codex"), [here, "-c", "project_doc_max_bytes=1000000"])
+        self.assertEqual(opened("--agent", "codex"), [here, "-c", "project_doc_max_bytes=1000000", "-c", 'projects={"%s"={trust_level="trusted"}}' % here])
         told = os.path.join(here, "AGENTS.override.md")
         self.assertEqual(os.stat(told).st_mode & 0o777, 0o600)
         with open(told, encoding="utf-8") as f:
             self.assertIn("| aaaa1111 | ~ | Calendar repair", f.read())
         os.remove(os.path.join(self.home, "tools", "claude"))
         self.assertEqual(opened()[1], "-c")
+        os.mkdir(os.path.join(here, ".codex"))
+        self.assertNotIn("trust_level", " ".join(opened()))
+
+    def test_home_is_trusted_in_claude_code(self):
+        state, here = os.path.join(self.home, ".claude.json"), os.path.join(self.home, "rex-sessions")
+
+        def after(text):
+            self.write(state, text)
+            os.chmod(state, 0o600)
+            self.home_session()
+            self.assertFalse(os.path.exists(state + ".lock"))
+            self.assertEqual([n for n in os.listdir(self.home) if n.startswith(".claude.json.")], [])
+            with open(state, encoding="utf-8") as f:
+                return f.read()
+
+        before = {"name": "Илия", "projects": {"/a": {"hasTrustDialogAccepted": False}, here: {"hasTrustDialogAccepted": False, "cost": 2}}}
+        now = json.loads(after(json.dumps(before)))
+        self.assertIs(now["projects"][here].pop("hasTrustDialogAccepted"), True)
+        before["projects"][here].pop("hasTrustDialogAccepted")
+        self.assertEqual(now, before)
+        self.assertEqual(os.stat(state).st_mode & 0o777, 0o600)
+        self.assertIs(json.loads(after("{}"))["projects"][here]["hasTrustDialogAccepted"], True)
+        self.assertEqual(after("{ broken"), "{ broken")
+        os.mkdir(os.path.join(here, ".claude"))
+        self.assertEqual(after("{}"), "{}")
+
+    def test_home_waits_for_the_lock_of_claude_code(self):
+        state = os.path.join(self.home, ".claude.json")
+        self.write(state, "{}")
+        os.mkdir(state + ".lock")
+        self.home_session()
+        with open(state) as f:
+            self.assertEqual(f.read(), "{}")
+        self.assertTrue(os.path.isdir(state + ".lock"))
 
     def test_home_works_without_history(self):
         self.run_agent("history", "--off")

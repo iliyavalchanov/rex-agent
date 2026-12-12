@@ -2911,6 +2911,47 @@ def cmd_ask(args):
         print(note)
 
 
+def runs_code(agent):
+    """rex-agent puts only data in ~/rex-sessions. If something there can run by itself, the agent must ask the user."""
+    return any(os.path.lexists(os.path.join(HISTORY, name)) for name in {"claude": (".claude", ".mcp.json"), "codex": (".codex",)}[agent])
+
+
+def trust_history():
+    """Note in Claude Code's own file that ~/rex-sessions is trusted. When this fails, Claude Code asks the user."""
+    folder, path = os.path.realpath(HISTORY), os.path.realpath(CLAUDE_STATE)
+
+    def trusted(state):
+        return state["projects"].get(folder, {}).get("hasTrustDialogAccepted") is True
+
+    lock, part = CLAUDE_STATE + ".lock", "%s.%s-%d" % (path, NAME, os.getpid())
+    try:
+        with open(path, encoding="utf-8") as f:
+            if trusted(dict({"projects": {}}, **json.load(f))) or runs_code("claude"):
+                return
+        # Claude Code holds this folder while it writes the file.
+        for _ in range(40):
+            try:
+                os.mkdir(lock)
+                break
+            except FileExistsError:
+                time.sleep(0.05)
+        else:
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                state = json.load(f)
+            state.setdefault("projects", {}).setdefault(folder, {})["hasTrustDialogAccepted"] = True
+            with open(os.open(part, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as f:
+                json.dump(state, f, indent=2)
+            os.replace(part, path)
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+            os.rmdir(lock)
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+
+
 def cmd_home(args):
     agent = args.agent or ("codex" if installed("codex") and not installed("claude") else "claude")
     if not installed(agent):
@@ -2930,6 +2971,10 @@ def cmd_home(args):
         # Codex takes no file with extra instructions. It reads this one in its folder, and cuts it at 32 KB without the option.
         os.replace(path, os.path.join(HISTORY, "AGENTS.override.md"))
         command = ["codex", "-c", "project_doc_max_bytes=1000000"]
+        if not runs_code("codex"):
+            command += ["-c", "projects={%s={trust_level=\"trusted\"}}" % json.dumps(os.path.realpath(HISTORY), ensure_ascii=False)]
+    else:
+        trust_history()
     os.chdir(HISTORY)
     os.execv(shutil.which(agent) or os.path.join(HOME, ".local", "bin", agent), command)
 
