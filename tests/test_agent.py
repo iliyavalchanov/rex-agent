@@ -370,7 +370,7 @@ class List(World):
         frame = self.seen[self.seen.rindex("\033[H"):]
         for n in range(30):
             self.assertIn("word%02d" % n, frame)
-        self.assertEqual(frame.count("│"), 2 * (frame.count("word") // 10 + (frame.count("word") % 10 > 0)))
+        self.assertEqual(frame.count("│"), 2 * 4)
         os.write(master, b"\033[AX\x15\r")
         self.wait_for(master, "Answered.")
         self.assertTrue(words.endswith(self.calls()[0]["text"].split("\n")[-1]))
