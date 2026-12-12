@@ -165,7 +165,8 @@ def position(rect):
     return " ".join(words) or "full"
 
 
-BAR_LABEL = "Sessions"
+BAR_LABEL = "rex-agent"
+BAR_LABELS = (BAR_LABEL, "Sessions")
 PLAIN_LABEL = "shell"
 LAST = {"panes": [], "windows": [], "titled": set(), "plain": set()}
 GATHER = """
@@ -181,7 +182,7 @@ for _, s in ipairs(list.sessions or {}) do
   for _, w in ipairs(view.windows or {}) do
     for _, layer in ipairs(w.layers or {}) do
       for _, b in ipairs(layer.blocks or {}) do
-        if b.creator_name == "%s" and b.label ~= "%s" then
+        if b.creator_name == "%s" and b.label ~= "%s" and b.label ~= "%s" then
           local one = {}
           for _, m in ipairs({ "process", "title", "program_status" }) do
             one[m] = rex.call("block.method", { session_id = s.session_id, block_id = b.block_id, method = m })
@@ -194,7 +195,7 @@ for _, s in ipairs(list.sessions or {}) do
   out[#out + 1] = { view = view, info = info }
 end
 return { sessions = out }
-""" % (TERMINAL, BAR_LABEL)
+""" % ((TERMINAL,) + BAR_LABELS)
 
 
 def gather():
@@ -226,7 +227,7 @@ def panes(views=None):
                 if layer.get("kind") == "tiled":
                     tab["anchor"] = (layout.get("split") or {}).get("split_id") or layout.get("block_id")
                 blocks = layer.get("blocks", [])
-                work = [rects[b["block_id"]] for b in blocks if b.get("label") != BAR_LABEL and rects.get(b["block_id"])]
+                work = [rects[b["block_id"]] for b in blocks if b.get("label") not in BAR_LABELS and rects.get(b["block_id"])]
                 x0 = min([r[0] for r in work] or [0])
                 y0 = min([r[1] for r in work] or [0])
                 wide = (max([r[0] + r[2] for r in work] or [1]) - x0) or 1
@@ -472,7 +473,7 @@ def collect(with_detail=False):
     me = os.environ.get("REX_BLOCK")
     found = gather()
     if found is None:
-        all_panes = [p for p in panes() if p["pane_label"] != BAR_LABEL]
+        all_panes = [p for p in panes() if p["pane_label"] not in BAR_LABELS]
         jobs = [(p, m) for p in all_panes for m in ("process", "title", "program_status")]
         with ThreadPoolExecutor(max_workers=12) as pool:
             results = list(pool.map(lambda j: block_call(*j), jobs))
@@ -480,7 +481,7 @@ def collect(with_detail=False):
         for (p, m), r in zip(jobs, results):
             info.setdefault(p["block_id"], {})[m] = r
     else:
-        all_panes = [p for p in panes([s.get("view") or {} for s in found]) if p["pane_label"] != BAR_LABEL]
+        all_panes = [p for p in panes([s.get("view") or {} for s in found]) if p["pane_label"] not in BAR_LABELS]
         info = {block: one for s in found for block, one in (s.get("info") or {}).items()}
 
     now = time.time()
@@ -1054,7 +1055,7 @@ def leave_lists(rows, last):
     claude = [r["rex"]["block_id"] for r in rows if r["rex"]]
     for w in LAST["windows"]:
         here = [p for p in LAST["panes"] if p["window_id"] == w["window_id"]]
-        work = [p["block_id"] for p in here if p["pane_label"] != BAR_LABEL]
+        work = [p["block_id"] for p in here if p["pane_label"] not in BAR_LABELS]
         if w["focused"] in work:
             last[w["window_id"]] = w["focused"]
             continue
@@ -1065,6 +1066,13 @@ def leave_lists(rows, last):
         rex("do", "-s", w["session_id"], "-e", LEAVE_LIST % (w["session_id"], w["focused"], target), check=False)
     for window_id in set(last) - {w["window_id"] for w in LAST["windows"]}:
         del last[window_id]
+
+
+def rename_lists():
+    """A list pane from before version 1.8.1 has the label Sessions."""
+    for p in LAST["panes"]:
+        if p["pane_label"] in BAR_LABELS[1:]:
+            relabel(p, BAR_LABEL)
 
 
 def cmd_label(args):
@@ -1143,7 +1151,7 @@ def dock(only=None):
     for w in windows:
         if only and w["window_id"] not in only:
             continue
-        if BAR_LABEL in w["labels"]:
+        if set(BAR_LABELS) & set(w["labels"]):
             continue
         tiled = [p for p in everything if p["window_id"] == w["window_id"] and p["tiled"] and p.get("rect")]
         if not tiled:
@@ -1176,7 +1184,7 @@ def cmd_dock(args):
 
 def cmd_undock(args):
     panes()
-    bars = [p for p in LAST["panes"] if p["pane_label"] == BAR_LABEL]
+    bars = [p for p in LAST["panes"] if p["pane_label"] in BAR_LABELS]
     for p in bars:
         rex("block", "close", "-s", p["session_id"], p["block_id"], check=False)
     print("Closed %d sessions list%s." % (len(bars), "" if len(bars) == 1 else "s"))
@@ -1501,6 +1509,10 @@ def cmd_ui(args):
                     pass
                 try:
                     leave_lists(rows, worked)
+                except Exception:
+                    pass
+                try:
+                    rename_lists()
                 except Exception:
                     pass
             if not DEMO:
