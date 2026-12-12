@@ -36,6 +36,8 @@ ROWS = {
     "blog": ("blog-08", "idle", None, 9 * 3600),
 }
 SHIP = {"flaky": "fix/cart-fixture"}
+CHAT = [{"role": "user", "text": "have Codex upgrade us to React 19 while Claude fixes the flaky test"},
+        {"role": "assistant", "text": "I started both in the shop repo. shop-3f is Claude Code, shop-d9 is Codex."}]
 
 
 def rex(*args):
@@ -77,7 +79,7 @@ def up():
         places = ["left", "middle", "bottom right"] if len(keys) == 3 else ["left", "bottom right"]
         for key, block, place in zip(keys, blocks, places):
             name, state, kind, seconds = ROWS[key]
-            rows.append({"name": name, "topic": SCENES[key]["title"], "state": state, "kind": kind, "age_seconds": seconds,
+            rows.append({"name": name, "agent": SCENES[key].get("agent", "claude"), "topic": SCENES[key]["title"], "state": state, "kind": kind, "age_seconds": seconds,
                          "ship": {"branch": SHIP[key]} if key in SHIP else None,
                          "rex": {"session_id": session, "session_label": LABEL, "window_id": window, "tab": index,
                                  "tab_label": tab, "block_id": block, "pane_label": SCENES[key]["title"], "position": place}})
@@ -87,7 +89,7 @@ def up():
                 "/usr/bin/env", "REX_AGENT_DEMO=" + DATA, PY, os.path.join(ROOT, "bin", "rex-agent"), "ui", "--docked"]}}}})
     with open(DATA, "w") as f:
         reset = time.time() + 3 * 86400
-        json.dump({"session_id": session, "sessions": rows, "limits": {"fetched_at": None, "windows": [
+        json.dump({"session_id": session, "sessions": rows, "chat": CHAT, "limits": {"fetched_at": None, "windows": [
             {"name": "week", "percent": 42, "resets_at": reset}, {"name": "Fable", "percent": 31, "resets_at": reset}]}}, f, indent=1)
     print(session)
 

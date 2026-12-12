@@ -1,6 +1,6 @@
 # rex-agent
 
-Every Claude Code session in one list, for the [Rex](https://rex.superlogical.com) terminal. The list shows each running session and its state. Click a line and Rex takes you to that session, in any tab.
+rex-agent turns the [Rex](https://rex.superlogical.com) terminal into an agent orchestrator. Run Claude Code and Codex side by side, each on its own subscription. See every agent in one list, in every tab. Jump to the one that needs you, or tell them all what to do from one chat.
 
 ![A click on a line in the sessions list switches Rex to the tab of that session](site/assets/demo.gif)
 
@@ -14,9 +14,9 @@ Open a pane in Rex and run:
 curl -fsSL https://rex.iliya.ai/install.sh | sh
 ```
 
-The list opens in every tab. You need macOS, Rex and Claude Code. The Mac also needs Python 3.8 or newer, which comes with the Xcode command line tools.
+The list opens in every tab. You need macOS, Rex, and Claude Code or Codex. Codex must be version 0.163 or newer. The Mac also needs Python 3.8 or newer, which comes with the Xcode command line tools.
 
-To let Claude Code install it, paste this into a session that runs in Rex:
+To let an agent install it, paste this into a session that runs in Rex:
 
 ```text
 Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` in this Rex pane, then run `rex-agent doctor` and tell me what changed on my machine.
@@ -30,15 +30,16 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 - **A chat that runs your agents.** Press `/` or Cmd+Shift+J and tell the list what you want: "start three sessions in the api repo, one per failing test", "tell the calendar one that staging is fixed", "close everything that is done". It knows what each session does. It starts sessions in new tabs, instructs them, reads them, answers their prompts and closes them. Every tab shows the same conversation.
 - **A memory of every session.** Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each one in `~/rex-sessions`, with an index, on your Mac only. Ask the chat "what did we decide about the pricing page?" or "continue the calendar work from October". It finds the session, reads it and opens it again, also when Claude Code deleted it.
 - **At most 25 sessions at once.** Every open session counts, also the ones you started by hand. Ask for 30, and the rest wait in a queue. Each one starts when a session closes.
+- **Claude Code and Codex.** Both stand in the same list, and each line says which one it is when both run. Jump, show, tell, press, close and idle work on both. Claude Code uses your Claude plan and Codex your ChatGPT plan, with the logins you already have. Only Claude Code has the chat's own model, the history, the plan limits, the ship, goal and background marks, and the skill.
 - **Click to go there.** A click on a line switches Rex to that session's tab and focuses its pane. The arrow keys and Enter do the same, and so do the keys 1 to 9.
 - **Project names.** Every session that is not idle starts with the name of its project, and sessions of one project stand together. Press `g` in the list to add the names to the idle sessions too, and press it again to hide all names. The project is the repository of the session's folder, or the folder itself outside a repository. The list remembers the choice.
 - **Your plan limits.** One line at the bottom of the list shows how much of your Claude plan is used and when it resets: the week, a model with its own weekly limit such as Fable, and the 5-hour limit when your plan has one. A limit turns yellow at 75% and red at 90%.
-- **A ship mark.** A session that made a commit and did not push it shows 🚢 while it rests. So you see which sessions wait for your word to ship.
-- **A goal mark.** A session with an active `/goal` shows ◎ beside its mark. So you see which sessions keep working by themselves.
-- **Idle when you say so.** Claude Code does not tell the terminal that you read a result, so a session stays `done` until its next turn. Press `i` in the list to make the selected session idle. A `done` session also goes idle by itself after one day.
+- **A ship mark.** A Claude Code session that made a commit and did not push it shows 🚢 while it rests. So you see which sessions wait for your word to ship.
+- **A goal mark.** A Claude Code session with an active `/goal` shows ◎ beside its mark. So you see which sessions keep working by themselves.
+- **Idle when you say so.** An agent does not tell the terminal that you read a result, so a session stays `done` until its next turn. Press `i` in the list to make the selected session idle. A `done` session also goes idle by itself after one day.
 - **The highlight follows you.** The list in each tab highlights the session that is open in that tab.
 - **One alert when a session wants you.** The list can run a command of yours when a session moves to `done` or `needs you`.
-- **Pane labels that follow.** The label of a Claude pane in Rex shows the session's topic. It follows when the topic changes, for example after `/rename`, and it goes back to `shell` when Claude exits. A label that you set by hand stays.
+- **Pane labels that follow.** The label of an agent's pane in Rex shows the session's topic. It follows when the topic changes, for example after `/rename`, and it goes back to `shell` when the agent exits. A label that you set by hand stays.
 - **Cmd+J picker.** Press Cmd+J anywhere in Rex, type a few letters of a session's topic and press Enter.
 - **A skill for Claude Code.** Ask any session "what waits for me?" and it reports on the others. It can pass your instruction to another session or close one. Those two actions go through Claude Code's normal permission prompt.
 - **A command for your scripts.** `rex-agent --json` gives the same list to your own scripts. `rex-agent | cat` prints it as a table.
@@ -72,7 +73,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | `rex-agent show NAME` | Print the end of a session's screen. |
 | `rex-agent tell NAME "text"` | Type text into a session's prompt and press Enter. |
 | `rex-agent press NAME KEY...` | Press keys in a session, for example `1`, `enter` or `esc`. |
-| `rex-agent start --dir FOLDER "prompt"` | Start a session in a new tab. `--name` names it, `--model` sets its model and `--beside NAME` opens it next to a session. `--batch` takes a JSON list and starts many. |
+| `rex-agent start --dir FOLDER "prompt"` | Start a session in a new tab. `--agent codex` starts Codex, `--name` names it, `--model` sets its model and `--beside NAME` opens it next to a session. `--batch` takes a JSON list and starts many. |
 | `rex-agent queue` | Print the sessions that wait for a place. `--clear` empties the queue. |
 | `rex-agent chat "text"` | Send a message to the chat. `--new` starts a new conversation, `--stop` stops the current message, `--log` prints every message and every command that the chat ran, and `--model NAME` changes its model. |
 | `rex-agent history "words"` | Search every saved session. Without words, print the last ones. |
@@ -83,7 +84,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | `rex-agent close NAME` | Exit a session, close its pane and print the command that resumes it. |
 | `rex-agent idle NAME` | Make a `done` session idle. Without `NAME`, the session that runs the command goes idle when its turn ends. |
 | `rex-agent limits` | Print the plan limits. `--off` hides them and stops loading them, `--on` brings them back. |
-| `rex-agent label` | Set each Claude pane's label to its topic, also where you set a label by hand. |
+| `rex-agent label` | Set each agent pane's label to its topic, also where you set a label by hand. |
 | `rex-agent label --reset` | Set the labels back to `shell`. The list then leaves them alone until you run `rex-agent label`. |
 | `rex-agent doctor` | Check the installation and say what to fix. |
 
@@ -137,7 +138,8 @@ This leaves `~/rex-sessions` in place, because it can hold the only copy of your
 ## How it works
 
 - **Sessions.** `rex-agent` asks Rex for every pane, its foreground process and its title, in one call. It matches the processes with the session files that Claude Code keeps in `~/.claude/sessions`.
-- **States.** Claude Code reports its state to the terminal with the Program Status Protocol. Rex keeps that state per pane, and the list reads it from Rex. Claude Code reports `done` at the end of a turn, and never that you read the result. So the `i` key and `rex-agent idle` write the idle report to the pane's terminal themselves, and Rex keeps it like any other report. The one-day rule changes only what the list shows.
+- **Codex.** Rex names the program of each pane, and Codex reports its state like Claude Code does. Its title gives the topic. Codex has no option for a name, so rex-agent remembers the name that you give with `--name`. The command that resumes a closed session and the last reply come from the database and the transcripts in `~/.codex`. Their format is not documented, so a new version of Codex can break these two.
+- **States.** Claude Code and Codex report their state to the terminal with the Program Status Protocol. Rex keeps that state per pane, and the list reads it from Rex. They report `done` at the end of a turn, and never that you read the result. So the `i` key and `rex-agent idle` write the idle report to the pane's terminal themselves, and Rex keeps it like any other report. The one-day rule changes only what the list shows.
 - **The list.** It is one Python file with no dependencies. It listens to `rex events`, so it redraws when a state changes and stays idle between changes. Only one of the open lists asks Rex. It keeps the result in `~/.cache/rex-agent`, and the lists in the other tabs read it there. When that list closes, another one takes over.
 - **The chat.** Each message runs `claude -p` in the background with your own login, so it uses your plan. The model is Sonnet. It gets the list of sessions and your words, and it keeps one conversation. It may run only `rex-agent` and `rex` commands. That is a limit on what it does by itself, not a sandbox: those commands can start programs and type into sessions. It may close sessions and answer their prompts without asking you, so read `rex-agent chat --log` to see what it did.
 - **The history.** One of the open lists copies the changed files of `~/.claude/projects` in the background, every 10 minutes and after a session closes. `rex-agent history` does the same before it answers. On an APFS disk a copy shares the blocks of the original, so it takes almost no space until Claude Code deletes the original. Nothing is ever deleted from the history. The index holds your prompts and Claude's replies, not the output of tools. It is an SQLite file that rex-agent builds again when it is missing. The folder with the copies is named `projects.noindex`, so that Spotlight does not index your transcripts. `--resume` puts a deleted session back in `~/.claude/projects` first.
@@ -145,12 +147,12 @@ This leaves `~/rex-sessions` in place, because it can hold the only copy of your
 - **The ship mark.** Claude Code runs `rex-agent hook` in the background after each Bash command. When the command made a commit, the hook notes that commit for the session. The list then asks git whether a remote branch holds the commit, and shows 🚢 until one does. A repository with no remote gets no mark.
 - **The limits.** One of the open lists runs `claude -p "/usage"`, at most once in 10 minutes and only while a session works. That command calls no model, so it uses none of your plan. Claude Code saves the result in its `.claude.json`, and the list reads it there. When the numbers are more than 30 minutes old, the line shows their age. `r` in the list loads them again. The format of that file is not documented, so a new version of Claude Code can break this line. The rest of the list does not depend on it.
 - **The labels.** The list remembers each label that it set, or that already equals the topic. It changes only those labels and the plain `shell` label. So a label that you typed yourself is never replaced, except by `rex-agent label`.
-- **The focus.** Rex names a tab after its focused pane. So when you leave a tab while its list has the focus, the list gives the focus back to the pane that had it before. The tab then shows the name of that session, and you can type to Claude when you come back. When you close the tab that you are in, Rex shows another tab. The list in that tab takes the focus, so you can choose the next session with the arrow keys at once. After the last tab of a Rex session, Rex shows another Rex session, and the list asks the Mac app which one. It does so only when a Claude session ran in that tab, because nothing reports whether a last tab was on screen. A tab that closes in the background changes nothing, and neither does a tab that `rex-agent close` closes.
+- **The focus.** Rex names a tab after its focused pane. So when you leave a tab while its list has the focus, the list gives the focus back to the pane that had it before. The tab then shows the name of that session, and you can type to the agent when you come back. When you close the tab that you are in, Rex shows another tab. The list in that tab takes the focus, so you can choose the next session with the arrow keys at once. After the last tab of a Rex session, Rex shows another Rex session, and the list asks the Mac app which one. It does so only when an agent ran in that tab, because nothing reports whether a last tab was on screen. A tab that closes in the background changes nothing, and neither does a tab that `rex-agent close` closes.
 - **The jump.** The Rex app does not change its visible tab when the command line moves the focus. So the list writes the target to a file and asks the app to run one of its own actions through AppleScript: `tell application "Rex" to perform "rex_agent_go"`. That action focuses the pane and selects its tab. When Rex on another device, such as an iPhone, holds the list's pane, the list asks that app to select the tab instead. That needs Remote Control in the Rex settings on that device.
 
 ## When something does not work
 
-Run `rex-agent doctor` first. It checks Rex, the line in `init.lua` and the Claude Code folder.
+Run `rex-agent doctor` first. It checks Rex, the line in `init.lua`, the Claude Code folder and the version of Codex.
 
 - **A click focuses the pane, but the tab does not change.** Run `rex config reload`. If macOS asks to let Rex control Rex, allow it.
 - **A tap on the iPhone does not open the session.** Turn on Remote Control in the Rex app on the iPhone: Settings, General.
@@ -159,7 +161,7 @@ Run `rex-agent doctor` first. It checks Rex, the line in `init.lua` and the Clau
 - **A session shows "outside Rex".** It runs in another terminal. The list shows it, but there is no pane to go to.
 - **A session has a commit that is not pushed, but no 🚢.** The session started before the hook was installed, so its commits were not noted. Start the session again and the next commit gets the mark.
 
-Tested with Rex 1.0 and Claude Code 2.1 on macOS.
+Tested with Rex 1.0, Claude Code 2.1 and Codex 0.177 on macOS.
 
 ## The demo
 

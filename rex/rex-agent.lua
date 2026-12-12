@@ -12,7 +12,7 @@ rex.action{
   name     = "rex_agent_pick",
   title    = "Rex Agent: Go to Session…",
   category = "Rex Agent",
-  keywords = "claude sessions list control center agents jump",
+  keywords = "claude codex sessions list control center agents jump",
   args     = { dry = "boolean?" },
   run      = function(ctx, args)
     local r, err = rex.exec({ agent, "--json" }, { timeout = 20 })
@@ -27,7 +27,7 @@ rex.action{
         local where = "tab " .. s.rex.tab
         if s.rex.tab_label ~= "" then where = where .. " " .. s.rex.tab_label end
         if s.rex.position ~= "" and s.rex.position ~= "full" then where = where .. " · " .. s.rex.position end
-        local sub = s.name .. " · " .. where
+        local sub = (s.agent or "claude") .. " · " .. s.name .. " · " .. where
         if #s.subtasks > 0 then sub = sub .. " · " .. #s.subtasks .. " sub-tasks" end
         if type(s.ship) == "table" and (s.state == "done" or s.state == "idle") then sub = sub .. " · 🚢 to ship" end
         if type(s.goal) == "string" then sub = sub .. " · ◎ goal" end
@@ -45,8 +45,8 @@ rex.action{
     if args.dry then return items end
 
     local id = rex.ui.pick{
-      title       = "Claude sessions",
-      placeholder = "Filter sessions",
+      title       = "Agents",
+      placeholder = "Filter agents",
       items       = items,
     }
     if id == nil then return end
@@ -72,7 +72,7 @@ rex.action{
   name     = "rex_agent_list",
   title    = "Rex Agent: Open List",
   category = "Rex Agent",
-  keywords = "claude sessions control center links list dock",
+  keywords = "claude codex sessions control center links list dock",
   run      = function()
     local r, err = rex.exec({ agent, "dock" }, { timeout = 30 })
     if r == nil or not r.ok then
@@ -85,7 +85,7 @@ rex.action{
   name     = "rex_agent_chat",
   title    = "Rex Agent: Chat",
   category = "Rex Agent",
-  keywords = "claude sessions agents chat tell start orchestrate",
+  keywords = "claude codex sessions agents chat tell start orchestrate",
   run      = function(ctx)
     local r, err = rex.exec({ agent, "chat", "--focus", ctx.block_id }, { timeout = 30 })
     if r == nil or not r.ok then
