@@ -200,7 +200,7 @@
       </div>
       <div class="row">
         <h3>Tell your agents what to do</h3>
-        <p>Press <code>/</code> in the list and write it: "start three agents in the api repo, one per failing test", or "let Codex review what Claude just wrote". Enter opens a full Claude Code session in a new tab. It knows what each of your agents does, so it can start, instruct, answer and close them for you, or do the task itself. At most 25 run at once, and the rest wait in a queue.</p>
+        <p>Press <code>/</code> in the list and write it: "start three agents in the api repo, one per failing test", or "let Codex review what Claude just wrote". Enter opens a full Claude Code or Codex session in a new tab, and Tab switches between the two. It knows what each of your agents does, so it can start, instruct, answer and close them for you, or do the task itself. At most 25 run at once, and the rest wait in a queue.</p>
       </div>
       <div class="row">
         <h3>Use the subscriptions you already pay for</h3>
@@ -232,7 +232,7 @@
       </div>
       <div class="row">
         <h3>Ask "what waits for me?"</h3>
-        <p>Any Claude Code session can report on all the others, Codex included. It can also pass your instruction to another session, or close one. Those two actions go through Claude Code's normal permission prompt.</p>
+        <p>Any Claude Code or Codex session can report on all the others. It can also pass your instruction to another session, or close one. Those two actions go through the normal permission prompt of the agent.</p>
       </div>
       <div class="row">
         <h3>A command for your scripts</h3>
@@ -257,7 +257,7 @@
     <button class="copylink" data-copy="ask">Copy prompt</button>
 
     <h3 class="sub-h">What the installer changes</h3>
-    <p>Everything runs on your Mac. Once a day, the list asks GitHub for the number of the newest version. The tool sends nothing else to a server itself. For the plan limits, it runs Claude Code with your own login. A session that you open from the list is a normal Claude Code session: it sends Anthropic your message, the state of your other sessions, and what it reads in your session history.</p>
+    <p>Everything runs on your Mac. Once a day, the list asks GitHub for the number of the newest version. The tool sends nothing else to a server itself. For the plan limits, it runs Claude Code with your own login. A session that you open from the list is a normal session: it sends Anthropic, or OpenAI for Codex, your message, the state of your other sessions, and what it reads in your session history.</p>
     <dl class="files">
       <div><dt>~/.local/share/rex-agent</dt><dd>The files.</dd></div>
       <div><dt>~/.local/bin/rex-agent</dt><dd>The command.</dd></div>
@@ -266,6 +266,8 @@
       <div><dt>~/.config/rex/init.lua</dt><dd>One line at the end, which loads the picker and the jump.</dd></div>
       <div><dt>~/.claude/skills/rex-agent</dt><dd>The skill for Claude Code.</dd></div>
       <div><dt>~/.claude/settings.json</dt><dd>One Claude Code hook after Bash commands. It notes each commit that a session makes, for the ship mark.</dd></div>
+      <div><dt>~/.agents/skills/rex-agent</dt><dd>The skill for Codex.</dd></div>
+      <div><dt>~/.codex/hooks.json</dt><dd>One Codex hook after shell commands, for the ship mark. Codex asks you once to trust it.</dd></div>
       <div><dt>~/rex-sessions</dt><dd>A copy of your Claude Code sessions, for the history. It stays when you remove rex-agent. <code>rex-agent history --off</code> stops the copying.</dd></div>
     </dl>
 
@@ -308,7 +310,7 @@
     </div>
     <div class="qa">
       <h3>What works only with Claude Code?</h3>
-      <p>The input of the list opens Claude Code, on your Claude plan. That session can start and instruct Codex too. The history, the plan limits, the 🚢 mark and the skill are also for Claude Code only. With Codex alone, you get the list, the jump and the commands.</p>
+      <p>The history, the plan limits, and the 🚢, goal and background marks. Everything else works with both. In a new Claude Code session the list shows above the prompt. Codex cannot draw it, so the list pane stands above a new Codex session until your first message.</p>
     </div>
     <div class="qa">
       <h3>Does it work in other terminals?</h3>
