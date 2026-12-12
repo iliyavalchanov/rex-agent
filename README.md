@@ -34,8 +34,8 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 - **Click to go there.** A click on a line switches Rex to that session's tab and focuses its pane. The arrow keys and Enter do the same, and so do the keys 1 to 9.
 - **Project names.** Every session that is not idle starts with the name of its project, and sessions of one project stand together. Press `g` in the list to add the names to the idle sessions too, and press it again to hide all names. The project is the repository of the session's folder, or the folder itself outside a repository. The list remembers the choice.
 - **Your plan limits.** One line at the bottom of the list shows how much of your Claude plan is used and when it resets: the week, a model with its own weekly limit such as Fable, and the 5-hour limit when your plan has one. A limit turns yellow at 75% and red at 90%.
-- **A ship mark.** A Claude Code session that made a commit and did not push it shows 🚢 while it rests. So you see which sessions wait for your word to ship.
-- **A nothing-left mark.** A `done` Claude Code session that asks you for nothing shows ✅ in the same place. So you see which sessions you can close.
+- **A ship mark.** A Claude Code session that made a commit and did not push it shows 🚢 in place of its state mark while it rests. So you see which sessions wait for your word to ship.
+- **Sessions you can close.** rex-agent notes each `done` Claude Code session that asks you for nothing. The table, Cmd+J and the chat name these sessions, so "close the sessions with nothing left to do" works.
 - **A goal mark.** A Claude Code session with an active `/goal` shows ◎ beside its mark. So you see which sessions keep working by themselves.
 - **Idle when you say so.** An agent does not tell the terminal that you read a result, so a session stays `done` until its next turn. Press `i` in the list to make the selected session idle. A `done` session also goes idle by itself after one day.
 - **The highlight follows you.** The list in each tab highlights the session that is open in that tab.
@@ -53,9 +53,9 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | ○ | idle | The session rests. It ran no turn yet, you made it idle, or its turn ended more than a day ago. |
 | ✖ | failed | The session stopped with an error. |
 
-🚢 beside the mark of a `done` or `idle` session: the session made a commit that no remote branch holds yet. The mark goes away when the commit is pushed.
+🚢 in place of the mark of a `done` or `idle` session: the session made a commit that no remote branch holds yet. The state mark comes back when the commit is pushed.
 
-✅ in the same place, beside a `done` session: nothing is left to do. Its last reply asks you for nothing, it has no commit to push that rex-agent knows of, no active goal and no background task. rex-agent reads this from the text of the last reply, so it can miss a request that is not written as a question. A session that you interrupted has no mark, and an `idle` session never has one.
+`[nothing left to do]` in the table from `rex-agent | cat`, on a `done` session: its last reply asks you for nothing, it has no commit to push that rex-agent knows of, no active goal and no background task. Cmd+J and the chat show the same. The list has no mark for it. rex-agent reads this from the text of the last reply, so it can miss a request that is not written as a question. A session that you interrupted does not get it, and an `idle` session never does.
 
 ◉ beside a session's mark: the session ended its turn and a background task of its own still runs, for example a wait for CI. It starts again by itself when the task ends. Claude Code reports some of these sessions as working, so the mark can stand beside ● too.
 

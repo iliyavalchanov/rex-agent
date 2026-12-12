@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import pty
+import re
 import select
 import signal
 import struct
@@ -183,6 +184,16 @@ class NothingLeft(unittest.TestCase):
         self.assertTrue(self.agent.nothing_left(row))
         for change in ({"ship": {"branch": "b"}}, {"goal": "g"}, {"subtasks": ["ci"]}, {"state": "working"}, {"state": "idle"}):
             self.assertFalse(self.agent.nothing_left({**row, **change}), change)
+
+    def test_the_ship_mark_stands_in_place_of_the_state_mark(self):
+        row = {"state": "done", "ship": {"branch": "b"}}
+        self.assertEqual(self.agent.mark_of(row), "\U0001f6a2")
+        self.assertEqual(self.agent.mark_of({**row, "state": "idle"}), "\U0001f6a2")
+        self.assertIn("\u25cf", self.agent.mark_of({**row, "state": "working"}))
+        plain = self.agent.mark_of({**row, "ship": None, "clear": True})
+        self.assertIn("\u2714", plain)
+        self.assertNotIn("\u2705", plain)
+        self.assertTrue(self.agent.mark_of({**row, "ship": None}, 1).endswith(" "))
 
 
 class Ceiling(World):
@@ -385,6 +396,32 @@ class List(World):
         with open(shared + ".json", "w") as f:
             json.dump({"rows": rows, "problem": "", "panes": [], "windows": [], "owned": {}, "settled": {}, "lead": "b9"}, f)
         self.wait_for(self.open(), "topic 2.")
+
+    def test_a_ship_row_has_one_mark(self):
+        import fcntl
+        import hashlib
+
+        self.world(3)
+        rows = json.loads(self.run_agent("--json"))["sessions"]
+        for r in rows:
+            r.update(state="done", clear=True)
+        rows[0]["ship"] = {"branch": "b", "folder": self.home, "since": 0, "folders": 1}
+        shared = self.cache("list-%s" % hashlib.sha1(b"1 ").hexdigest()[:8])
+        os.makedirs(os.path.dirname(shared), exist_ok=True)
+        lock = open(shared + ".lock", "w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        master = self.open()
+        self.wait_for(master, "topic 3.")
+        with open(shared + ".json", "w") as f:
+            json.dump({"rows": rows, "problem": "", "panes": [], "windows": [], "owned": {}, "settled": {}, "lead": "b9"}, f)
+        self.wait_for(master, "1 to ship")
+        self.wait_for(master, "\u2714\x1b[0m  %s" % rows[2]["project"])
+        plain = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", self.seen)
+        self.assertIn("1 \U0001f6a2 %s" % rows[0]["project"], plain)
+        self.assertIn("2 \u2714  %s" % rows[1]["project"], plain)
+        self.assertNotIn("\u2705", plain)
+        self.assertNotIn("\u2714 \U0001f6a2", plain)
 
     def test_the_input_is_a_box_under_the_sessions(self):
         self.world(2)

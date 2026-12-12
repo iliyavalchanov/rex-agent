@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.15.2"
+VERSION = "1.16.0"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
 HOME = os.path.expanduser("~")
@@ -83,8 +83,6 @@ ORDER = {"needs you": 0, "error": 1, "done": 2, "working": 3, "idle": 4, "unknow
 COLOR = {"needs you": "1;33", "error": "1;31", "done": "32", "working": "36", "idle": "2", "unknown": "2"}
 MARK = {"needs you": "▲", "error": "✖", "done": "✔", "working": "●", "idle": "○", "unknown": "?"}
 SHIP = "🚢"
-SHIP_CELLS = 3
-CLEAR = "✅"
 GOAL = "◎"
 GOAL_CELLS = 2
 WAIT = "\033[33m◉\033[0m"
@@ -394,6 +392,12 @@ def to_ship(row):
 def nothing_left(row):
     return (bool(row.get("clear")) and row["state"] == "done" and not to_ship(row)
             and not row.get("goal") and not backgrounded(row))
+
+
+def mark_of(row, pad=0):
+    if to_ship(row):
+        return SHIP
+    return "\033[%sm%s\033[0m%s" % (COLOR.get(row["state"], "0"), MARK.get(row["state"], "?"), " " * pad)
 
 
 STILL_RUNNING = re.compile(r"^\d+ shells? still running$")
@@ -1909,14 +1913,13 @@ def cmd_ui(args):
                 text, spans, x = "", [], 1
                 for r in rows[start:start + per_line]:
                     key, tail = row_key(r), age(r)
-                    ship = SHIP_CELLS if to_ship(r) or nothing_left(r) else 0
+                    ship = 1 if to_ship(r) else 0
                     goal = GOAL_CELLS if r["goal"] else 0
                     wait = WAIT_CELLS if backgrounded(r) else 0
                     topic = clip(r["topic"] or r["name"], max(4, width - 7 - ship - goal - wait - len(tail)))
                     style = "7" if key == selected else "1;33;4" if r["state"] == "needs you" else "4"
-                    text += " \033[%sm%s\033[0m%s%s%s \033[%sm%s\033[0m\033[2m  %s\033[0m%s" % (
-                        COLOR.get(r["state"], "0"), MARK.get(r["state"], "?"), " " + WAIT if wait else "",
-                        " " + (SHIP if to_ship(r) else CLEAR) if ship else "", " " + GOAL if goal else "", style, topic, tail,
+                    text += " %s%s%s \033[%sm%s\033[0m\033[2m  %s\033[0m%s" % (
+                        mark_of(r), " " + WAIT if wait else "", " " + GOAL if goal else "", style, topic, tail,
                         " " * max(0, width - 5 - ship - goal - wait - len(topic) - len(tail)))
                     spans.append((x, x + width - 1, key))
                     x += width
@@ -1929,7 +1932,7 @@ def cmd_ui(args):
                       % (len(rows), " · %d to ship" % waits if waits else "", time.strftime("%H:%M")), [])]
             if not loaded:
                 lines.append(("\033[2m loading…\033[0m", []))
-            group, mixed = None, len({r["agent"] for r in rows}) > 1
+            group, mixed, wide = None, len({r["agent"] for r in rows}) > 1, 1 if waits else 0
             for n, r in enumerate(rows):
                 if r["state"] != group:
                     group = r["state"]
@@ -1939,17 +1942,16 @@ def cmd_ui(args):
                 tail = "%s · %s" % (r["agent"], age(r)) if mixed else age(r)
                 if r["state"] == "needs you" and r["kind"]:
                     tail = "%s · %s" % (r["kind"], tail)
-                ship = SHIP_CELLS if to_ship(r) or nothing_left(r) else 0
                 goal = GOAL_CELLS if r["goal"] else 0
                 wait = WAIT_CELLS if backgrounded(r) else 0
-                dot = 2 if ship or goal or wait else 0
+                dot = 2 if goal or wait else 0
                 tag = clip(r["project"], TAG) if tagged(r, projects) else ""
                 topic = clip(r["topic"] or r["name"],
-                             max(10, cols - 8 - ship - goal - wait - dot - len(tail) - (len(tag) + 3 if tag else 0)))
+                             max(10, cols - 8 - wide - goal - wait - dot - len(tail) - (len(tag) + 3 if tag else 0)))
                 style = "7;4" if key == selected else "4"
-                lines.append((" \033[2m%s\033[0m \033[%sm%s\033[0m%s%s%s%s %s\033[%sm%s\033[0m\033[2m  %s\033[0m"
-                              % (number, COLOR.get(r["state"], "0"), MARK.get(r["state"], "?"), " " + WAIT if wait else "",
-                                 " " + (SHIP if to_ship(r) else CLEAR) if ship else "", " " + GOAL if goal else "", " \033[2m·\033[0m" if dot else "", "%s \033[2m·\033[0m " % tag if tag else "", style, topic, tail),
+                lines.append((" \033[2m%s\033[0m %s%s%s%s %s\033[%sm%s\033[0m\033[2m  %s\033[0m"
+                              % (number, mark_of(r, wide), " " + WAIT if wait else "", " " + GOAL if goal else "",
+                                 " \033[2m·\033[0m" if dot else "", "%s \033[2m·\033[0m " % tag if tag else "", style, topic, tail),
                               [(1, cols, key)]))
             return lines
 
