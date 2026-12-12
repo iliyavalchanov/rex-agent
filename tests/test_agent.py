@@ -27,6 +27,38 @@ class Sessions(World):
         rows = json.loads(self.run_agent("--json"))["sessions"]
         self.assertEqual([r["state"] for r in rows], ["needs you", "done", "working", "idle"])
 
+    def test_hides_only_the_session_of_a_closed_tab(self):
+        self.world(1)
+        claudes = {}
+        for name in ("closed", "open pane", "other terminal"):
+            proc = subprocess.Popen(["/bin/sleep", "60"])
+            self.addCleanup(proc.wait)
+            self.addCleanup(proc.kill)
+            claudes[name] = proc.pid
+        folder = os.path.join(self.home, ".claude", "sessions")
+        os.makedirs(folder)
+        for name, pid in claudes.items():
+            with open(os.path.join(folder, "%d.json" % pid), "w") as f:
+                json.dump({"pid": pid, "name": name, "cwd": self.home, "status": "idle"}, f)
+        blocks = {claudes["closed"]: "gone", claudes["open pane"]: "b1", claudes["other terminal"]: "gone"}
+        tree = ["70 1 /Apps/Rex Server.app/Contents/MacOS/rex server run --listen x", "71 70 -zsh", "72 1 -zsh",
+                "%d 71 claude" % claudes["closed"], "%d 71 claude" % claudes["open pane"], "%d 72 claude" % claudes["other terminal"]]
+        path = os.path.join(self.home, "tools", "ps")
+        with open(path, "w") as f:
+            f.write("#!%s\nimport sys\nif '-p' in sys.argv:\n    print('claude REX_BLOCK=' + %r[int(sys.argv[-1])])\nelse:\n    print(%r)\n"
+                    % (sys.executable, blocks, "\n".join(tree)))
+        os.chmod(path, 0o755)
+
+        def names():
+            return {s["name"] for s in json.loads(self.run_agent("--json"))["sessions"]}
+
+        self.assertTrue({"open pane", "other terminal"} <= names())
+        self.assertNotIn("closed", names())
+        world = self.get()
+        world["panes"].append(dict(world["panes"][1], block="gone", window="w9", pid=claudes["closed"]))
+        self.put(world)
+        self.assertIn("closed", names())
+
     def test_tell_types_and_presses_enter(self):
         self.world(2)
         self.run_agent("tell", "topic 1.", "do", "it")

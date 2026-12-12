@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 
-VERSION = "1.11.0"
+VERSION = "1.11.1"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
 HOME = os.path.expanduser("~")
@@ -129,6 +129,38 @@ def registry():
         pid = d.get("pid")
         if isinstance(pid, int) and d.get("cwd") != LIMITS_CWD and alive(pid):
             out[pid] = d
+    return out
+
+
+def ps(*args):
+    try:
+        return subprocess.run(["ps", *args], capture_output=True, text=True, errors="replace", timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def in_closed_tabs(pids):
+    """Sessions whose pane is in no tab: Rex runs a closed tab for about a minute more, so that the close can be undone."""
+    if not pids:
+        return set()
+    parents, servers = {}, set()
+    for line in ps("-axo", "pid=,ppid=,command=").splitlines():
+        m = re.match(r"\s*(\d+)\s+(\d+)\s+(.*)", line)
+        if not m:
+            continue
+        parents[int(m.group(1))] = int(m.group(2))
+        if re.search(r"/rex server run( |$)", m.group(3)):
+            servers.add(int(m.group(1)))
+    open_blocks, out = {p["block_id"] for p in LAST["panes"]}, set()
+    for pid in pids:
+        up, steps = pid, 0
+        while up in parents and up not in servers and steps < 50:
+            up, steps = parents[up], steps + 1
+        if up not in servers:
+            continue
+        block = re.findall(r"(?:^|\s)REX_BLOCK=(\S+)", ps("-Eww", "-o", "command=", "-p", str(pid)))
+        if block and block[-1] not in open_blocks:
+            out.add(pid)
     return out
 
 
@@ -554,8 +586,9 @@ def collect(with_detail=False):
             "me": p["block_id"] == me,
             "rex": p,
         })
+    closed = in_closed_tabs([pid for pid in reg if pid not in seen])
     for pid, entry in reg.items():
-        if pid in seen:
+        if pid in seen or pid in closed:
             continue
         since = entry.get("statusUpdatedAt")
         rows.append({

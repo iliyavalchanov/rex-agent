@@ -144,6 +144,7 @@ Run `rex-agent doctor` first. It checks Rex, the line in `init.lua` and the Clau
 - **A click focuses the pane, but the tab does not change.** Run `rex config reload`. If macOS asks to let Rex control Rex, allow it.
 - **A tap on the iPhone does not open the session.** Turn on Remote Control in the Rex app on the iPhone: Settings, General.
 - **The list is gone.** Run `rex-agent dock`, or open the Rex command palette and choose "Rex Agent: Open List".
+- **A closed tab.** Rex runs a closed tab for about a minute more, so that you can undo the close. The list hides its session at once, and shows it again if you undo the close.
 - **A session shows "outside Rex".** It runs in another terminal. The list shows it, but there is no pane to go to.
 - **A session has a commit that is not pushed, but no 🚢.** The session started before the hook was installed, so its commits were not noted. Start the session again and the next commit gets the mark.
 
