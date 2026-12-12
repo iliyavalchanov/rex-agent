@@ -1209,7 +1209,7 @@ def cmd_ui(args):
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None}
     listeners, owned, settled, worked = {}, {}, {}, {}
-    server = "server"
+    server, ended = "server", set()
     lead = {"fd": None}
     usage = {"busy": time.time(), "running": False}
     home = my_rex_session()
@@ -1340,6 +1340,16 @@ def cmd_ui(args):
         for line in proc.stdout:
             if '"client_connected"' in line or '"client_disconnected"' in line or '"client_connection_changed"' in line:
                 continue
+            if '"session_destroyed"' in line:
+                try:
+                    gone = json.loads(line).get("type") == "session_destroyed"
+                except ValueError:
+                    gone = False
+                if gone:
+                    ended.add(session_id)
+                    proc.terminate()
+                    dirty.set()
+                    break
             if not DEMO and '"window_created"' in line:
                 try:
                     window_id = json.loads(line)["payload"]["event"]["payload"]["window_id"]
@@ -1357,7 +1367,7 @@ def cmd_ui(args):
 
     def hear(session_id):
         with lock:
-            if session_id in listeners:
+            if session_id in listeners or session_id in ended:
                 return
             listeners[session_id] = None
         threading.Thread(target=listen, args=(session_id,), daemon=True).start()
