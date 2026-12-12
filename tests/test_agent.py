@@ -348,6 +348,26 @@ class List(World):
         self.assertEqual(self.calls()[0]["text"].split("\n")[-1], "qирж 2")
         self.assertEqual(self.get()["sent"], [])
 
+    def test_a_mac_with_only_codex(self):
+        os.remove(os.path.join(self.home, "tools", "claude"))
+        self.world(2)
+        world = self.get()
+        for pane in world["panes"][1:]:
+            pane.update(runs="codex", state="working")
+        self.put(world)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        os.write(master, b"/")
+        self.wait_for(master, "Enter send")
+        os.write(master, b"hello\r")
+        self.wait_for(master, "needs Claude Code")
+        world["panes"][2]["title"] = "another topic"
+        self.put(world)
+        os.write(master, b"\x1b")
+        time.sleep(0.5)
+        os.write(master, b"r")
+        self.wait_for(master, "another topic")
+
     def test_a_list_reads_the_rows_of_an_older_list(self):
         import fcntl
         import hashlib
