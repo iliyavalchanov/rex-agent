@@ -348,6 +348,23 @@ class List(World):
         self.assertEqual(self.calls()[0]["text"].split("\n")[-1], "qирж 2")
         self.assertEqual(self.get()["sent"], [])
 
+    def test_a_list_reads_the_rows_of_an_older_list(self):
+        import fcntl
+        import hashlib
+
+        self.world(2)
+        rows = json.loads(self.run_agent("--json"))["sessions"]
+        for r in rows:
+            del r["agent"]
+        shared = self.cache("list-%s" % hashlib.sha1(b"1 ").hexdigest()[:8])
+        os.makedirs(os.path.dirname(shared), exist_ok=True)
+        lock = open(shared + ".lock", "w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with open(shared + ".json", "w") as f:
+            json.dump({"rows": rows, "problem": "", "panes": [], "windows": [], "owned": {}, "settled": {}, "lead": "b9"}, f)
+        self.wait_for(self.open(), "topic 2.")
+
     def test_the_input_is_a_box_under_the_sessions(self):
         self.world(2)
         master = self.open()
