@@ -27,7 +27,7 @@ const isBeside = atom({ plugin: 'rex-agent', key: 'isBeside' } as const, false)
 const EVERY_MS = 2000
 const STALE_MS = 30_000
 const ASK_MS = 10_000
-// The list pane of a new tab opens about a second after the tab, so the session looks for it more than once.
+// The list pane of a new tab opens a moment after the tab, so the session looks for it more than once.
 const CLEAR_MS = [300, 1800, 5000]
 const TAG = 18
 const AT_REST = ['done', 'idle']
