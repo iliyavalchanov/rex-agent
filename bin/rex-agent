@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-VERSION = "1.9.1"
+VERSION = "1.10.0"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
 HOME = os.path.expanduser("~")
@@ -26,6 +26,7 @@ SHIP_DIR = os.path.join(STATE_DIR, "ship")
 LABELS_OFF = os.path.join(STATE_DIR, "labels-off")
 PROJECT_VIEW = os.path.join(STATE_DIR, "project-view")
 LIMITS_OFF = os.path.join(STATE_DIR, "limits-off")
+CLOSING = os.path.join(STATE_DIR, "closing")
 LIMITS_TRIED = os.path.join(STATE_DIR, "limits-tried")
 CLAUDE_STATE = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or HOME, ".claude.json")
 ALERT_DIR = os.path.join(STATE_DIR, "alerts")
@@ -924,6 +925,12 @@ def cmd_close(args):
             time.sleep(0.5)
         if alive(row["pid"]):
             die("%s did not exit within 20 seconds. The pane is still open." % row["name"], 4)
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(CLOSING, "w"):
+            pass
+    except OSError:
+        pass
     rex("block", "close", "-s", p["session_id"], p["block_id"])
     print("Closed %s (%s)." % (row["name"], row["topic"]))
     if resume:
@@ -1077,6 +1084,74 @@ def rename_lists():
             relabel(p, BAR_LABEL)
 
 
+ENTER_LIST = """
+local s, label, old = "%s", "%s", "%s"
+local view = rex.call("session.view", { session_id = s })
+if view == nil then return end
+for _, w in ipairs(view.windows or {}) do
+  if w.window_id == view.active_window_id and not w.zoomed_block_id then
+    for _, layer in ipairs(w.layers or {}) do
+      for _, b in ipairs(layer.blocks or {}) do
+        if b.label == label or b.label == old then
+          if b.block_id ~= w.focused_block_id then
+            rex.call("session.focus_block", { session_id = s, block_id = b.block_id })
+          end
+          return
+        end
+      end
+    end
+  end
+end
+"""
+
+
+def enter_list(session_id):
+    rex("do", "-s", session_id, "-e", ENTER_LIST % ((session_id,) + BAR_LABELS), check=False)
+
+
+def shown_session():
+    """The Rex session that the Mac app shows. None when the app does not say."""
+    try:
+        r = subprocess.run(["osascript", "-e", 'tell application "Rex" to get id of current session'],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = re.search(r"session:[0-9a-f-]+", r.stdout) if r.returncode == 0 else None
+    return found.group(0) if found else None
+
+
+def after_close(session_id, more):
+    """You closed the tab on screen. Put the focus on the list of the tab that Rex shows now.
+
+    With more tabs in the Rex session, Rex shows one of them. After the last tab, Rex shows another
+    Rex session, and only the app knows which one. Nothing reports whether that last tab was on
+    screen, so the caller asks for this only when the tab held a Claude session.
+    """
+    try:
+        if time.time() - os.path.getmtime(CLOSING) < 5:
+            return
+    except OSError:
+        pass
+    if more:
+        if shown_session() in (None, session_id):
+            enter_list(session_id)
+        return
+    for pause in (0, 0.2, 0.4, 0.8):
+        time.sleep(pause)
+        shown = shown_session()
+        if shown and shown != session_id:
+            enter_list(shown)
+            return
+
+
+def tab_event(line):
+    try:
+        event = json.loads(line)["payload"]["event"]
+        return event["type"], event["payload"]["window_id"]
+    except (ValueError, KeyError, TypeError):
+        return None, None
+
+
 def cmd_label(args):
     rows, _ = collect()
     changed = 0
@@ -1210,8 +1285,8 @@ def cmd_ui(args):
     dirty, redraw, stop = threading.Event(), threading.Event(), threading.Event()
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None}
-    listeners, owned, settled, worked = {}, {}, {}, {}
-    server, ended = "server", set()
+    listeners, owned, settled, worked, tabs = {}, {}, {}, {}, {}
+    server, ended, hosted = "server", set(), set()
     lead = {"fd": None}
     usage = {"busy": time.time(), "running": False}
     home = my_rex_session()
@@ -1340,6 +1415,16 @@ def cmd_ui(args):
         except Exception:
             pass
 
+    def catch_up(old):
+        """The old leading list closed with its tab, so no list heard that this tab closed."""
+        hosted.update(r["rex"]["window_id"] for r in old.get("rows") or [] if r.get("rex"))
+        tab = next((p["window_id"] for p in old.get("panes") or [] if p["block_id"] == old.get("lead")), None)
+        was = next((w for w in old.get("windows") or [] if w["window_id"] == tab), None)
+        if was and was.get("active") and not any(w["window_id"] == tab for w in LAST["windows"]):
+            more = any(w["session_id"] == was["session_id"] for w in LAST["windows"])
+            if more or tab in hosted:
+                after_close(was["session_id"], more)
+
     def listen(session_id):
         try:
             proc = subprocess.Popen([REX, "events", "-s", session_id, "--json"], stdout=subprocess.PIPE,
@@ -1347,9 +1432,13 @@ def cmd_ui(args):
         except OSError:
             return
         listeners[session_id] = proc
+        view = rex_json("session", "inspect", session_id, "--json", check=False)
+        tabs[session_id] = {"shown": view.get("active_window_id"), "before": None, "since": 0,
+                            "open": {w.get("window_id") for w in view.get("windows") or []}}
         for line in proc.stdout:
             if '"client_connected"' in line or '"client_disconnected"' in line or '"client_connection_changed"' in line:
                 continue
+            tab = tabs[session_id]
             if '"session_destroyed"' in line:
                 try:
                     gone = json.loads(line).get("type") == "session_destroyed"
@@ -1358,15 +1447,22 @@ def cmd_ui(args):
                 if gone:
                     ended.add(session_id)
                     proc.terminate()
+                    if not DEMO and tab["open"] & hosted:
+                        threading.Thread(target=after_close, args=(session_id, False), daemon=True).start()
                     dirty.set()
                     break
-            if not DEMO and '"window_created"' in line:
-                try:
-                    window_id = json.loads(line)["payload"]["event"]["payload"]["window_id"]
-                except (ValueError, KeyError, TypeError):
-                    window_id = None
-                if window_id:
+            if not DEMO and "window_c" in line:
+                kind, window_id = tab_event(line)
+                if kind == "window_created":
+                    tab["open"].add(window_id)
                     threading.Thread(target=follow, args=(window_id,), daemon=True).start()
+                elif kind == "active_window_changed":
+                    tab.update(shown=window_id, before=tab["shown"], since=time.time())
+                elif kind == "window_closed":
+                    tab["open"].discard(window_id)
+                    if window_id == tab["shown"] or (window_id == tab["before"] and time.time() - tab["since"] < 1):
+                        if tab["open"] or window_id in hosted:
+                            threading.Thread(target=after_close, args=(session_id, bool(tab["open"])), daemon=True).start()
             if me and not DEMO and session_id == home and '"session_view_changed"' in line:
                 try:
                     glance()
@@ -1374,6 +1470,7 @@ def cmd_ui(args):
                     pass
             dirty.set()
         listeners.pop(session_id, None)
+        tabs.pop(session_id, None)
 
     def hear(session_id):
         with lock:
@@ -1432,7 +1529,7 @@ def cmd_ui(args):
         try:
             with open(SHARED + ".tmp", "w") as f:
                 json.dump({"rows": rows, "problem": problem, "panes": LAST["panes"], "windows": LAST["windows"],
-                           "owned": owned, "settled": settled}, f)
+                           "owned": owned, "settled": settled, "lead": me}, f)
             os.replace(SHARED + ".tmp", SHARED + ".json")
         except (OSError, TypeError, ValueError):
             pass
@@ -1493,13 +1590,13 @@ def cmd_ui(args):
         redraw.set()
 
     def refresher():
-        seen, heard, alone = None, time.time(), 0
+        seen, heard, alone, old = None, time.time(), 0, None
         while not stop.is_set():
             if not leading():
                 shot, seen = shared(seen)
                 now = time.time()
                 if shot:
-                    heard = now
+                    heard, old = now, shot
                     for kept, name in ((owned, "owned"), (settled, "settled")):
                         kept.clear()
                         kept.update(shot.get(name) or {})
@@ -1519,6 +1616,13 @@ def cmd_ui(args):
             rows, problem = poll()
             tab = show(rows, problem, LAST["panes"], LAST["windows"])
             if rows is not None and not DEMO:
+                hosted.update(r["rex"]["window_id"] for r in rows if r["rex"])
+                if old:
+                    try:
+                        catch_up(old)
+                    except Exception:
+                        pass
+                    old = None
                 try:
                     announce(rows)
                 except Exception:
