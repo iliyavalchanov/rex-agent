@@ -15,6 +15,7 @@ type Row = {
   ship: unknown
   goal: unknown
   costly?: boolean
+  merged?: boolean
   subtasks?: string[]
   pid: number
   rex: { block_id: string } | null
@@ -102,6 +103,7 @@ const toBoard = (rows: Row[], me: string | undefined, view: number, clock: strin
     isShip: isShip(r),
     isMe: Boolean(r.rex && r.rex.block_id === me),
     isCostly: Boolean(r.costly),
+    isMerged: Boolean(r.merged),
     marks: marksOf(r),
   })),
 })
@@ -484,7 +486,7 @@ export const register: Register = on => {
       const tag = isTagged(agent.state, now.view) && agent.project ? clip(agent.project, TAG) : ''
       const room = columns - 8 - (agent.marks ? agent.marks.length + 3 : 0) - tail.length - (agent.isCostly ? 4 : 0) - (tag ? tag.length + 3 : 0)
       const body = [
-        agent.isShip ? '🚢' : <Text color={COLOR[agent.state] ?? 'inactive'}>{MARK[agent.state] ?? '?'}</Text>,
+        agent.isShip ? '🚢' : <Text color={agent.isMerged ? 'merged' : COLOR[agent.state] ?? 'inactive'}>{MARK[agent.state] ?? '?'}</Text>,
         agent.marks ? ` ${agent.marks} ` : ' ',
         agent.marks ? <Text dimColor>· </Text> : '',
         tag ? `${tag} ` : '',
