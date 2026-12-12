@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 HOME = os.path.expanduser("~")
 CLAUDE_HOME = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
 REGISTRY = os.path.join(CLAUDE_HOME, "sessions")
@@ -173,7 +173,10 @@ local list, err = rex.call("session.list")
 if err ~= nil then error(err, 0) end
 local out = {}
 for _, s in ipairs(list.sessions or {}) do
-  local view = rex.call("session.view", { session_id = s.session_id }) or {}
+  local view = rex.call("session.view", { session_id = s.session_id })
+  if view == nil then
+    view = (rex.call("session.attach", { session_id = s.session_id }) or {}).view or {}
+  end
   local info = {}
   for _, w in ipairs(view.windows or {}) do
     for _, layer in ipairs(w.layers or {}) do
@@ -1059,7 +1062,7 @@ def leave_lists(rows, last):
             continue
         before = last.get(w["window_id"])
         target = before if before in work else next((b for b in claude if b in work), work[0])
-        rex("do", "-e", LEAVE_LIST % (w["session_id"], w["focused"], target), check=False)
+        rex("do", "-s", w["session_id"], "-e", LEAVE_LIST % (w["session_id"], w["focused"], target), check=False)
     for window_id in set(last) - {w["window_id"] for w in LAST["windows"]}:
         del last[window_id]
 
@@ -1198,6 +1201,7 @@ def cmd_ui(args):
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None}
     listeners, owned, settled, worked = {}, {}, {}, {}
+    server = "server"
     lead = {"fd": None}
     usage = {"busy": time.time(), "running": False}
     home = my_rex_session()
@@ -1343,6 +1347,41 @@ def cmd_ui(args):
             dirty.set()
         listeners.pop(session_id, None)
 
+    def hear(session_id):
+        with lock:
+            if session_id in listeners:
+                return
+            listeners[session_id] = None
+        threading.Thread(target=listen, args=(session_id,), daemon=True).start()
+
+    def arrive(session_id):
+        time.sleep(0.3)
+        for w in rex_json("session", "inspect", session_id, "--json", check=False).get("windows", []):
+            if w.get("window_id"):
+                threading.Thread(target=follow, args=(w["window_id"],), daemon=True).start()
+
+    def watch():
+        """A new Rex session has its first tab from the start, so no window_created event reports that tab."""
+        try:
+            proc = subprocess.Popen([REX, "events", "--json"], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            return
+        listeners[server] = proc
+        for line in proc.stdout:
+            if '"session_created"' not in line:
+                continue
+            try:
+                event = json.loads(line)
+                session_id = event["payload"]["session"]["session_id"] if event["type"] == "session_created" else None
+            except (ValueError, KeyError, TypeError):
+                session_id = None
+            if session_id:
+                hear(session_id)
+                threading.Thread(target=arrive, args=(session_id,), daemon=True).start()
+                dirty.set()
+        listeners.pop(server, None)
+
     def leading():
         """One list asks Rex and shares what it finds. The lists in the other tabs read that."""
         if DEMO or lead["fd"] is not None:
@@ -1470,10 +1509,12 @@ def cmd_ui(args):
                     usage["busy"] = time.time()
                 if usage["busy"] > (limits().get("fetched_at") or 0):
                     load_limits()
-            for sid in ({r["rex"]["session_id"] for r in rows or [] if r["rex"]} | ({home} if home else set())):
-                if sid not in listeners:
-                    listeners[sid] = None
-                    threading.Thread(target=listen, args=(sid,), daemon=True).start()
+            if not DEMO and server not in listeners:
+                listeners[server] = None
+                threading.Thread(target=watch, daemon=True).start()
+            for sid in ({r["rex"]["session_id"] for r in rows or [] if r["rex"]} | {w["session_id"] for w in LAST["windows"]}
+                        | ({home} if home else set())):
+                hear(sid)
             settle(tab)
             stop.wait(1)
 
