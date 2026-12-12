@@ -180,6 +180,7 @@ fi
 
 HISTORY=""
 if [ "${REX_AGENT_HISTORY:-1}" = "0" ]; then "$TARGET" history --off >/dev/null; fi
+if [ "${REX_AGENT_NEW_TAB:-1}" = "0" ]; then "$TARGET" new --off >/dev/null; fi
 if [ -d "$CLAUDE_HOME/projects" ] && [ ! -e "$CACHE/history-off" ]; then
   say "Copying your saved Claude Code sessions to ~/rex-sessions..."
   "$TARGET" history --sync || say "Some sessions were not copied. Run 'rex-agent doctor' to check."

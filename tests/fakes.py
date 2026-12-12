@@ -22,19 +22,22 @@ def view():
     windows = {}
     for p in world["panes"]:
         windows.setdefault(p["window"], []).append(p)
-    return {"session_id": "s1", "active_window_id": "w0", "windows": [
+    return {"session_id": "s1", "active_window_id": world.get("active", "w0"), "windows": [
         {"window_id": w, "label": "Window 1", "focused_block_id": ps[0]["block"], "layers": [{"kind": "tiled", "layout": {"block_id": ps[0]["block"], "rect": [0, 0, 1, 1]},
          "blocks": [{"block_id": p["block"], "label": p["label"], "creator_name": "com.superlogical.terminal"} for p in ps]}]}
         for w, ps in windows.items()]}
 
 def info(p):
-    return {"process": {"foreground": {"pid": p["pid"], "argv0": p["runs"], "cwd": p["dir"]}}, "title": {"title": p["title"]},
+    return {"process": {"foreground": {"pid": p["pid"], "name": p["runs"], "argv0": p["runs"], "cwd": p["dir"]}}, "title": {"title": p["title"]},
             "program_status": {"records": [{"state": p["state"], "kind": p.get("kind")}] if p["runs"] in ("claude", "codex") else []}}
 
 out = {}
 if args[0] == "events":
     lock.close()
     import time
+    if "-s" in args:
+        for event in world.get("events", []):
+            print(json.dumps({"type": "session_event", "payload": {"session_id": "s1", "event": event}}), flush=True)
     time.sleep(60)
 elif args[:2] == ["do", "-e"]:
     if "session.list" in args[2]:
@@ -61,6 +64,8 @@ elif args[:2] == ["api", "call"] and args[-2] == "session.new_split":
     old = next(p for p in world["panes"] if p["block"] == split["anchor_id"])
     world["panes"].append({"block": "b%%d" %% world["count"], "window": old["window"], "label": split["layout"]["block"]["label"], "pid": 1,
                            "runs": "python", "dir": home, "title": "", "state": "idle", "split": [split["direction"], split["side"], split["focus"]]})
+elif args[:2] == ["block", "call"]:
+    out = info(next(p for p in world["panes"] if p["block"] == after("-b"))).get(args[-1]) or {}
 elif args[:2] == ["block", "close"]:
     world["panes"] = [p for p in world["panes"] if p["block"] != args[-1]]
 elif args[0] == "capture":

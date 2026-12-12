@@ -48,6 +48,7 @@ let seen = 0
 let asked = 0
 let drawn = ''
 let timer: Timer | null = null
+let projects = ''
 let band = ''
 
 const clip = (text: string, width: number) => (text.length > width ? `${text.slice(0, Math.max(1, width - 1))}…` : text)
@@ -104,6 +105,22 @@ const toBoard = (rows: Row[], me: string | undefined, view: number, clock: strin
     marks: marksOf(r),
   })),
 })
+
+// The one project that a message names as a whole word, or none.
+const named = (text: string, known: string) => {
+  const words = new Set(
+    text
+      .toLowerCase()
+      .split(/[^a-z0-9._-]+/)
+      .map(word => word.replace(/^[._-]+|[._-]+$/g, '')),
+  )
+  const hits = known
+    .split('\n')
+    .map(line => line.split('\t')[0] ?? '')
+    .filter(name => name !== '' && words.has(name))
+
+  return hits.length === 1 ? (hits[0] ?? null) : null
+}
 
 async function pathOf($: EngineInterface, home: string) {
   return (await $.env.get('REX_AGENT_BIN')) || `${home}/.local/bin/rex-agent`
@@ -238,6 +255,35 @@ async function dockList($: EngineInterface) {
   }
 }
 
+// Only a session that a new tab started by itself hands its first message over. These are the projects it knows.
+async function loadProjects($: EngineInterface) {
+  const home = await $.env.get('HOME')
+
+  if (!home || !(await $.env.get('REX_AGENT_NEW'))) {
+    return
+  }
+
+  const { exitCode, stdout } = await $.process.run([await pathOf($, home), 'hand', '--list'], { timeoutMs: 30_000 })
+  projects = exitCode === 0 ? stdout : ''
+}
+
+// The first message of a session that a new tab started names one project: a session in that project's folder
+// takes the message, word for word with its pictures, and this session closes.
+async function hand($: EngineInterface, name: string) {
+  const home = await $.env.get('HOME')
+
+  if (!home) {
+    return
+  }
+
+  const { exitCode, stdout, stderr } = await $.process.run([await pathOf($, home), 'hand', name], { timeoutMs: 30_000 })
+
+  if (exitCode !== 0) {
+    $.ui.toast(clip((stderr || stdout).trim() || 'Could not hand the message over.', 120))
+    await dockList($)
+  }
+}
+
 // Before the first message the list shows in the session, so the list pane of this tab closes.
 // The command keeps a pane that another agent uses, or the only one; the list in the session then stays hidden.
 async function clearTab($: EngineInterface) {
@@ -274,6 +320,7 @@ export const register: Register = on => {
 
     await update($, isStarted, () => false)
     await update($, isBeside, () => false)
+    void loadProjects($).catch(() => undefined)
     await refresh($)
     timer = $.clock.every(EVERY_MS, () => void refresh($))
 
@@ -298,7 +345,8 @@ export const register: Register = on => {
       timer?.cancel()
       timer = null
       await update($, isStarted, () => true)
-      $.clock.after(1, () => void dockList($))
+      const project = named(e.text, projects)
+      $.clock.after(1, () => void (project ? hand($, project) : dockList($)))
     }
 
     return next(e)

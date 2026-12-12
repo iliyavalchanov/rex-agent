@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import base64
 import glob
 import hashlib
 import json
@@ -21,7 +22,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.24.1"
+VERSION = "1.25.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -58,6 +59,15 @@ START_LOCK = os.path.join(STATE_DIR, "start.lock")
 DOCK_LOCK = os.path.join(STATE_DIR, "dock.lock")
 BRIEFS = os.path.join(STATE_DIR, "briefs")
 BRIEF_AGE = 30 * 86400
+NEW_OFF = os.path.join(STATE_DIR, "new-tab-off")
+NEW_DIR = os.path.join(STATE_DIR, "new-tab-dir")
+NEW_AGENT = os.path.join(STATE_DIR, "new-tab-agent")
+HANDED = os.path.join(STATE_DIR, "handed")
+PROJECT_NAMES = os.path.join(STATE_DIR, "project-names.json")
+ROW = os.path.join(CLAUDE_HOME, "skills", NAME, "hooks", "register.tsx")
+SHELLS = ("zsh", "bash", "fish", "sh")
+TITLES = {"claude": "Claude Code", "codex": "Codex"}
+CODEX_PROFILE = "rex-agent"
 HISTORY = os.path.join(HOME, "rex-sessions")
 HISTORY_PROJECTS = os.path.join(HISTORY, "projects.noindex")
 HISTORY_DB = os.path.join(HISTORY, "index.db")
@@ -1660,6 +1670,278 @@ def pane_of(block):
     return here
 
 
+def general_folder():
+    try:
+        with open(NEW_DIR) as f:
+            folder = f.read().strip()
+    except OSError:
+        folder = ""
+    return folder if folder and os.path.isdir(folder) else HOME
+
+
+def new_agent():
+    """The agent that a new tab starts: the one the user chose, else Claude Code, else Codex."""
+    try:
+        with open(NEW_AGENT) as f:
+            chosen = f.read().strip()
+    except OSError:
+        chosen = ""
+    return next((a for a in (chosen,) + AGENTS if a in AGENTS and installed(a)), None)
+
+
+def new_session(session_id, window_id):
+    """A new tab that holds one idle shell becomes a clean agent session. Returns the pane where the command was typed."""
+    if os.path.exists(NEW_OFF) or not new_agent():
+        return None
+    deadline = time.time() + 3
+    while time.time() < deadline:
+        time.sleep(0.15)
+        view = rex_json("session", "inspect", session_id, "--json", check=False)
+        tab = next((w for w in view.get("windows") or [] if w.get("window_id") == window_id), None)
+        if tab is None or view.get("active_window_id") != window_id or not (tab.get("label") or "").startswith("Window "):
+            return None
+        blocks = [b for layer in tab.get("layers") or [] for b in layer.get("blocks") or []]
+        if len(blocks) != 1 or blocks[0].get("creator_name") != TERMINAL:
+            return None
+        pane = {"session_id": session_id, "block_id": blocks[0]["block_id"]}
+        runs = (block_call(pane, "process").get("foreground") or {}).get("name")
+        if runs and runs not in SHELLS:
+            return None
+        screen = rex("capture", "-s", session_id, "-b", pane["block_id"], check=False).splitlines() if runs else []
+        if any(line.strip() and not line.startswith("Last login") for line in screen):
+            rex("send", "-s", session_id, "-b", pane["block_id"], " %s new" % (NAME if shutil.which(NAME) else shlex.quote(SELF)))
+            press(pane, "enter")
+            return pane
+    return None
+
+
+def cmd_new(args):
+    if args.on or args.off or args.dir or args.agent:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        if args.dir:
+            folder = os.path.abspath(os.path.expanduser(args.dir))
+            if not os.path.isdir(folder):
+                die("%s is not a folder." % folder, 2)
+            with open(NEW_DIR, "w") as f:
+                f.write(folder + "\n")
+        if args.agent:
+            if not installed(args.agent):
+                die("%s is not installed on this Mac." % TITLES[args.agent], 2)
+            with open(NEW_AGENT, "w") as f:
+                f.write(args.agent + "\n")
+        if args.off:
+            with open(NEW_OFF, "w"):
+                pass
+        elif args.on and os.path.exists(NEW_OFF):
+            os.remove(NEW_OFF)
+        agent = new_agent()
+        if os.path.exists(NEW_OFF):
+            print("A new tab stays a shell. `rex-agent new --on` makes it start %s." % TITLES.get(agent, "an agent"))
+        elif agent:
+            print("A new tab starts %s in %s. `rex-agent new --off` turns that off." % (TITLES[agent], tilde(general_folder())))
+        else:
+            print("A new tab stays a shell, because Claude Code and Codex are not installed.")
+        return
+    agent = new_agent()
+    if not agent:
+        die("This needs Claude Code or Codex. Install one and log in once.", 2)
+    folder = general_folder()
+    os.chdir(folder)
+    os.environ["REX_AGENT_NEW"] = "1"
+    rows, _ = collect(with_detail=True)
+    if agent == "codex":
+        known = projects(rows)
+        handing = "" if not known else """
+
+## Where the work belongs
+
+Decide this before you start on the first message. If it names one of the projects below, or its work is clearly on the files of one of them, run `rex-agent hand NAME` as your only action. A Codex session in the folder of that project then takes the message, word for word, and this session closes. If the message is about the other sessions, about no project or about more than one project, or you are not sure, do the work here.
+
+%s""" % "\n".join("- %s: %s" % (name, tilde(known[name])) for name in sorted(known))
+        command = ["codex", "--profile", codex_profile(brief_text(FROM_TAB, rows=rows) + handing)]
+    else:
+        command = ["claude", "--append-system-prompt-file", brief(FROM_TAB, rows=rows)]
+    os.execv(shutil.which(agent) or os.path.join(HOME, ".local", "bin", agent), command)
+
+
+def codex_profile(text):
+    """Codex takes extra instructions from a profile file. The general folder is the user's own, so no AGENTS.override.md goes there."""
+    os.makedirs(CODEX_HOME, exist_ok=True)
+    path = os.path.join(CODEX_HOME, "%s.config.toml" % CODEX_PROFILE)
+    safe = json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("developer_instructions = %s\n" % safe)
+    return CODEX_PROFILE
+
+
+def repository(cwd):
+    common = git("-C", cwd, "rev-parse", "--git-common-dir")
+    common = os.path.normpath(os.path.join(cwd, common)) if common else ""
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else None
+
+
+def projects(rows):
+    """The repositories that a session can be handed to: of the open sessions, then the most used ones of the history."""
+    used = [r["cwd"] for r in rows if r["cwd"]]
+    if os.path.exists(HISTORY_DB):
+        try:
+            db = sqlite3.connect("file:%s?mode=ro" % quote(HISTORY_DB), uri=True, timeout=5)
+            try:
+                used += [cwd for cwd, in db.execute("SELECT cwd FROM session WHERE cwd != '' GROUP BY cwd ORDER BY count(*) DESC LIMIT 60")]
+            finally:
+                db.close()
+        except sqlite3.Error:
+            pass
+    out, apart = {}, {os.path.realpath(HOME), os.path.realpath(general_folder())}
+    temp = (os.path.realpath(tempfile.gettempdir()) + os.sep, os.path.realpath("/tmp") + os.sep)
+    for cwd in used:
+        if not os.path.isdir(cwd):
+            continue
+        folder = repository(cwd)
+        if folder and os.path.realpath(folder) not in apart and not os.path.realpath(folder).startswith(temp):
+            out.setdefault(os.path.basename(folder).lower(), folder)
+    out.update({name: folder for name, folder in load(PROJECT_NAMES, {}).items() if os.path.isdir(folder)})
+    return out
+
+
+def last_prompt(session_id):
+    """The user's last message in a session, word for word, and its pictures as files."""
+    path = transcript(session_id) if session_id else None
+    found = None
+    if path:
+        with open(path, errors="replace") as f:
+            for line in f:
+                if '"type":"user"' not in line and '"type": "user"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                content = (d.get("message") or {}).get("content")
+                if d.get("type") != "user" or d.get("isMeta") or d.get("isSidechain") or d.get("isCompactSummary"):
+                    continue
+                parts = [{"type": "text", "text": content}] if isinstance(content, str) else content if isinstance(content, list) else []
+                if any(not isinstance(b, dict) or b.get("type") == "tool_result" for b in parts):
+                    continue
+                text = "\n".join(b.get("text") or "" for b in parts if b.get("type") == "text").strip()
+                if text and not text.startswith(("<", "[Request interrupted")):
+                    found = (text, [b for b in parts if b.get("type") == "image"], d.get("imagePasteIds") or [])
+    if not found:
+        return None, []
+    text, images, ids = found
+    pictures = []
+    for n, image in enumerate(images):
+        source = image.get("source") or {}
+        if source.get("type") != "base64":
+            continue
+        number = ids[n] if len(ids) == len(images) else n + 1
+        name = keep_picture(session_id, number, source.get("media_type"), source.get("data"))
+        if name:
+            pictures.append((number, name))
+    return text, pictures
+
+
+def keep_picture(session_id, number, kind, data):
+    os.makedirs(HANDED, exist_ok=True)
+    name = os.path.join(HANDED, "%s-%s.%s" % (session_id[:8], number, (kind or "image/png").split("/")[-1]))
+    try:
+        with open(name, "wb") as f:
+            f.write(base64.b64decode(data or ""))
+    except (OSError, ValueError):
+        return None
+    return name
+
+
+def codex_prompt(row):
+    """The user's last message in a Codex session, word for word, and its pictures as files. Codex puts each picture between
+    two marks in the text, and the first mark holds its number."""
+    session_id, path = codex_thread(row)[:2]
+    found = None
+    if path:
+        try:
+            with open(path, errors="replace") as f:
+                for line in f:
+                    if '"input_text"' not in line:
+                        continue
+                    try:
+                        payload = json.loads(line)["payload"]
+                        parts = payload["content"] if payload.get("role") == "user" else []
+                        words, images, number = [], [], None
+                        for part in parts:
+                            text = part.get("text") or ""
+                            if part.get("type") == "input_image":
+                                images.append((number or len(images) + 1, part.get("image_url") or ""))
+                            elif text.startswith("<image name="):
+                                number = (re.findall(r"\[Image #(\d+)\]", text) or [None])[0]
+                            elif text.strip() != "</image>":
+                                words.append(text)
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        continue
+                    text = "\n".join(words).strip()
+                    if text and not text.startswith(("<", "# AGENTS.md")):
+                        found = (text, images)
+        except OSError:
+            pass
+    if not found:
+        return None, []
+    pictures = []
+    for number, url in found[1]:
+        data = re.match(r"data:([^;,]+);base64,(.*)", url, re.S)
+        name = keep_picture(session_id, number, data.group(1), data.group(2)) if data else None
+        if name:
+            pictures.append((number, name))
+    return found[0], pictures
+
+
+def cmd_hand(args):
+    rows, _ = collect()
+    known = projects(rows)
+    if args.list:
+        for name in sorted(known):
+            print("%s\t%s" % (name, tilde(known[name])))
+        return
+    if not args.project:
+        die("Name the project, or its folder. `rex-agent hand --list` prints the projects.", 2)
+    folder = known.get(args.project.lower())
+    if not folder and os.path.isdir(os.path.expanduser(args.project)):
+        folder = os.path.abspath(os.path.expanduser(args.project))
+    if not folder:
+        die("No project %s. Name its folder, or one of: %s." % (args.project, ", ".join(sorted(known)) or "none"), 2)
+    if args.name:
+        name = args.name.strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name):
+            die("A name holds letters, digits, dots, hyphens and underscores only.", 2)
+        os.makedirs(STATE_DIR, exist_ok=True)
+        save(PROJECT_NAMES, dict(load(PROJECT_NAMES, {}), **{name: folder}))
+        print("%s is %s now." % (name, tilde(folder)))
+        return
+    me = next((r for r in rows if r["me"] and r["rex"]), None)
+    if me is None:
+        die("Only an agent session in a Rex pane can hand its message over.", 2)
+    if os.path.realpath(folder) == os.path.realpath(me["cwd"]):
+        die("This session is in %s already. Do the work here." % tilde(folder), 2)
+    for _ in range(15):
+        text, pictures = codex_prompt(me) if me["agent"] == "codex" else last_prompt(me["session_id"])
+        if text:
+            break
+        time.sleep(0.2)
+    if not text:
+        die("This session holds no message to hand over.", 2)
+    prompt = text + "".join("\n[Image #%s] is the file %s" % one for one in pictures)
+    with locked(START_LOCK):
+        block = launch({"agent": me["agent"], "dir": folder, "beside": me["rex"]["block_id"], "prompt": prompt}, rows)
+        save(STARTED, load(STARTED, []) + [{"block": block, "at": time.time()}])
+    rex("focus", "-s", me["rex"]["session_id"], block, check=False)
+    print("Handed over to a new session in %s. This session closes now." % tilde(folder), flush=True)
+    try:
+        with open(CLOSING, "w"):
+            pass
+    except OSError:
+        pass
+    rex("block", "close", "-s", me["rex"]["session_id"], me["rex"]["block_id"], check=False)
+
+
 def cmd_dock(args):
     if args.tab:
         made = dock({pane_of(args.tab)["window_id"]})
@@ -1833,13 +2115,21 @@ def cmd_ui(args):
             timer.daemon = True
             timer.start()
 
-    def follow(window_id):
+    def follow(session_id, window_id):
         folder = os.path.join(tempfile.gettempdir(), "sessions-bar")
         try:
             os.makedirs(folder, exist_ok=True)
             os.close(os.open(os.path.join(folder, window_id.replace(":", "_")), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
         except OSError:
             return
+        try:
+            pane = new_session(session_id, window_id)
+            if pane and new_agent() == "claude" and os.path.isfile(ROW):
+                time.sleep(6)
+                if (block_call(pane, "process").get("foreground") or {}).get("argv0") == "claude":
+                    return
+        except Exception:
+            pass
         for _ in range(10):
             try:
                 if dock({window_id}) is not None:
@@ -1888,7 +2178,7 @@ def cmd_ui(args):
                 kind, window_id = tab_event(line)
                 if kind == "window_created":
                     tab["open"].add(window_id)
-                    threading.Thread(target=follow, args=(window_id,), daemon=True).start()
+                    threading.Thread(target=follow, args=(session_id, window_id), daemon=True).start()
                 elif kind == "active_window_changed":
                     tab.update(shown=window_id, before=tab["shown"], since=time.time())
                 elif kind == "window_closed":
@@ -1916,7 +2206,7 @@ def cmd_ui(args):
         time.sleep(0.3)
         for w in rex_json("session", "inspect", session_id, "--json", check=False).get("windows", []):
             if w.get("window_id"):
-                threading.Thread(target=follow, args=(w["window_id"],), daemon=True).start()
+                threading.Thread(target=follow, args=(session_id, w["window_id"]), daemon=True).start()
 
     def watch():
         """A new Rex session has its first tab from the start, so no window_created event reports that tab."""
@@ -2597,6 +2887,7 @@ QUEUE_AGE = 86400
 STARTING = 90
 INDEX_MOST = 1000
 FROM_LIST = "They wrote their first message to you in the list that shows all of them, and it opened this session in a new tab."
+FROM_TAB = "This session opened by itself in a new tab, in the user's general folder, and the user writes to you there."
 FROM_REX = """They typed `rex` in a terminal, and it opened this session in ~/rex-sessions. That folder keeps a copy of every Claude Code session, and INDEX.md in it lists them all. The index is below, so you know what the user worked on and where. A line that ends with "codex" is a Codex session: `codex resume ID` opens it again, and its transcript is the file in ~/.codex/sessions whose name ends with the ID. `rex-agent history` does not hold these. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project."""
 BRIEF = """# Your place among the user's other agents
 
@@ -2843,10 +3134,15 @@ def earlier(rows, every=False):
     return "\n\n## %s: date, ID, folder, title\n\n%s" % (title, "\n".join(lines)) if lines else ""
 
 
-def brief(opened=FROM_LIST, every=False):
+def brief_text(opened=FROM_LIST, every=False, rows=None):
+    if rows is None:
+        rows, _ = collect(with_detail=True)
+    return "%s\n\n%s%s\n" % (BRIEF % (opened, MAX_SESSIONS, time.strftime("%d %b %Y %H:%M")), board(rows), earlier(rows, every))
+
+
+def brief(opened=FROM_LIST, every=False, rows=None):
     """Write what a new session must know of the others. A file, because the arguments of a process are open to every user of the Mac."""
-    rows, _ = collect(with_detail=True)
-    text = "%s\n\n%s%s\n" % (BRIEF % (opened, MAX_SESSIONS, time.strftime("%d %b %Y %H:%M")), board(rows), earlier(rows, every))
+    text = brief_text(opened, every, rows)
     os.makedirs(BRIEFS, mode=0o700, exist_ok=True)
     for old in os.scandir(BRIEFS):
         if time.time() - old.stat().st_mtime > BRIEF_AGE:
@@ -3542,6 +3838,17 @@ def main():
     start.add_argument("--beside", metavar="SESSION", help="open a pane next to this session, not a tab")
     start.add_argument("--batch", metavar="JSON", help="start many: a JSON list of objects with dir, name and prompt, or - for stdin")
     start.set_defaults(func=cmd_start)
+    new = sub.add_parser("new", help="start a clean agent session in this pane, in your general folder; a new tab does this by itself")
+    new.add_argument("--on", action="store_true", help="let every new tab start a session")
+    new.add_argument("--off", action="store_true", help="let a new tab stay a shell")
+    new.add_argument("--dir", metavar="FOLDER", help="set your general folder; your home folder when not set")
+    new.add_argument("--agent", choices=AGENTS, help="set the agent of a new tab; claude when both are installed and this is not set")
+    new.set_defaults(func=cmd_new)
+    hand = sub.add_parser("hand", help="give this session's last message to a new session in a project's folder, and close this session")
+    hand.add_argument("project", nargs="?", help="the name of the project, or its folder")
+    hand.add_argument("--list", action="store_true", help="print the projects and their folders")
+    hand.add_argument("--name", help="give the project one more name, and hand nothing over")
+    hand.set_defaults(func=cmd_hand)
     queue = sub.add_parser("queue", help="print the sessions that wait for a place")
     queue.add_argument("--clear", action="store_true", help="empty the queue")
     queue.set_defaults(func=cmd_queue)
