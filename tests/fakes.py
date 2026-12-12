@@ -23,7 +23,7 @@ def view():
     for p in world["panes"]:
         windows.setdefault(p["window"], []).append(p)
     return {"session_id": "s1", "active_window_id": "w0", "windows": [
-        {"window_id": w, "label": "Window 1", "focused_block_id": ps[0]["block"], "layers": [{"kind": "tiled", "layout": {"block_id": ps[0]["block"]},
+        {"window_id": w, "label": "Window 1", "focused_block_id": ps[0]["block"], "layers": [{"kind": "tiled", "layout": {"block_id": ps[0]["block"], "rect": [0, 0, 1, 1]},
          "blocks": [{"block_id": p["block"], "label": p["label"], "creator_name": "com.superlogical.terminal"} for p in ps]}]}
         for w, ps in windows.items()]}
 
@@ -54,6 +54,12 @@ elif args[:2] == ["window", "new"] or args[0] == "split":
     world["panes"].append({"block": "b%%d" %% n, "window": old["window"] if old else "w%%d" %% n, "label": "shell", "pid": 900000 + n,
                            "runs": "codex" if command[0] == "codex" else world["new_runs"], "dir": after("--cwd"), "title": title, "state": "working", "command": command})
     out = {"block_ids": ([old["block"]] if old else []) + ["b%%d" %% n]}
+elif args[:2] == ["api", "call"] and args[-2] == "session.new_split":
+    split = json.loads(args[-1])
+    world["count"] += 1
+    old = next(p for p in world["panes"] if p["block"] == split["anchor_id"])
+    world["panes"].append({"block": "b%%d" %% world["count"], "window": old["window"], "label": split["layout"]["block"]["label"], "pid": 1,
+                           "runs": "python", "dir": home, "title": "", "state": "idle", "split": [split["direction"], split["side"], split["focus"]]})
 elif args[:2] == ["block", "close"]:
     world["panes"] = [p for p in world["panes"] if p["block"] != args[-1]]
 elif args[0] == "capture":

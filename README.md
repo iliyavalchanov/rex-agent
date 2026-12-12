@@ -27,7 +27,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 ![The Rex window with the sessions list above the top-right pane](site/assets/screenshot.png)
 
 - **The list, in every tab.** A compact pane sits above your top-right pane. It has one line per session, grouped by state, and it updates when a session changes state. A new tab gets its own list, and so does a new Rex session. Close the list in a tab, and that tab stays without it.
-- **Your agents inside Claude Code.** Every Claude Code session shows one row above its prompt: the other agents, each with its state mark and its age. The row updates by itself, and idle agents fold into a count. Press Ctrl+X Tab and then a digit to go to an agent. In the fullscreen view of Claude Code a click does the same.
+- **Your agents inside Claude Code.** A new Claude Code session shows the list above its prompt until you send the first message, and the list pane of that tab closes for that time. Press Down at the empty prompt to choose an agent, then Enter to go to it, `i` to make it idle, `g` to change the project view, Esc to leave. A digit at the empty prompt goes to that line. In the fullscreen view of Claude Code a click does the same. When you send the first message, the list moves back to its pane on the right.
 - **A chat that runs your agents.** Press `/` or Cmd+Shift+J and tell the list what you want: "start three sessions in the api repo, one per failing test", "tell the calendar one that staging is fixed", "close everything that is done". It knows what each session does. It starts sessions in new tabs, instructs them, reads them, answers their prompts and closes them. The input grows while you write. A question or an error from the chat shows in one line at the bottom of the list, and `rex-agent chat --log` prints every answer.
 - **A memory of every session.** Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each one in `~/rex-sessions`, with an index, on your Mac only. Ask the chat "what did we decide about the pricing page?" or "continue the calendar work from October". It finds the session, reads it and opens it again, also when Claude Code deleted it.
 - **At most 25 sessions at once.** Every open session counts, also the ones you started by hand. Ask for 30, and the rest wait in a queue. Each one starts when a session closes.
@@ -71,8 +71,8 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | `rex-agent` | Open the list in the pane you are in. `rex-agent ui` and `rex ui` do the same. |
 | `rex-agent \| cat` | Print every session as a table: state, age, tab, pane and topic. |
 | `rex-agent --json --detail` | The same sessions as JSON, with the last prompt and the end of the last reply. |
-| `rex-agent dock` | Add the list to every tab that has none. |
-| `rex-agent undock` | Close the list in every tab. |
+| `rex-agent dock` | Add the list to every tab that has none. With `--tab BLOCK`, only to the tab that holds that pane. |
+| `rex-agent undock` | Close the list in every tab. With `--tab BLOCK`, only in the tab that holds that pane, and only when no other agent is in that tab and another list stays open. |
 | `rex-agent go NAME` | Switch Rex to a session. |
 | `rex-agent show NAME` | Print the end of a session's screen. |
 | `rex-agent tell NAME "text"` | Type text into a session's prompt and press Enter. |
@@ -106,7 +106,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | `~/.local/bin/sessions` | A second name for the command. The installer leaves a `sessions` of yours alone. |
 | `~/.local/bin/rex` | A small wrapper that adds `rex ui` and passes every other command to Rex. The installer leaves a `rex` of yours alone. |
 | `~/.config/rex/init.lua` | One line at the end. It loads `rex/rex-agent.lua`, which defines the picker, the jump and the Cmd+J key. |
-| `~/.claude/skills/rex-agent` | The skill, and the files that draw the row of agents above the prompt of Claude Code. |
+| `~/.claude/skills/rex-agent` | The skill, and the files that draw the list of agents above the prompt of Claude Code. |
 | `~/.claude/settings.json` | One hook after Bash commands. It notes each commit that a session makes, for the ship mark. |
 | `~/rex-sessions` | A copy of your Claude Code sessions, `INDEX.md` and the search index. Only your user account can read the folder. |
 | `~/.cache/rex-agent` | A small file with the target of the last jump, one small file per commit that waits to ship, the state that the open lists share, the queue, and the log of the chat. |
@@ -119,7 +119,7 @@ The installer keeps a copy of your `init.lua` and of your `settings.json` next t
 - **Another key for the chat.** Put `REX_AGENT_CHAT_KEY = "cmd+shift+k"` in your `init.lua`, above the rex-agent line. Use `false` for no key.
 - **No `rex ui`.** Run the installer with `REX_AGENT_WRAPPER=0`. `rex-agent ui` still opens the list. An update keeps this choice and the choices below. The value `1` turns a part on again.
 - **No skill.** Run the installer with `REX_AGENT_SKILL=0`.
-- **No row in Claude Code.** Run the installer with `REX_AGENT_ROW=0`.
+- **No list inside Claude Code.** Run the installer with `REX_AGENT_ROW=0`. The list pane then stays in every tab.
 - **No ship mark.** Run the installer with `REX_AGENT_HOOK=0`. `rex-agent hook --remove` takes the hook out later and `rex-agent hook --install` puts it back.
 - **No history.** Run the installer with `REX_AGENT_HISTORY=0`, or run `rex-agent history --off`. The copies that exist stay until you delete `~/rex-sessions`.
 - **No limits.** Run the installer with `REX_AGENT_LIMITS=0`, or run `rex-agent limits --off`.

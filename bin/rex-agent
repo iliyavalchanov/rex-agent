@@ -53,6 +53,7 @@ QUEUE = os.path.join(STATE_DIR, "queue.json")
 STARTED = os.path.join(STATE_DIR, "started.json")
 NAMES = os.path.join(STATE_DIR, "names.json")
 START_LOCK = os.path.join(STATE_DIR, "start.lock")
+DOCK_LOCK = os.path.join(STATE_DIR, "dock.lock")
 CHAT_LOG = os.path.join(STATE_DIR, "chat.jsonl")
 CHAT_STATE = os.path.join(STATE_DIR, "chat.json")
 CHAT_RUN = os.path.join(STATE_DIR, "chat-run.json")
@@ -1504,6 +1505,11 @@ def window_cells(sessions=None):
 
 
 def dock(only=None):
+    with locked(DOCK_LOCK):
+        return dock_now(only)
+
+
+def dock_now(only):
     rows, _ = collect()
     windows, everything = list(LAST["windows"]), list(LAST["panes"])
     cells = window_cells({w["session_id"] for w in windows if w["window_id"] in only} if only else None)
@@ -1535,7 +1541,19 @@ def dock(only=None):
     return made
 
 
+def pane_of(block):
+    panes()
+    here = next((p for p in LAST["panes"] if p["block_id"] == block), None)
+    if here is None:
+        die("No pane %s." % block, 2)
+    return here
+
+
 def cmd_dock(args):
+    if args.tab:
+        made = dock({pane_of(args.tab)["window_id"]})
+        print("Added the sessions list to this tab." if made else "This tab already has the sessions list.")
+        return
     made = dock()
     if made:
         print("Added the sessions list to %d tab%s." % (made, "" if made == 1 else "s"))
@@ -1544,8 +1562,22 @@ def cmd_dock(args):
 
 
 def cmd_undock(args):
-    panes()
-    bars = [p for p in LAST["panes"] if p["pane_label"] in BAR_LABELS]
+    if args.tab:
+        rows, _ = collect()
+        here = next((p for p in LAST["panes"] if p["block_id"] == args.tab), None)
+        if here is None:
+            die("No pane %s." % args.tab, 2)
+        if any(r["rex"] and r["rex"]["window_id"] == here["window_id"] and r["rex"]["block_id"] != args.tab for r in rows):
+            print("Kept the sessions list, because another agent is in this tab.")
+            return
+        every = [p for p in LAST["panes"] if p["pane_label"] in BAR_LABELS]
+        bars = [p for p in every if p["window_id"] == here["window_id"]]
+        if bars and len(bars) == len(every):
+            print("Kept the sessions list, because it is the only one that is open.")
+            return
+    else:
+        panes()
+        bars = [p for p in LAST["panes"] if p["pane_label"] in BAR_LABELS]
     for p in bars:
         rex("block", "close", "-s", p["session_id"], p["block_id"], check=False)
     print("Closed %d sessions list%s." % (len(bars), "" if len(bars) == 1 else "s"))
@@ -3495,8 +3527,12 @@ def main():
     ui = sub.add_parser("ui", help="live list of sessions; click a line to go to that session; the same as no command")
     ui.add_argument("--docked", action="store_true", help=argparse.SUPPRESS)
     ui.set_defaults(func=cmd_ui)
-    sub.add_parser("dock", help="put the compact sessions list in every tab").set_defaults(func=cmd_dock)
-    sub.add_parser("undock", help="close the sessions list in every tab").set_defaults(func=cmd_undock)
+    put = sub.add_parser("dock", help="put the compact sessions list in every tab")
+    put.add_argument("--tab", metavar="BLOCK", help="only in the tab that holds this pane")
+    put.set_defaults(func=cmd_dock)
+    take = sub.add_parser("undock", help="close the sessions list in every tab")
+    take.add_argument("--tab", metavar="BLOCK", help="only in the tab that holds this pane, and only when no other agent is in that tab")
+    take.set_defaults(func=cmd_undock)
     past = sub.add_parser("history", help="search and reopen every saved session, also the ones that Claude Code deleted")
     past.add_argument("text", nargs="*", help="the words to search; with --show, only the messages that hold them; with --resume, the next prompt")
     past.add_argument("-n", "--number", type=int, help="how many sessions or messages to print")

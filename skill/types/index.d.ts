@@ -2,17 +2,20 @@ export type Agent = {
   id: string
   block: string | null
   label: string
+  project: string
   state: string
   kind: string | null
   age: string
+  agent: string
   isShip: boolean
+  isMe: boolean
   marks: string
 }
 
-export type Board = { agents: Agent[] }
+export type Board = { agents: Agent[]; view: number; clock: string }
 
 declare module 'claude-code' {
   interface PluginState {
-    'rex-agent': { board: Board | null; isIdleOpen: boolean }
+    'rex-agent': { board: Board | null; isStarted: boolean; isBeside: boolean; picked: string | null }
   }
 }

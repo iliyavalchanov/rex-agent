@@ -263,6 +263,53 @@ class Ceiling(World):
         self.assertEqual([p["title"] for p in self.claudes()], ["a", "a-2"])
 
 
+class Tab(World):
+    def lists(self, window):
+        return [p for p in self.get()["panes"] if p["window"] == window and p["label"] == "rex-agent"]
+
+    def test_dock_puts_the_list_in_one_tab_only(self):
+        self.world(2)
+        self.assertIn("Added the sessions list to this tab.", self.run_agent("dock", "--tab", "b1"))
+        self.assertEqual([p["split"] for p in self.lists("w1")], [["horizontal", "after", False]])
+        self.assertEqual(self.lists("w2"), [])
+        self.assertIn("already has", self.run_agent("dock", "--tab", "b1"))
+        self.assertEqual(len(self.lists("w1")), 1)
+
+    def test_two_at_the_same_time_make_one_list(self):
+        self.world(1)
+        both = [self.spawn("dock", "--tab", "b1") for _ in range(2)]
+        for proc in both:
+            proc.communicate(timeout=60)
+        self.assertEqual(len(self.lists("w1")), 1)
+
+    def test_undock_closes_the_list_of_one_tab(self):
+        self.world(2)
+        self.run_agent("dock")
+        self.assertIn("Closed 1 sessions list.", self.run_agent("undock", "--tab", "b1"))
+        self.assertEqual(self.lists("w1"), [])
+        self.assertEqual(len(self.lists("w2")), 1)
+
+    def test_undock_keeps_the_list_that_another_agent_uses(self):
+        self.world(1)
+        self.run_agent("start", "--beside", "topic 1.", "go")
+        self.run_agent("dock")
+        self.assertIn("Kept the sessions list", self.run_agent("undock", "--tab", "b1"))
+        self.assertEqual(len(self.lists("w1")), 1)
+
+    def test_undock_keeps_the_only_list(self):
+        self.world(1)
+        world = self.get()
+        world["panes"] = [p for p in world["panes"] if p["block"] != "b0"]
+        self.put(world)
+        self.run_agent("dock", "--tab", "b1")
+        self.assertIn("Kept the sessions list, because it is the only one", self.run_agent("undock", "--tab", "b1"))
+        self.assertEqual(len(self.lists("w1")), 1)
+
+    def test_a_pane_that_is_gone(self):
+        self.assertIn("No pane b9.", self.run_agent("dock", "--tab", "b9", code=2))
+        self.assertIn("No pane b9.", self.run_agent("undock", "--tab", "b9", code=2))
+
+
 class Chat(World):
     def test_reply_log_and_conversation(self):
         self.world(1)
