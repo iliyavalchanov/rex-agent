@@ -6,7 +6,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fakes import World
+from fakes import AGENT, World, in_terminal
 
 ONE, TWO = "aaaa1111-0000", "bbbb2222-0000"
 
@@ -45,6 +45,37 @@ class History(World):
         self.assertEqual(os.stat(os.path.join(self.home, "rex-sessions")).st_mode & 0o777, 0o700)
         with open(os.path.join(self.home, "rex-sessions", "INDEX.md"), encoding="utf-8") as f:
             self.assertIn("(projects.noindex/-p/%s.jsonl)" % ONE, f.read())
+
+    def home_session(self):
+        tool = os.path.join(self.home, "tools", "claude")
+        self.write(tool, '#!/bin/sh\npwd > "$HOME/opened"\nprintf "%s\\n" "$@" >> "$HOME/opened"\ncat "$2" > "$HOME/brief"\n')
+        code, out = in_terminal([sys.executable, AGENT, "home"], env=self.env, cwd=self.home)
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.home, "opened")) as f:
+            opened = f.read().splitlines()
+        with open(os.path.join(self.home, "brief"), encoding="utf-8") as f:
+            return opened, f.read()
+
+    def test_home_knows_every_session(self):
+        self.world(2)
+        opened, brief = self.home_session()
+        self.assertEqual(opened[:2], [os.path.join(self.home, "rex-sessions"), "--append-system-prompt-file"])
+        self.assertEqual(len(opened), 3)
+        self.assertIn("2 of 25", brief)
+        self.assertIn("topic 2.", brief)
+        self.assertIn("the newest 2 of 2", brief)
+        self.assertIn("| aaaa1111 | ~ | Calendar repair", brief)
+        self.assertIn("| bbbb2222 | ~ | Цена за Айнхел", brief)
+        self.assertIn("They typed `rex`", brief)
+        self.assertEqual(len(self.claudes()), 2)
+
+    def test_home_works_without_history(self):
+        self.run_agent("history", "--off")
+        _, brief = self.home_session()
+        self.assertNotIn("Index of the saved sessions", brief)
+
+    def test_home_needs_a_terminal(self):
+        self.assertIn("needs a terminal", self.run_agent("home", code=2))
 
     def test_search(self):
         self.assertIn("bbbb2222", self.run_agent("history", "айнхел"))

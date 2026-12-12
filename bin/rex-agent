@@ -2483,9 +2483,12 @@ MAX_SESSIONS = 25
 MAX_QUEUE = 50
 QUEUE_AGE = 86400
 STARTING = 90
+INDEX_MOST = 1000
+FROM_LIST = "They wrote their first message to you in the list that shows all of them, and it opened this session in a new tab."
+FROM_REX = """They typed `rex` in a terminal, and it opened this session in ~/rex-sessions. That folder keeps a copy of every Claude Code session, and INDEX.md in it lists them all. The index is below, so you know what the user worked on and where. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project."""
 BRIEF = """# Your place among the user's other agents
 
-The user runs several agents at once in the Rex terminal, Claude Code and Codex, each in its own pane. They wrote their first message to you in the list that shows all of them, and it opened this session in a new tab. You are a normal, full Claude Code session: do the work yourself with all your tools. What you have on top of that is the state of the other sessions below, and the `rex-agent` command to read them and act on them.
+The user runs several agents at once in the Rex terminal, Claude Code and Codex, each in its own pane. %s You are a normal, full Claude Code session: do the work yourself with all your tools. What you have on top of that is the state of the other sessions below, and the `rex-agent` command to read them and act on them.
 
 The message can be about the other sessions, about earlier work, or about something new. Use what is below when it helps, and leave it aside when it does not.
 
@@ -2707,27 +2710,28 @@ def board(rows):
     return "## Open sessions, %d of %d, %d in the queue\n\n%s" % (len(rows), MAX_SESSIONS, len(waiting()), "\n".join(lines) or "none")
 
 
-def earlier(rows, most=20):
-    """The last saved sessions that are not open now."""
+def earlier(rows, every=False):
+    """The last saved sessions that are not open now, or the index of every saved session."""
     if not os.path.exists(HISTORY_DB):
         return ""
-    there = {r["claude_session_id"] for r in rows}
+    there = set() if every else {r["claude_session_id"] for r in rows}
     try:
         db = history_db()
         try:
-            found = [s for s in sessions_of(db) if s["id"] not in there][:most]
+            found = [s for s in sessions_of(db) if s["id"] not in there]
         finally:
             db.close()
     except (sqlite3.Error, OSError):
         return ""
-    lines = ["- %s | %s | %s | %s" % (moment(s["last"]), s["id"][:8], tilde(s["cwd"]), clip(s["title"], 100)) for s in found]
-    return "\n\n## Last closed sessions: date, ID, folder, title\n\n%s" % "\n".join(lines) if lines else ""
+    lines = ["- %s | %s | %s | %s" % (moment(s["last"]), s["id"][:8], tilde(s["cwd"]), clip(s["title"], 100)) for s in found[:INDEX_MOST if every else 20]]
+    title = "Index of the saved sessions, the newest %d of %d" % (len(lines), len(found)) if every else "Last closed sessions"
+    return "\n\n## %s: date, ID, folder, title\n\n%s" % (title, "\n".join(lines)) if lines else ""
 
 
-def brief():
+def brief(opened=FROM_LIST, every=False):
     """Write what a new session must know of the others. A file, because the arguments of a process are open to every user of the Mac."""
     rows, _ = collect(with_detail=True)
-    text = "%s\n\n%s%s\n" % (BRIEF % (MAX_SESSIONS, time.strftime("%d %b %Y %H:%M")), board(rows), earlier(rows))
+    text = "%s\n\n%s%s\n" % (BRIEF % (opened, MAX_SESSIONS, time.strftime("%d %b %Y %H:%M")), board(rows), earlier(rows, every))
     os.makedirs(BRIEFS, mode=0o700, exist_ok=True)
     for old in os.scandir(BRIEFS):
         if time.time() - old.stat().st_mtime > BRIEF_AGE:
@@ -2791,6 +2795,23 @@ def cmd_ask(args):
     note = focus_pane(pane, home) if pane else "The new tab closed."
     if note:
         print(note)
+
+
+def cmd_home(args):
+    if not installed("claude"):
+        die("This needs Claude Code. Install it and log in once. The list works without it.")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        die("`rex-agent home` needs a terminal.", 2)
+    os.makedirs(HISTORY, mode=0o700, exist_ok=True)
+    if os.path.isdir(PROJECTS) and not os.path.exists(HISTORY_OFF):
+        try:
+            sync_history()
+        except (OSError, sqlite3.Error) as e:
+            print("The newest sessions are not in the index: %s" % e, file=sys.stderr)
+    path = brief(FROM_REX, every=True)
+    os.chdir(HISTORY)
+    claude = shutil.which("claude") or os.path.join(HOME, ".local", "bin", "claude")
+    os.execv(claude, ["claude", "--append-system-prompt-file", path])
 
 
 def wrap_draft(text, width):
@@ -3412,6 +3433,7 @@ def main():
     ask.add_argument("--dir", help="the folder; the current one when omitted")
     ask.add_argument("--focus", metavar="BLOCK", help=argparse.SUPPRESS)
     ask.set_defaults(func=cmd_ask)
+    sub.add_parser("home", help="open a Claude Code session here that knows every session, open and saved; the same as rex").set_defaults(func=cmd_home)
     close = sub.add_parser("close", help="exit a session and close its pane")
     close.add_argument("session")
     close.add_argument("--force", action="store_true")

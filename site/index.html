@@ -262,7 +262,7 @@
       <div><dt>~/.local/share/rex-agent</dt><dd>The files.</dd></div>
       <div><dt>~/.local/bin/rex-agent</dt><dd>The command.</dd></div>
       <div><dt>~/.local/bin/sessions</dt><dd>A second name for the command.</dd></div>
-      <div><dt>~/.local/bin/rex</dt><dd>A small wrapper that adds <code>rex ui</code> and passes every other command to Rex.</dd></div>
+      <div><dt>~/.local/bin/rex</dt><dd>A small wrapper. Plain <code>rex</code> opens a Claude Code session that knows all your sessions, and <code>rex ui</code> opens the list. Every other command goes to Rex.</dd></div>
       <div><dt>~/.config/rex/init.lua</dt><dd>One line at the end, which loads the picker and the jump.</dd></div>
       <div><dt>~/.claude/skills/rex-agent</dt><dd>The skill for Claude Code.</dd></div>
       <div><dt>~/.claude/settings.json</dt><dd>One Claude Code hook after Bash commands. It notes each commit that a session makes, for the ship mark.</dd></div>
@@ -283,6 +283,7 @@
       <tr><td>rex-agent | cat</td><td>Print every agent as a table: state, age, tab, pane and topic.</td></tr>
       <tr><td>rex-agent limits</td><td>Print how much of your Claude plan limits is used. Add --off to hide them.</td></tr>
       <tr><td>rex-agent sound</td><td>Play the sound for a session that is done or needs you. Add --off to turn it off.</td></tr>
+      <tr><td>rex</td><td>Open a Claude Code session in this pane that knows every session, open and saved.</td></tr>
       <tr><td>rex-agent ask "text"</td><td>Open a new session that knows your other sessions, and go to it.</td></tr>
       <tr><td>rex-agent start "text"</td><td>Start an agent in a new tab. Add --agent codex for Codex. At most 25 run at once, the rest wait.</td></tr>
       <tr><td>rex-agent history "words"</td><td>Search every saved session. Add --show ID to read one, or --resume ID to open it again.</td></tr>
