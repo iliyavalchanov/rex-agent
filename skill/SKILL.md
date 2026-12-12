@@ -28,9 +28,9 @@ rex-agent --json --detail
 
 Each entry has `name`, `agent` (`claude` or `codex`), `topic`, `state`, `kind`, `age`, `subtasks`, `project`, `ship`, `goal`, `clear`, `last_prompt`, `last_reply`, `me`, and `rex` (tab number, tab label, pane position). `rex` is null for a session that runs outside Rex.
 
-`ship` is not null when the session made a commit that is not pushed yet. `ship.branch` names the branch and `ship.folder` the folder. A session with `ship` that is `done` or `idle` waits for the user's word to ship. The list shows 🚢 on its line.
+`ship` is not null when the session made a commit that is not pushed yet. `ship.branch` names the branch and `ship.folder` the folder. A session with `ship` that is `done` or `idle` waits for the user's word to ship. The list shows 🚢 in place of its state mark.
 
-`clear` is true when a `done` session has nothing left to do: its last reply asks the user for nothing, and it has no commit to ship, no goal and no background task. The list shows ✅ on its line. It comes from a text check of the last reply, so read `last_reply` before you call a session safe to close.
+`clear` is true when a `done` session has nothing left to do: its last reply asks the user for nothing, and it has no commit to ship, no goal and no background task. The list has no mark for it. It comes from a text check of the last reply, so read `last_reply` before you call a session safe to close.
 
 A session that is `done` or `idle` with `subtasks` not empty has ended its turn while a background task of its own still runs, for example a wait for CI. It starts again by itself when the task ends, so its work is not finished yet. The same holds for a `working` session whose `activity` reads "1 shell still running" or the like. The list shows ◉ on its line.
 
