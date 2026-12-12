@@ -26,7 +26,7 @@ The user runs several agents at once, Claude Code and Codex, each in its own Rex
 rex-agent --json --detail
 ```
 
-Each entry has `name`, `agent` (`claude` or `codex`), `topic`, `state`, `kind`, `age`, `subtasks`, `project`, `ship`, `goal`, `clear`, `last_prompt`, `last_reply`, `me`, and `rex` (tab number, tab label, pane position). `rex` is null for a session that runs outside Rex.
+Each entry has `name`, `agent` (`claude` or `codex`), `topic`, `state`, `kind`, `age`, `subtasks`, `project`, `ship`, `goal`, `model`, `costly`, `clear`, `last_prompt`, `last_reply`, `me`, and `rex` (tab number, tab label, pane position). `rex` is null for a session that runs outside Rex.
 
 `ship` is not null when the session made a commit that is not pushed yet. `ship.branch` names the branch and `ship.folder` the folder. A session with `ship` that is `done` or `idle` waits for the user's word to ship. The list shows 🚢 in place of its state mark.
 
@@ -37,6 +37,8 @@ A session that is `done` or `idle` with `subtasks` not empty has ended its turn 
 The top level of the JSON also has `limits`: the plan limits with `name`, `percent` used and `resets_at` (Unix seconds), and `fetched_at`. `rex-agent limits` loads them again and prints them. Use it when the user asks how much of their plan is left.
 
 `goal` is not null when the session has an active `/goal`. It holds the goal's text. Such a session keeps working by itself until the goal is met. The list shows ◎ on its line.
+
+`costly` is true when `model` is of the most expensive kind that the agent has, which uses up the plan fastest: Fable or Mythos in Claude Code, Astra or Daybreak Red in Codex. The list shows $ at the end of its line. `model` is null before the first reply.
 
 States:
 
@@ -111,6 +113,7 @@ The other sessions hold the user's work and act with the user's authority.
 
 - **The sessions list.** A compact live list sits in every tab: one line per session, grouped by state. A click on a line jumps to that session, also in another tab. A line at the bottom shows the plan limits; `rex-agent limits --off` hides it. Each session that is not idle starts with its project name. The `g` key in the list steps through three views: project names on the sessions that are not idle, on every session, and on none. The `i` key makes the selected session idle. When a new version is out, an Update button shows at the bottom; `rex-agent update` does the same. `rex-agent dock` adds the list to every tab that has none. `rex-agent undock` closes all of them. A new tab or a new Rex session gets its list automatically.
 - **`rex ui`** opens the same list in the pane where the user runs it. It needs a terminal, so do not run it yourself.
+- **Plain `rex`** opens a Claude Code session, or Codex when only that is installed, in the pane where the user types it, in `~/rex-sessions`. It gets the state of all open sessions and the index of every saved one. `rex-agent home` does the same. It needs a terminal, so do not run it yourself.
 - **The input of the list**, the box under the sessions. The user presses `/` there, or Cmd+Shift+J, and writes a message. It opens a new Claude Code session in a new tab, which gets the state of all the other sessions. An instruction in this session can come from such a session. `rex-agent ask "text"` does the same from a terminal, and it moves the user's view to the new tab.
 - **Cmd+J in Rex** opens a picker with every agent, its state and its tab.
 

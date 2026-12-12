@@ -14,6 +14,7 @@ type Row = {
   age_seconds: number | null
   ship: unknown
   goal: unknown
+  costly?: boolean
   subtasks?: string[]
   pid: number
   rex: { block_id: string } | null
@@ -99,6 +100,7 @@ const toBoard = (rows: Row[], me: string | undefined, view: number, clock: strin
     agent: r.agent ?? 'claude',
     isShip: isShip(r),
     isMe: Boolean(r.rex && r.rex.block_id === me),
+    isCostly: Boolean(r.costly),
     marks: marksOf(r),
   })),
 })
@@ -432,7 +434,7 @@ export const register: Register = on => {
       const age = isMixed ? `${agent.agent} · ${agent.age}` : agent.age
       const tail = agent.kind ? `${agent.kind} · ${age}` : age
       const tag = isTagged(agent.state, now.view) && agent.project ? clip(agent.project, TAG) : ''
-      const room = columns - 8 - (agent.marks ? agent.marks.length + 3 : 0) - tail.length - (tag ? tag.length + 3 : 0)
+      const room = columns - 8 - (agent.marks ? agent.marks.length + 3 : 0) - tail.length - (agent.isCostly ? 4 : 0) - (tag ? tag.length + 3 : 0)
       const body = [
         agent.isShip ? '🚢' : <Text color={COLOR[agent.state] ?? 'inactive'}>{MARK[agent.state] ?? '?'}</Text>,
         agent.marks ? ` ${agent.marks} ` : ' ',
@@ -442,7 +444,7 @@ export const register: Register = on => {
         <Text underline inverse={id === null ? agent.isMe : agent.id === id}>
           {clip(agent.label, Math.max(10, room))}
         </Text>,
-        <Text dimColor>{`  ${tail}`}</Text>,
+        <Text dimColor>{`  ${tail}${agent.isCostly ? ' · $' : ''}`}</Text>,
       ]
 
       if (agent.isMe || !agent.block) {
