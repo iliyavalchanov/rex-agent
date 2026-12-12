@@ -244,6 +244,24 @@ class List(World):
         self.assertEqual(self.calls()[0]["text"].split("\n")[-1], "qирж 2")
         self.assertEqual(self.get()["sent"], [])
 
+    def test_the_input_is_a_box_under_the_sessions(self):
+        self.world(2)
+        master = self.open()
+        self.wait_for(master, "q quit")
+        self.wait_for(master, "topic 2.")
+        self.wait_for(master, "\033[6;2H\033[0m╭")
+        self.assertIn("\033[7;2H\033[0m│\033[0m \033[1m›\033[0m tell your agents what to do", self.seen)
+        self.assertNotIn("Enter send", self.seen)
+        os.write(master, b"\033[<0;30;8M")
+        self.wait_for(master, "Enter send")
+
+    def test_a_short_list_has_an_input_without_a_box(self):
+        self.world(2)
+        master = self.open(rows=10)
+        self.wait_for(master, "topic 2.")
+        self.wait_for(master, "\033[6;1H \033[1m›\033[0m tell your agents what to do")
+        self.assertNotIn("╭", self.seen)
+
     def test_the_list_starts_the_queue_when_a_session_closes(self):
         self.run_agent("start", "--batch", batch(26))
         world = self.get()
