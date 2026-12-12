@@ -834,6 +834,22 @@ mv "$HOME/next" %s
         time.sleep(1)
         self.assertFalse(os.path.exists(os.path.join(self.home, "curl.calls")))
 
+    def test_a_tab_that_holds_only_the_list_closes_with_its_last_pane(self):
+        self.world(2)
+        world = self.get()
+        world["panes"].append(dict(world["panes"][0], block="b8", window="w1"))
+        world["panes"].append(dict(world["panes"][0], block="b9", window="w9"))
+        world["events"] = [{"type": "block_closed", "payload": {"block_id": "b7", "reason": "request"}}]
+        self.put(world)
+        self.wait_for(self.open(), "topic 1.")
+        for _ in range(50):
+            left = [p["block"] for p in self.get()["panes"]] if os.path.getsize(os.path.join(self.home, "rex.json")) else ["b9"]
+            if "b9" not in left:
+                break
+            time.sleep(0.1)
+        self.assertNotIn("b9", left)
+        self.assertIn("b8", left)
+
     def test_a_list_with_unsent_text_starts_again_and_keeps_the_text(self):
         self.world(1)
         path = self.copy()
