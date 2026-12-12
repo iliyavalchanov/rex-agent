@@ -336,7 +336,7 @@ class List(World):
             if select.select([master], [], [], 0.2)[0]:
                 self.seen += os.read(master, 65536).decode("utf-8", "ignore")
 
-    def test_type_a_message_and_read_the_reply(self):
+    def test_type_a_message_and_see_that_it_was_answered(self):
         self.world(2)
         master = self.open()
         self.wait_for(master, "topic 2.")
@@ -344,7 +344,8 @@ class List(World):
         os.write(master, b"/")
         self.wait_for(master, "Enter send")
         os.write(master, "qирж 1\x7f2\r".encode())
-        self.wait_for(master, "All quiet.")
+        self.wait_for(master, "Answered.")
+        self.assertNotIn("All quiet.", self.seen)
         self.assertEqual(self.calls()[0]["text"].split("\n")[-1], "qирж 2")
         self.assertEqual(self.get()["sent"], [])
 
@@ -395,6 +396,21 @@ class List(World):
         self.assertNotIn("Enter send", self.seen)
         os.write(master, b"\033[<0;30;8M")
         self.wait_for(master, "Enter send")
+
+    def test_the_input_grows_with_the_text(self):
+        self.world(2)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        words = " ".join("word%02d" % n for n in range(30))
+        os.write(master, b"/" + words.encode())
+        self.wait_for(master, "word29\033[7m \033[0m")
+        frame = self.seen[self.seen.rindex("\033[H"):]
+        for n in range(30):
+            self.assertIn("word%02d" % n, frame)
+        self.assertEqual(frame.count("│"), 2 * (frame.count("word") // 10 + (frame.count("word") % 10 > 0)))
+        os.write(master, b"\033[AX\x15\r")
+        self.wait_for(master, "Answered.")
+        self.assertTrue(words.endswith(self.calls()[0]["text"].split("\n")[-1]))
 
     def test_a_short_list_has_an_input_without_a_box(self):
         self.world(2)
