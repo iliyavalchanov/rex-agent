@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.22.0"
+VERSION = "1.23.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -94,6 +94,8 @@ GOAL = "◎"
 GOAL_CELLS = 2
 WAIT = "\033[33m◉\033[0m"
 WAIT_CELLS = 2
+COST = " · $"
+COSTLY = re.compile(r"fable|mythos|astra|daybreak[- ]red", re.I)
 ALERTS = ("done", "needs you")
 AT_REST = ("done", "idle")
 ACTIVE = ("needs you", "error", "done", "working")
@@ -461,26 +463,47 @@ def transcript(session_id):
     return hits[0] if hits else None
 
 
-GOALS = {}
+FOLLOWED = {}
+MODEL_SET = re.compile(r"<local-command-stdout>(?:Set model to|Kept model as) `?([^`<]+)")
 
 
-def goal_of(session_id):
+def model_in(line):
+    """The model that a transcript line names: a reply of the session itself, or the answer to /model."""
+    if b'"type":"assistant"' not in line and b"<local-command-stdout>" not in line:
+        return None
+    try:
+        d = json.loads(line)
+    except ValueError:
+        return None
+    if d.get("isSidechain"):
+        return None
+    message = d.get("message") or {}
+    if d.get("type") == "assistant":
+        model = message.get("model") or ""
+        return model if not model.startswith("<") else None
+    content = d.get("content") if d.get("type") == "system" else message.get("content") if d.get("type") == "user" else None
+    found = MODEL_SET.match(content) if isinstance(content, str) else None
+    return found.group(1).strip() if found else None
+
+
+def goal_and_model(session_id):
     path = transcript(session_id) if session_id else None
     if not path:
-        return None
-    offset, goal = GOALS.get(path, (0, None))
+        return None, None
+    offset, goal, model = FOLLOWED.get(path, (0, None, None))
     try:
         with open(path, "rb") as f:
             f.seek(0, 2)
             size = f.tell()
             if size < offset:
-                offset, goal = 0, None
+                offset, goal, model = 0, None, None
             f.seek(offset)
             data = f.read(size - offset)
     except OSError:
-        return goal
+        return goal, model
     end = data.rfind(b"\n") + 1
     for line in data[:end].split(b"\n"):
+        model = model_in(line) or model
         if b'"goal_status"' in line:
             try:
                 a = json.loads(line).get("attachment") or {}
@@ -490,8 +513,19 @@ def goal_of(session_id):
                 goal = None if a.get("met") else (a.get("condition") or "goal")
         elif goal and b"<command-name>/goal</command-name>" in line and b"<command-args>clear</command-args>" in line:
             goal = None
-    GOALS[path] = (offset + end, goal)
-    return goal
+    FOLLOWED[path] = (offset + end, goal, model)
+    return goal, model
+
+
+def costly(row):
+    return bool(COSTLY.search(row.get("model") or ""))
+
+
+def tail_of(tail):
+    """The end of a line, dim, with the cost mark in yellow."""
+    if tail.endswith(COST):
+        tail = tail[:-1] + "\033[0;33m$"
+    return "\033[2m  %s\033[0m" % tail
 
 
 CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`|https?://\S+", re.S)
@@ -623,28 +657,30 @@ def codex_saved():
 
 
 def codex_thread(row):
-    """The id and the transcript of a Codex session. Codex keeps no process id, so the folder and the name must match
+    """The id, the transcript and the model of a Codex session. Codex keeps no process id, so the folder and the name must match
     exactly one session. The format of that database is not documented, so a failure means no answer."""
     if not row["topic"]:
-        return None, None
+        return None, None, None
     for path in filter(None, [codex_state()]):
         try:
             db = sqlite3.connect("file:%s?mode=ro" % quote(path), uri=True, timeout=2)
+            db.row_factory = sqlite3.Row
             try:
-                found = db.execute("SELECT id, rollout_path FROM threads WHERE archived = 0 AND cwd IN (?, ?) AND (name = ? OR title = ?)",
+                found = db.execute("SELECT * FROM threads WHERE archived = 0 AND cwd IN (?, ?) AND (name = ? OR title = ?)",
                                    (row["cwd"], os.path.realpath(row["cwd"]), row["topic"], row["topic"])).fetchall()
             finally:
                 db.close()
         except sqlite3.Error:
-            return None, None
+            return None, None, None
         if len(found) == 1:
-            return found[0]
-    return None, None
+            one = dict(found[0])
+            return one["id"], one["rollout_path"], one.get("model")
+    return None, None, None
 
 
 def codex_detail(row, limit=3_000_000):
     out = {"last_prompt": None, "last_reply": None, "last_reply_at": None}
-    row["session_id"], path = codex_thread(row)
+    row["session_id"], path, _ = codex_thread(row)
     if not path:
         return out
     try:
@@ -678,7 +714,7 @@ def demo_rows():
     now = time.time()
     me = os.environ.get("REX_BLOCK")
     blank = {"topic": "", "kind": None, "activity": None, "subtasks": [], "project": "", "cwd": "",
-             "claude_session_id": None, "session_id": None, "agent": "claude", "rex": None, "ship": None, "goal": None, "clear": False}
+             "claude_session_id": None, "session_id": None, "agent": "claude", "rex": None, "ship": None, "goal": None, "model": None, "clear": False}
     for n, r in enumerate(rows):
         for key, value in blank.items():
             r.setdefault(key, value)
@@ -749,10 +785,14 @@ def collect(with_detail=False):
             state = "idle"
         cwd = entry.get("cwd") or fg.get("cwd") or ""
         topic = (i.get("title") or {}).get("title") or ""
+        topic = codex_topic(topic, cwd) if codex else topic
+        goal, model = goal_and_model(entry.get("sessionId"))
+        if codex:
+            model = codex_thread({"topic": topic, "cwd": cwd})[2]
         rows.append({
             "name": entry.get("name") or (codex and names.get(p["block_id"])) or "%s-%s" % (agent, pid),
             "agent": agent,
-            "topic": codex_topic(topic, cwd) if codex else topic,
+            "topic": topic,
             "state": state,
             "kind": kind,
             "activity": msg,
@@ -766,7 +806,8 @@ def collect(with_detail=False):
             "claude_session_id": entry.get("sessionId"),
             "session_id": entry.get("sessionId"),
             "ship": ship_of(entry.get("sessionId")),
-            "goal": goal_of(entry.get("sessionId")),
+            "goal": goal,
+            "model": model,
             "me": p["block_id"] == me,
             "rex": p,
         })
@@ -775,6 +816,7 @@ def collect(with_detail=False):
         if pid in seen or pid in closed:
             continue
         since = entry.get("statusUpdatedAt")
+        goal, model = goal_and_model(entry.get("sessionId"))
         rows.append({
             "name": entry.get("name") or "claude-%s" % pid,
             "agent": "claude",
@@ -792,12 +834,14 @@ def collect(with_detail=False):
             "claude_session_id": entry.get("sessionId"),
             "session_id": entry.get("sessionId"),
             "ship": ship_of(entry.get("sessionId")),
-            "goal": goal_of(entry.get("sessionId")),
+            "goal": goal,
+            "model": model,
             "me": False,
             "rex": None,
         })
     LAST["titled"], LAST["plain"] = titled, plain
     for r in rows:
+        r["costly"] = costly(r)
         r["clear"] = nothing_left({**r, "clear": True}) and clear_of(r["claude_session_id"])
     rows.sort(key=by_urgency)
     if with_detail:
@@ -1013,6 +1057,8 @@ def table(rows, other):
             topic += "  [%s]" % r["kind"]
         if r["goal"]:
             topic += "  [goal]"
+        if costly(r):
+            topic += "  [$ %s]" % r["model"]
         if backgrounded(r):
             topic += "  [waits on: %s]" % r["subtasks"][0]
         if to_ship(r):
@@ -2118,14 +2164,14 @@ def cmd_ui(args):
             for start in range(0, len(rows), per_line):
                 text, spans, x = "", [], 1
                 for r in rows[start:start + per_line]:
-                    key, tail = row_key(r), age(r)
+                    key, tail = row_key(r), age(r) + (COST if costly(r) else "")
                     ship = 1 if to_ship(r) else 0
                     goal = GOAL_CELLS if r["goal"] else 0
                     wait = WAIT_CELLS if backgrounded(r) else 0
                     topic = clip(r["topic"] or r["name"], max(4, width - 7 - ship - goal - wait - len(tail)))
                     style = "7" if key == selected else "1;33;4" if r["state"] == "needs you" else "4"
-                    text += " %s%s%s \033[%sm%s\033[0m\033[2m  %s\033[0m%s" % (
-                        mark_of(r), " " + WAIT if wait else "", " " + GOAL if goal else "", style, topic, tail,
+                    text += " %s%s%s \033[%sm%s\033[0m%s%s" % (
+                        mark_of(r), " " + WAIT if wait else "", " " + GOAL if goal else "", style, topic, tail_of(tail),
                         " " * max(0, width - 5 - ship - goal - wait - len(topic) - len(tail)))
                     spans.append((x, x + width - 1, key))
                     x += width
@@ -2148,6 +2194,7 @@ def cmd_ui(args):
                 tail = "%s · %s" % (r["agent"], age(r)) if mixed else age(r)
                 if r["state"] == "needs you" and r["kind"]:
                     tail = "%s · %s" % (r["kind"], tail)
+                tail += COST if costly(r) else ""
                 goal = GOAL_CELLS if r["goal"] else 0
                 wait = WAIT_CELLS if backgrounded(r) else 0
                 dot = 2 if goal or wait else 0
@@ -2155,9 +2202,9 @@ def cmd_ui(args):
                 topic = clip(r["topic"] or r["name"],
                              max(10, cols - 8 - wide - goal - wait - dot - len(tail) - (len(tag) + 3 if tag else 0)))
                 style = "7;4" if key == selected else "4"
-                lines.append((" \033[2m%s\033[0m %s%s%s%s %s\033[%sm%s\033[0m\033[2m  %s\033[0m"
+                lines.append((" \033[2m%s\033[0m %s%s%s%s %s\033[%sm%s\033[0m%s"
                               % (number, mark_of(r, wide), " " + WAIT if wait else "", " " + GOAL if goal else "",
-                                 " \033[2m·\033[0m" if dot else "", "%s \033[2m·\033[0m " % tag if tag else "", style, topic, tail),
+                                 " \033[2m·\033[0m" if dot else "", "%s \033[2m·\033[0m " % tag if tag else "", style, topic, tail_of(tail)),
                               [(1, cols, key)]))
             return lines
 
@@ -2722,7 +2769,7 @@ def board(rows):
     lines = []
     for r in rows:
         state = r["state"] + (" (%s)" % r["kind"] if r["kind"] else "")
-        marks = [m for m, on in (("has a commit to ship", to_ship(r)), ("nothing left to do", nothing_left(r)), ("has a goal", r["goal"]), ("background task runs", backgrounded(r))) if on]
+        marks = [m for m, on in (("has a commit to ship", to_ship(r)), ("nothing left to do", nothing_left(r)), ("has a goal", r["goal"]), ("uses %s, the most expensive kind of model" % r["model"], costly(r)), ("background task runs", backgrounded(r))) if on]
         lines.append("- " + " | ".join([r["name"], r["agent"], state, r["age"], "tab %s" % r["rex"]["tab"] if r["rex"] else "outside Rex",
                                         tilde(r["cwd"]), clip(r["topic"], 70)] + marks))
         for name, text in (("last prompt", clip(r.get("last_prompt") or "", 200)), ("end of the last reply", (r.get("last_reply") or "")[-500:])):

@@ -9,6 +9,7 @@ export type Agent = {
   agent: string
   isShip: boolean
   isMe: boolean
+  isCostly: boolean
   marks: string
 }
 

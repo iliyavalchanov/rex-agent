@@ -40,6 +40,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 - **A ship mark.** A Claude Code session that made a commit and did not push it shows 🚢 in place of its state mark while it rests. So you see which sessions wait for your word to ship.
 - **Sessions you can close.** rex-agent notes each `done` Claude Code session that asks you for nothing. The table, Cmd+J and each session that you start from the list name these sessions, so "close the sessions with nothing left to do" works.
 - **A goal mark.** A Claude Code session with an active `/goal` shows ◎ beside its mark. So you see which sessions keep working by themselves.
+- **A cost mark.** A session that runs on the most expensive kind of model shows $ after its age, in Claude Code and in Codex. So you see which sessions use up your plan fastest.
 - **Idle when you say so.** An agent does not tell the terminal that you read a result, so a session stays `done` until its next turn. Press `i` in the list to make the selected session idle. A `done` session also goes idle by itself after one day.
 - **The highlight follows you.** The list in each tab highlights the session that is open in that tab.
 - **One sound when a session wants you.** The list plays a short sound when a session moves to `done` or `needs you`. You can turn it off, or run a command of your own in its place.
@@ -63,6 +64,8 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 ◉ beside a session's mark: the session ended its turn and a background task of its own still runs, for example a wait for CI. It starts again by itself when the task ends. Claude Code reports some of these sessions as working, so the mark can stand beside ● too.
 
 ◎ beside the mark: the session has an active goal, set with `/goal`. The mark goes away when the goal is met or cleared.
+
+$ after the age: the session runs on Fable or Mythos in Claude Code, or on Astra or Daybreak Red in Codex. The mark follows `/model` in Claude Code at once and in Codex at the next turn. A session has no mark before its first reply. A Codex session also has none when another Codex session in the same folder has the same topic, because rex-agent cannot tell the two apart.
 
 ![After the click, Rex shows the tab of the session that waits for a permission](site/assets/screenshot-jump.png)
 

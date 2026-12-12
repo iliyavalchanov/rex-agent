@@ -102,6 +102,22 @@ class Codex(World):
             row = self.row()
             self.assertEqual((row["topic"], row["state"], row["name"]), ("Fix the cart", shown, "codex-900002"))
 
+    def test_the_most_expensive_model_is_costly(self):
+        import sqlite3
+
+        self.codex(title="Fix the cart | shop")
+        self.assertEqual((self.row()["model"], self.row()["costly"]), (None, False))
+        os.makedirs(os.path.join(self.home, ".codex"))
+        db = sqlite3.connect(os.path.join(self.home, ".codex", "state_5.sqlite"))
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE threads (id, rollout_path, archived, cwd, name, title, model)")
+        db.execute("INSERT INTO threads VALUES ('t1', '', 0, ?, 'Fix the cart', '', '')", (self.home + "/shop",))
+        for model, costly in (("gpt-6.3-astra", True), ("gpt-6.2-sol", False), ("gpt-6-luna", False)):
+            db.execute("UPDATE threads SET model = ?", (model,))
+            db.commit()
+            row = self.row()
+            self.assertEqual((row["model"], row["costly"]), (model, costly))
+
     def test_topic_keeps_a_bar_of_its_own(self):
         self.codex(title="a | b")
         self.assertEqual(self.row()["topic"], "a | b")
@@ -195,6 +211,32 @@ class NothingLeft(unittest.TestCase):
         self.assertIn("\u2714", plain)
         self.assertNotIn("\u2705", plain)
         self.assertTrue(self.agent.mark_of({**row, "ship": None}, 1).endswith(" "))
+
+
+class Cost(World):
+    def test_the_model_follows_the_transcript(self):
+        loader = importlib.machinery.SourceFileLoader("rex_agent_cost", AGENT)
+        agent = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(agent)
+        agent.PROJECTS = os.path.join(self.home, "projects")
+        os.makedirs(os.path.join(agent.PROJECTS, "p"))
+
+        def reply(model, **more):
+            return dict({"type": "assistant", "message": {"model": model, "content": []}}, **more)
+
+        def switch(text, kind="user"):
+            text = "<local-command-stdout>%s</local-command-stdout>" % text
+            return {"type": kind, "content": text} if kind == "system" else {"type": kind, "message": {"content": text}}
+
+        quoted = {"type": "user", "message": {"content": [{"type": "tool_result", "content": "<local-command-stdout>Set model to `Fable 5.2`"}]}}
+        with open(os.path.join(agent.PROJECTS, "p", "s1.jsonl"), "a") as f:
+            for line, costly in ((switch("Set model to `Fable 5.2` and saved as your default for new sessions"), True),
+                                 (reply("claude-opus-5-5"), False), (reply("claude-fable-5-2", isSidechain=True), False), (quoted, False),
+                                 (reply("claude-fable-5-2"), True), (reply("<synthetic>"), True),
+                                 (switch("Set model to `Opus 5.5`", "system"), False), (switch("Kept model as `Fable 5.2`", "system"), True)):
+                f.write(json.dumps(line, separators=(",", ":")) + "\n")
+                f.flush()
+                self.assertEqual(agent.costly({"model": agent.goal_and_model("s1")[1]}), costly, line)
 
 
 class Ceiling(World):
@@ -621,6 +663,18 @@ mv "$HOME/next" %s
         self.assertIn("2 \u2714  %s" % rows[1]["project"], plain)
         self.assertNotIn("\u2705", plain)
         self.assertNotIn("\u2714 \U0001f6a2", plain)
+
+    def test_a_costly_row_ends_with_the_cost_mark(self):
+        rows = [{"name": "a", "topic": "dear one", "state": "done", "age_seconds": 5, "model": "claude-fable-5-2"},
+                {"name": "b", "topic": "cheap one", "state": "done", "age_seconds": 5, "model": "claude-opus-5-5"}]
+        path = os.path.join(self.home, "demo.json")
+        with open(path, "w") as f:
+            json.dump({"sessions": rows}, f)
+        self.env["REX_AGENT_DEMO"] = path
+        self.wait_for(self.open(), "cheap one")
+        plain = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", self.seen)
+        self.assertRegex(plain, r"dear one  \w+ · \$")
+        self.assertNotRegex(plain, r"cheap one  \w+ · \$")
 
     def test_the_input_is_a_box_under_the_sessions(self):
         self.world(2)

@@ -26,7 +26,7 @@ The user runs several agents at once, Claude Code and Codex, each in its own Rex
 rex-agent --json --detail
 ```
 
-Each entry has `name`, `agent` (`claude` or `codex`), `topic`, `state`, `kind`, `age`, `subtasks`, `project`, `ship`, `goal`, `clear`, `last_prompt`, `last_reply`, `me`, and `rex` (tab number, tab label, pane position). `rex` is null for a session that runs outside Rex.
+Each entry has `name`, `agent` (`claude` or `codex`), `topic`, `state`, `kind`, `age`, `subtasks`, `project`, `ship`, `goal`, `model`, `costly`, `clear`, `last_prompt`, `last_reply`, `me`, and `rex` (tab number, tab label, pane position). `rex` is null for a session that runs outside Rex.
 
 `ship` is not null when the session made a commit that is not pushed yet. `ship.branch` names the branch and `ship.folder` the folder. A session with `ship` that is `done` or `idle` waits for the user's word to ship. The list shows 🚢 in place of its state mark.
 
@@ -37,6 +37,8 @@ A session that is `done` or `idle` with `subtasks` not empty has ended its turn 
 The top level of the JSON also has `limits`: the plan limits with `name`, `percent` used and `resets_at` (Unix seconds), and `fetched_at`. `rex-agent limits` loads them again and prints them. Use it when the user asks how much of their plan is left.
 
 `goal` is not null when the session has an active `/goal`. It holds the goal's text. Such a session keeps working by itself until the goal is met. The list shows ◎ on its line.
+
+`costly` is true when `model` is of the most expensive kind that the agent has, which uses up the plan fastest: Fable or Mythos in Claude Code, Astra or Daybreak Red in Codex. The list shows $ at the end of its line. `model` is null before the first reply.
 
 States:
 
