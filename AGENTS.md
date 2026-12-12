@@ -12,7 +12,7 @@ Everything that rex-agent does for Claude Code, it must also do for Codex. A fea
 - Codex runs a new or changed hook only after the user trusts it. Each feature that uses a Codex hook needs a result without the hook too.
 - Name both agents in texts that the user sees. Write "Claude Code" alone only where the text is about Claude Code alone.
 
-Some older features are still for Claude Code only. `README.md` names them. Do not add to that list, and shorten it when you work on one of them.
+`README.md` says under "How it works" where the two differ. Keep that text correct.
 
 ## Tests
 

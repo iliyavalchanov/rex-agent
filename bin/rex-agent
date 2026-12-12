@@ -72,6 +72,8 @@ TITLES = {"claude": "Claude Code", "codex": "Codex"}
 CODEX_PROFILE = "rex-agent"
 HISTORY = os.path.join(HOME, "rex-sessions")
 HISTORY_PROJECTS = os.path.join(HISTORY, "projects.noindex")
+HISTORY_CODEX = os.path.join(HISTORY, "codex.noindex")
+CODEX_FOLDERS = ("sessions", "archived_sessions")
 HISTORY_DB = os.path.join(HISTORY, "index.db")
 HISTORY_OFF = os.path.join(STATE_DIR, "history-off")
 HISTORY_TRIED = os.path.join(STATE_DIR, "history-tried")
@@ -582,8 +584,23 @@ def ended_clear(lines):
     return False
 
 
-def clear_of(session_id, limit=400_000):
-    path = transcript(session_id) if session_id else None
+def codex_ended_clear(lines):
+    for line in reversed(lines):
+        if not any(word in line for word in (b'"task_complete"', b'"task_started"', b'"turn_aborted"')):
+            continue
+        try:
+            payload = json.loads(line).get("payload") or {}
+        except (ValueError, AttributeError):
+            continue
+        if payload.get("type") == "task_complete":
+            text = (payload.get("last_agent_message") or "").strip()
+            return bool(text) and not ASKS.search(CODE.sub(" ", text))
+        if payload.get("type") in ("task_started", "turn_aborted"):
+            return False
+    return False
+
+
+def clear_of(path, ended, limit=400_000):
     if not path:
         return False
     try:
@@ -592,7 +609,7 @@ def clear_of(session_id, limit=400_000):
             size = f.tell()
             if CLEARS.get(path, (None,))[0] != size:
                 f.seek(max(0, size - limit))
-                CLEARS[path] = (size, ended_clear(f.read().split(b"\n")))
+                CLEARS[path] = (size, ended(f.read().split(b"\n")))
     except OSError:
         return False
     return CLEARS[path][1]
@@ -661,12 +678,12 @@ def codex_topic(title, cwd):
     return head if last in folders else title
 
 
-def codex_state():
-    """The newest database of Codex. The number in its name is the version."""
+def codex_state(name="state"):
+    """The newest database of Codex with this name. The number in its file name is the version."""
     def version(path):
         return int((re.findall(r"\d+", os.path.basename(path)) or ["0"])[0])
 
-    return max(glob.glob(os.path.join(CODEX_HOME, "state_*.sqlite")), key=version, default=None)
+    return max(glob.glob(os.path.join(CODEX_HOME, name + "_*.sqlite")), key=version, default=None)
 
 
 def codex_saved():
@@ -688,15 +705,18 @@ def codex_saved():
 def codex_thread(row):
     """The id, the transcript and the model of a Codex session. Codex keeps no process id, so the folder and the name must match
     exactly one session. The format of that database is not documented, so a failure means no answer."""
-    if not row["topic"]:
+    if not row["topic"] and not row.get("session_id"):
         return None, None, None
     for path in filter(None, [codex_state()]):
         try:
             db = sqlite3.connect("file:%s?mode=ro" % quote(path), uri=True, timeout=2)
             db.row_factory = sqlite3.Row
             try:
-                found = db.execute("SELECT * FROM threads WHERE archived = 0 AND cwd IN (?, ?) AND (name = ? OR title = ?)",
-                                   (row["cwd"], os.path.realpath(row["cwd"]), row["topic"], row["topic"])).fetchall()
+                if row.get("session_id"):
+                    found = db.execute("SELECT * FROM threads WHERE id = ?", (row["session_id"],)).fetchall()
+                else:
+                    found = db.execute("SELECT * FROM threads WHERE archived = 0 AND cwd IN (?, ?) AND (name = ? OR title = ?)",
+                                       (row["cwd"], os.path.realpath(row["cwd"]), row["topic"], row["topic"])).fetchall()
             finally:
                 db.close()
         except sqlite3.Error:
@@ -811,6 +831,52 @@ def ended_merged(row):
     return bool(state and state["seen"])
 
 
+def own_codex_row(rows, thread):
+    """Mark the session that runs this command. One Codex process can serve several panes, so REX_BLOCK can name another pane.
+    When the topic does not tell, the only unknown session in the folder of the thread is the one."""
+    if any(r["session_id"] == thread for r in rows):
+        return
+    path = codex_state()
+    try:
+        db = sqlite3.connect("file:%s?mode=ro" % quote(path), uri=True, timeout=2) if path else None
+        if not db:
+            return
+        try:
+            found = db.execute("SELECT cwd FROM threads WHERE id = ?", (thread,)).fetchone()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return
+    unknown = [r for r in rows if r["agent"] == "codex" and not r["session_id"]
+               and found and os.path.realpath(r["cwd"]) == os.path.realpath(found[0] or "/")]
+    if len(unknown) == 1:
+        unknown[0].update(session_id=thread, me=True)
+
+
+def codex_goal(session_id):
+    path = codex_state("goals") if session_id else None
+    if not path:
+        return None
+    try:
+        db = sqlite3.connect("file:%s?mode=ro" % quote(path), uri=True, timeout=2)
+        try:
+            found = db.execute("SELECT objective FROM thread_goals WHERE thread_id = ? AND status = 'active'", (session_id,)).fetchone()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return None
+    return (found[0] or "goal") if found else None
+
+
+IN_BACKGROUND = re.compile(r"^\s*(\d+ background terminals?) running\b", re.M)
+
+
+def codex_background(pane):
+    """Codex reports no background task, but a line above its prompt counts them."""
+    found = IN_BACKGROUND.findall(rex("capture", "-s", pane["session_id"], "-b", pane["block_id"], check=False))
+    return found[-1:]
+
+
 def codex_detail(row, limit=3_000_000):
     out = {"last_prompt": None, "last_reply": None, "last_reply_at": None}
     row["session_id"], path, _ = codex_thread(row)
@@ -864,7 +930,8 @@ def collect(with_detail=False):
     if DEMO:
         return demo_rows(), 0
     reg = registry()
-    me = os.environ.get("REX_BLOCK")
+    me, thread_of_me = os.environ.get("REX_BLOCK"), None if os.environ.get("CLAUDECODE") else os.environ.get("CODEX_THREAD_ID")
+    threads = {}
     found = gather()
     if found is None:
         all_panes = [p for p in panes() if p["pane_label"] not in BAR_LABELS]
@@ -921,9 +988,14 @@ def collect(with_detail=False):
         cwd = entry.get("cwd") or fg.get("cwd") or ""
         topic = (i.get("title") or {}).get("title") or ""
         topic = codex_topic(topic, cwd) if codex else topic
-        goal, model = goal_and_model(entry.get("sessionId"))
+        sid, subtasks = entry.get("sessionId"), [c.get("title") or c.get("id") for c in children if c.get("state") == "working"]
         if codex:
-            model = codex_thread({"topic": topic, "cwd": cwd})[2]
+            sid, threads[pid], model = codex_thread({"topic": topic, "cwd": cwd})
+            goal = codex_goal(sid)
+            if topic and state in AT_REST:
+                subtasks = subtasks or codex_background(p)
+        else:
+            goal, model = goal_and_model(sid)
         rows.append({
             "name": entry.get("name") or (codex and names.get(p["block_id"])) or "%s-%s" % (agent, pid),
             "agent": agent,
@@ -934,16 +1006,16 @@ def collect(with_detail=False):
             "age": age_text(now - since if since else None),
             "age_seconds": int(now - since) if since else None,
             "since": since,
-            "subtasks": [c.get("title") or c.get("id") for c in children if c.get("state") == "working"],
+            "subtasks": subtasks,
             "project": project_of(cwd),
             "cwd": cwd,
             "pid": pid,
             "claude_session_id": entry.get("sessionId"),
-            "session_id": entry.get("sessionId"),
-            "ship": ship_of(entry.get("sessionId")),
+            "session_id": sid,
+            "ship": ship_of(sid),
             "goal": goal,
             "model": model,
-            "me": p["block_id"] == me,
+            "me": sid == thread_of_me if thread_of_me else p["block_id"] == me,
             "rex": p,
         })
     closed = in_closed_tabs([pid for pid in reg if pid not in seen])
@@ -975,9 +1047,13 @@ def collect(with_detail=False):
             "rex": None,
         })
     LAST["titled"], LAST["plain"] = titled, plain
+    if thread_of_me:
+        own_codex_row(rows, thread_of_me)
     for r in rows:
         r["costly"] = costly(r)
-        r["clear"] = nothing_left({**r, "clear": True}) and clear_of(r["claude_session_id"])
+        r["clear"] = nothing_left({**r, "clear": True}) and (
+            clear_of(threads.get(r["pid"]), codex_ended_clear) if r["agent"] == "codex"
+            else clear_of(transcript(r["claude_session_id"]) if r["claude_session_id"] else None, ended_clear))
         r["merged"] = merged({**r, "merged": True}) and ended_merged(r)
     rows.sort(key=by_urgency)
     if with_detail:
@@ -1019,6 +1095,61 @@ def limits():
     return {"fetched_at": fetched, "windows": windows}
 
 
+WINDOWS = {300: "5h", 10080: "week", 43200: "month"}
+CODEX_LIMITS = {"at": 0, "found": {}}
+
+
+def codex_limits(fresh=20):
+    """The plan limits that Codex notes in its transcripts after each reply. Their format is not documented."""
+    if DEMO:
+        with open(DEMO) as f:
+            return json.load(f).get("codex_limits") or {}
+    if os.path.exists(LIMITS_OFF):
+        return {}
+    if time.time() - CODEX_LIMITS["at"] > fresh:
+        CODEX_LIMITS.update(at=time.time(), found=read_codex_limits())
+    found, now = CODEX_LIMITS["found"], time.time()
+    return dict(found, windows=[w for w in found["windows"] if not w["resets_at"] or w["resets_at"] > now]) if found else {}
+
+
+def read_codex_limits(limit=400_000):
+    path, paths = codex_state(), []
+    try:
+        db = sqlite3.connect("file:%s?mode=ro" % quote(path), uri=True, timeout=2) if path else None
+        if db:
+            try:
+                paths = [p for p, in db.execute("SELECT rollout_path FROM threads ORDER BY updated_at DESC LIMIT 5")]
+            finally:
+                db.close()
+    except sqlite3.Error:
+        return {}
+    best = {}
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - limit))
+                lines = f.read().split(b"\n")
+        except (OSError, TypeError):
+            continue
+        for line in reversed(lines):
+            if b'"rate_limits"' not in line:
+                continue
+            try:
+                d = json.loads(line)
+                rates, at = d["payload"]["rate_limits"], parse_time(d["timestamp"])
+                if not rates or rates.get("limit_id") not in (None, "codex"):
+                    continue
+                windows = [{"name": WINDOWS.get(w["window_minutes"], "%dh" % ((w["window_minutes"] or 0) // 60)), "percent": round(w["used_percent"]),
+                            "resets_at": w["resets_at"]} for w in (rates.get("secondary"), rates.get("primary")) if w]
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if windows and at and at > best.get("fetched_at", 0):
+                best = {"fetched_at": at, "windows": windows}
+            break
+    return best
+
+
 def refresh_limits(least=LIMITS_EVERY):
     """Let Claude Code load the limits again. `claude -p /usage` calls no model."""
     if DEMO or os.path.exists(LIMITS_OFF):
@@ -1051,8 +1182,17 @@ def reset_text(resets):
     return when.strftime("%H:%M" if when.date() == datetime.now().date() else "%a %H:%M")
 
 
-def limits_line(width, color=True):
-    found = limits()
+def limits_lines(width, color=True, rows=None):
+    """One line for each plan. The line of Codex shows while a Codex session is open."""
+    plans = [("Claude", limits())]
+    if rows is None or any(r["agent"] == "codex" for r in rows):
+        plans.append(("Codex", codex_limits()))
+    plans = [(name, found) for name, found in plans if found.get("windows")]
+    both = len(plans) > 1 or (plans and plans[0][0] == "Codex")
+    return [("%-7s" % name if both else "") + limits_line(found, width - (7 if both else 0), color) for name, found in plans]
+
+
+def limits_line(found, width, color=True):
     windows = found.get("windows") or []
     if not windows:
         return ""
@@ -1096,8 +1236,8 @@ def cmd_limits(args):
         print("The limits are off. `rex-agent limits --on` turns them on.")
         return
     refresh_limits(60)
-    print(limits_line(shutil.get_terminal_size((120, 24)).columns, sys.stdout.isatty())
-          or "Claude Code reports no plan limits. They exist only for a claude.ai subscription.")
+    print("\n".join(limits_lines(shutil.get_terminal_size((120, 24)).columns, sys.stdout.isatty()))
+          or "No plan limits. They exist only for a claude.ai or ChatGPT subscription, and Codex reports them after its first reply.")
 
 
 def version_of(text):
@@ -1223,9 +1363,9 @@ def table(rows, other):
         if color:
             cells[0] = "\033[%sm%s\033[0m" % (color_of(r), cells[0])
         print("  ".join(cells) + "  " + clip(topic, max(20, width - used)))
-    line = limits_line(width, color)
-    if line:
-        print("\n" + line)
+    lines = limits_lines(width, color, rows)
+    if lines:
+        print("\n" + "\n".join(lines))
     if other:
         print("\n%d other pane%s without an agent." % (other, "" if other == 1 else "s"))
 
@@ -2744,7 +2884,7 @@ def cmd_ui(args):
                                     for keys, does in SHORTCUTS if keys != "u" or newer()]
 
         compact = height <= 6
-        usage_line = "" if compact else limits_line(cols - 2)
+        usage_lines = [] if compact else limits_lines(cols - 2, rows=rows)
         tag = "" if compact else newer()
         last = height - 1 if tag else height
         if compact:
@@ -2752,7 +2892,7 @@ def cmd_ui(args):
         else:
             lines = helped() if shortcuts else listing()
             boxed = height >= BOXED
-            foot = (2 if usage_line else 1) + (1 if tag else 0)
+            foot = len(usage_lines) + 1 + (1 if tag else 0)
             wide = min(cols - 2, BOX_WIDTH)
             width = max(8, wide - 6 if boxed else cols - 4)
             free = height - foot - (3 if boxed else 1)
@@ -2799,8 +2939,8 @@ def cmd_ui(args):
             if boxed:
                 out.append("\033[%d;2H\033[%sm╰%s╯\033[0m" % (y + len(entry), edge, "─" * (wide - 2)))
             box = range(y - 1, y + len(entry) + 1) if boxed else range(y, y + len(entry))
-        if usage_line:
-            out.append("\033[%d;1H %s\033[K" % (last - 1, usage_line))
+        for n, line in enumerate(usage_lines):
+            out.append("\033[%d;1H %s\033[K" % (last - len(usage_lines) + n, line))
         if problem or not compact:
             footer = problem or (entering() if typing else note or ("s close" if shortcuts else "s shortcuts"))
             out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (last, "31" if problem else "2", clip(footer, max(10, cols - 2))))
@@ -3108,7 +3248,7 @@ STARTING = 90
 INDEX_MOST = 1000
 FROM_LIST = "They wrote their first message to you in the list that shows all of them, and it opened this session in a new tab."
 FROM_TAB = "This session opened by itself in a new tab, in the user's general folder, and the user writes to you there."
-FROM_REX = """They typed `rex` in a terminal, and it opened this session in ~/rex-sessions. That folder keeps a copy of every Claude Code session, and INDEX.md in it lists them all. The index is below, so you know what the user worked on and where. A line that ends with "codex" is a Codex session: `codex resume ID` opens it again, and its transcript is the file in ~/.codex/sessions whose name ends with the ID. `rex-agent history` does not hold these. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project."""
+FROM_REX = """They typed `rex` in a terminal, and it opened this session in ~/rex-sessions. That folder keeps a copy of every Claude Code and Codex session, and INDEX.md in it lists them all. The index is below, so you know what the user worked on and where. A line that ends with "codex" is a Codex session. `rex-agent history` searches, reads and opens the sessions of both. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project."""
 BRIEF = """# Your place among the user's other agents
 
 The user runs several agents at once in the Rex terminal, Claude Code and Codex, each in its own pane. %s You are a normal, full session: do the work yourself with all your tools. What you have on top of that is the state of the other sessions below, and the `rex-agent` command to read them and act on them.
@@ -3182,7 +3322,7 @@ def launch(item, rows):
     agent = item.get("agent") or "claude"
     command, prompt = [agent], item.get("prompt")
     if item.get("resume"):
-        command += ["--resume", item["resume"]]
+        command += ["resume" if agent == "codex" else "--resume", item["resume"]]
     if item.get("name") and agent == "claude":
         command += ["--name", item["name"]]
     if item.get("model"):
@@ -3362,7 +3502,7 @@ def board(rows):
 
 def earlier(rows, every=False):
     """The last saved sessions that are not open now, or the index of every saved session."""
-    there = set() if every else {r["claude_session_id"] for r in rows}
+    there = set() if every else {r["session_id"] for r in rows}
     found = []
     if os.path.exists(HISTORY_DB):
         try:
@@ -3374,8 +3514,9 @@ def earlier(rows, every=False):
         except (sqlite3.Error, OSError):
             pass
     if every:
-        found = sorted(found + codex_saved(), key=lambda s: s["last"] or 0, reverse=True)
-    lines = ["- %s | %s | %s | %s" % (moment(s["last"]), s["id"] if s.get("agent") else s["id"][:8], tilde(s["cwd"]), clip(" ".join(s["title"].split()), 100))
+        known = {s["id"] for s in found}
+        found = sorted(found + [s for s in codex_saved() if s["id"] not in known], key=lambda s: s["last"] or 0, reverse=True)
+    lines = ["- %s | %s | %s | %s" % (moment(s["last"]), short_id(s), tilde(s["cwd"]), clip(" ".join(s["title"].split()), 100))
              + (" | codex" if s.get("agent") else "") for s in found[:INDEX_MOST if every else 20]]
     title = "Index of the saved sessions, the newest %d of %d" % (len(lines), len(found)) if every else "Last closed sessions"
     return "\n\n## %s: date, ID, folder, title\n\n%s" % (title, "\n".join(lines)) if lines else ""
@@ -3506,7 +3647,7 @@ def cmd_home(args):
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         die("`rex-agent home` needs a terminal.", 2)
     os.makedirs(HISTORY, mode=0o700, exist_ok=True)
-    if os.path.isdir(PROJECTS) and not os.path.exists(HISTORY_OFF):
+    if has_sessions() and not os.path.exists(HISTORY_OFF):
         try:
             sync_history()
         except (OSError, sqlite3.Error) as e:
@@ -3572,14 +3713,14 @@ def clone(source, target):
     os.replace(part, target)
 
 
-def mirror(source, newer_only=False):
+def mirror(source, newer_only=False, to=HISTORY_PROJECTS):
     """Copy what changed into the history. A file that is gone from the source stays in the history."""
     count, problems = 0, []
     for folder, folders, names in os.walk(source):
         folders[:] = [d for d in folders if not os.path.islink(os.path.join(folder, d))]
         for name in names:
             path = os.path.join(folder, name)
-            target = os.path.join(HISTORY_PROJECTS, os.path.relpath(path, source))
+            target = os.path.join(to, os.path.relpath(path, source))
             try:
                 there = os.lstat(path)
                 if not stat.S_ISREG(there.st_mode) or name.endswith(".part"):
@@ -3645,19 +3786,57 @@ def said(d):
     return "" if d["type"] == "user" and INJECTED.match(content) else content
 
 
+def is_codex(path):
+    return path.startswith(os.path.basename(HISTORY_CODEX) + os.sep)
+
+
+def kept_file(path):
+    return os.path.join(HISTORY if is_codex(path) else HISTORY_PROJECTS, path)
+
+
+def short_id(s):
+    """The first part of a Codex ID is a time, so sessions of the same minute share it."""
+    return s["id"][:13 if s.get("agent") == "codex" else 8]
+
+
+def codex_meta(full):
+    """The first line of a Codex transcript, or None for a sub-agent, which is not a session of the user."""
+    try:
+        with open(full, "rb") as f:
+            meta = json.loads(f.readline().decode("utf-8", "replace")).get("payload") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return None if isinstance(meta.get("source"), dict) and "subagent" in meta["source"] else meta
+
+
+def codex_said(d):
+    payload = d.get("payload") or {}
+    if d.get("type") != "response_item" or payload.get("type") != "message" or payload.get("role") not in ("user", "assistant"):
+        return None, ""
+    body = "\n".join(c.get("text") or "" for c in payload.get("content") or [] if isinstance(c, dict)).strip()
+    return payload["role"], "" if payload["role"] == "user" and (INJECTED.match(body) or body.startswith("# AGENTS.md instructions")) else body
+
+
 def add_turn(db, path, role, at, body):
     n = db.execute("INSERT INTO turn(path, role, at, body) VALUES(?, ?, ?, ?)", (path, role, at, body)).lastrowid
     db.execute("INSERT INTO words(rowid, body) VALUES(?, ?)", (n, body))
 
 
-def index_one(db, path):
+def index_one(db, path, names):
     """Transcripts grow at the end, so this reads only the new part. A file that was written again is read from the start."""
-    full = os.path.join(HISTORY_PROJECTS, path)
+    full, codex = kept_file(path), is_codex(path)
+    sid = os.path.basename(path)[:-6][-36 if codex else 0:]
     row = db.execute("SELECT read, tail, cwd, title, named, prompts, started, last FROM session WHERE path = ?", (path,)).fetchone()
     read, tail, cwd, title, named, prompts, started, last = row or (0, b"", "", "", 0, 0, None, None)
     size = os.path.getsize(full)
-    if row and size == read:
+    name = names.get(sid) if codex else None
+    if row and size == read and name in (None, title):
         return
+    meta = codex_meta(full) if codex else {}
+    if meta is None:
+        db.execute("INSERT OR REPLACE INTO session VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (path, sid, size, b"", "", "", 0, 0, None, None))
+        return
+    cwd = cwd or meta.get("cwd") or ""
     with open(full, "rb") as f:
         if row:
             f.seek(max(0, read - len(tail)))
@@ -3680,14 +3859,17 @@ def index_one(db, path):
             if not isinstance(d, dict):
                 continue
             kind = d.get("type")
-            if kind in ("ai-title", "custom-title"):
+            if codex:
+                kind, body = codex_said(d)
+            elif kind in ("ai-title", "custom-title"):
                 new = d.get("customTitle") if kind == "custom-title" else d.get("aiTitle")
                 rank = 2 if kind == "custom-title" else 1
                 if new and rank >= named and new != title:
                     title, named = new, rank
                     add_turn(db, path, "title", last, title)
                 continue
-            body = said(d)
+            else:
+                body = said(d)
             if not cwd and kind in ("user", "assistant"):
                 cwd = d.get("cwd") or ""
             if not body:
@@ -3698,8 +3880,11 @@ def index_one(db, path):
                 prompts += 1
                 title = title or clip(body, 200)
             add_turn(db, path, kind, at, body)
+    if name and name != title:
+        title, named = name, 2
+        add_turn(db, path, "title", last, title)
     db.execute("INSERT OR REPLACE INTO session VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-               (path, os.path.basename(path)[:-6], read, tail, cwd, title, named, prompts, started, last))
+               (path, sid, read, tail, cwd, title, named, prompts, started, last))
 
 
 def index_history():
@@ -3710,15 +3895,19 @@ def index_history():
             if path.split(os.sep)[0] in HISTORY_DIRS:
                 continue
             with db:
-                index_one(db, path)
+                index_one(db, path, {})
+        names = {s["id"]: s["title"] for s in codex_saved() if s["title"]}
+        for full in glob.glob(os.path.join(glob.escape(HISTORY_CODEX), "**", "rollout-*.jsonl"), recursive=True):
+            with db:
+                index_one(db, os.path.relpath(full, HISTORY), names)
         lines = ["# Session history", "",
-                 "Every saved Claude Code session, newest first. `rex-agent` writes this file. Search with `rex-agent history \"text\"`.", "",
-                 "| Last active | Folder | Title | Prompts | Session |", "| --- | --- | --- | ---: | --- |"]
+                 "Every saved Claude Code and Codex session, newest first. `rex-agent` writes this file. Search with `rex-agent history \"text\"`.", "",
+                 "| Last active | Agent | Folder | Title | Prompts | Session |", "| --- | --- | --- | --- | ---: | --- |"]
         found = sessions_of(db)
         for s in found:
-            lines.append("| %s | `%s` | %s | %d | [%s](%s) |" % (
-                moment(s["last"]), tilde(s["cwd"]), clip(s["title"], 100).replace("|", "\\|").replace("<", "\\<"), s["prompts"], s["id"][:8],
-                quote(os.path.join(os.path.basename(HISTORY_PROJECTS), s["path"]))))
+            lines.append("| %s | %s | `%s` | %s | %d | [%s](%s) |" % (
+                moment(s["last"]), s.get("agent") or "claude", tilde(s["cwd"]), clip(s["title"], 100).replace("|", "\\|").replace("<", "\\<"), s["prompts"], short_id(s),
+                quote(os.path.relpath(kept_file(s["path"]), HISTORY))))
         index = os.path.join(HISTORY, "INDEX.md")
         with open(index + ".part", "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
@@ -3735,7 +3924,8 @@ def sessions_of(db):
             "SELECT path, id, cwd, title, prompts, last FROM session WHERE prompts > 0 ORDER BY last DESC"):
         if sid not in seen:
             seen.add(sid)
-            out.append({"path": path, "id": sid, "cwd": cwd or "", "title": title or "", "prompts": prompts, "last": last})
+            out.append({"path": path, "id": sid, "cwd": cwd or "", "title": title or "", "prompts": prompts, "last": last,
+                        **({"agent": "codex"} if is_codex(path) else {})})
     return out
 
 
@@ -3747,19 +3937,31 @@ def tilde(path):
     return "~" + path[len(HOME):] if path == HOME or path.startswith(HOME + os.sep) else path
 
 
-def sync_history(source=None):
+def sync_history(source=None, codex=False):
     """Copy the new parts of every session and index them. Returns the number of sessions, the copied files and the problems."""
     with locked(HISTORY_LOCK):
         os.makedirs(HISTORY_PROJECTS, mode=0o700, exist_ok=True)
         os.chmod(HISTORY, 0o700)
         with open(HISTORY_TRIED, "w"):
             pass
-        count, problems = mirror(source or PROJECTS, newer_only=bool(source))
+        if source and not codex:
+            count, problems = mirror(source, newer_only=True)
+        elif source:
+            count, problems = mirror(source, newer_only=True, to=os.path.join(HISTORY_CODEX, "sessions"))
+        else:
+            count, problems = mirror(PROJECTS)
+            for name in CODEX_FOLDERS:
+                more, others = mirror(os.path.join(CODEX_HOME, name), to=os.path.join(HISTORY_CODEX, name))
+                count, problems = count + more, problems + others
         return index_history(), count, problems
 
 
+def has_sessions():
+    return os.path.isdir(PROJECTS) or os.path.isdir(os.path.join(CODEX_HOME, "sessions"))
+
+
 def history_due(least=HISTORY_EVERY):
-    if DEMO or os.path.exists(HISTORY_OFF) or not os.path.isdir(PROJECTS):
+    if DEMO or os.path.exists(HISTORY_OFF) or not has_sessions():
         return False
     try:
         return time.time() - os.path.getmtime(HISTORY_TRIED) >= least
@@ -3830,17 +4032,11 @@ def show_history(db, s, text, most):
             at = min([p for p in (body.lower().find(w) for w in words) if p >= 0] or [0])
             start = max(0, min(at - HISTORY_BODY // 3, len(body) - HISTORY_BODY))
             body = ("… " if start else "") + body[start:start + HISTORY_BODY] + (" …" if start + HISTORY_BODY < len(body) else "")
-        print("\n%s %s\n%s" % ("USER" if t["role"] == "user" else "CLAUDE", moment(t["at"]), "".join(c for c in body if c.isprintable() or c in "\n\t")))
+        print("\n%s %s\n%s" % ("USER" if t["role"] == "user" else (s.get("agent") or "claude").upper(), moment(t["at"]), "".join(c for c in body if c.isprintable() or c in "\n\t")))
 
 
-def resume_history(s, prompt, folder):
-    rows, _ = collect()
-    running = next((r for r in rows if r["claude_session_id"] == s["id"]), None)
-    if running:
-        die("This session is open as %s. Use `rex-agent go` or `rex-agent tell`." % running["name"], 3)
-    place = os.path.abspath(os.path.expanduser(folder)) if folder else s["cwd"]
-    if not os.path.isdir(place):
-        die("The folder of this session is gone: %s. Name another one with --dir." % (place or "unknown"), 2)
+def bring_back(s, place):
+    """Put a transcript that Claude Code deleted back in its place."""
     kept, name = os.path.split(s["path"])
     if os.path.realpath(place) != os.path.realpath(s["cwd"] or "/"):
         kept = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(place))
@@ -3853,7 +4049,33 @@ def resume_history(s, prompt, folder):
                 clone(path, os.path.join(target[:-6], os.path.relpath(path, source[:-6])))
         clone(source, target)
         os.utime(target)
-    item = {"dir": place, "resume": s["id"], "prompt": prompt, "topic": s["title"], "session": my_rex_session()}
+
+
+def bring_back_codex(s):
+    live = os.path.join(CODEX_HOME, os.path.relpath(kept_file(s["path"]), HISTORY_CODEX))
+    if not os.path.exists(live):
+        day = re.match(r"rollout-(\d+)-(\d+)-(\d+)", os.path.basename(live))
+        clone(kept_file(s["path"]), os.path.join(CODEX_HOME, "sessions", *(day.groups() if day else ()), os.path.basename(live)))
+    elif os.path.relpath(live, CODEX_HOME).startswith("archived_sessions"):
+        done = subprocess.run([shutil.which("codex") or os.path.join(HOME, ".local", "bin", "codex"), "unarchive", s["id"]],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if done.returncode:
+            die("Codex did not bring this archived session back: %s" % (done.stderr.strip() or done.stdout.strip()), 4)
+
+
+def resume_history(s, prompt, folder):
+    rows, _ = collect()
+    running = next((r for r in rows if r["session_id"] == s["id"]), None)
+    if running:
+        die("This session is open as %s. Use `rex-agent go` or `rex-agent tell`." % running["name"], 3)
+    place = os.path.abspath(os.path.expanduser(folder)) if folder else s["cwd"]
+    if not os.path.isdir(place):
+        die("The folder of this session is gone: %s. Name another one with --dir." % (place or "unknown"), 2)
+    if s.get("agent") == "codex":
+        bring_back_codex(s)
+    else:
+        bring_back(s, place)
+    item = {"dir": place, "agent": s.get("agent") or "claude", "resume": s["id"], "prompt": prompt, "topic": s["title"], "session": my_rex_session()}
     begun, line, refused, failed = fill([item])
     if failed:
         die("Did not open it: %s" % failed[0][1], 4)
@@ -3878,14 +4100,17 @@ def cmd_history(args):
         source = os.path.realpath(os.path.expanduser(args.import_from))
         if os.path.isdir(os.path.join(source, "projects")):
             source = os.path.join(source, "projects")
-        if not glob.glob(os.path.join(glob.escape(source), "*", "*.jsonl")):
-            die("%s holds no Claude Code sessions. Name a copy of ~/.claude/projects, or the folder that holds it." % source, 2)
+        elif os.path.isdir(os.path.join(source, "sessions")):
+            source = os.path.join(source, "sessions")
+        codex = bool(glob.glob(os.path.join(glob.escape(source), "**", "rollout-*.jsonl"), recursive=True))
+        if not codex and not glob.glob(os.path.join(glob.escape(source), "*", "*.jsonl")):
+            die("%s holds no Claude Code or Codex sessions. Name a copy of ~/.claude/projects or ~/.codex/sessions, or the folder that holds it." % source, 2)
         if os.path.commonpath([source, os.path.realpath(HISTORY)]) in (source, os.path.realpath(HISTORY)):
             die("Name a folder outside %s." % tilde(HISTORY), 2)
     off = os.path.exists(HISTORY_OFF)
     try:
         if args.import_from:
-            total, count, problems = sync_history(source)
+            total, count, problems = sync_history(source, codex)
             print("Copied %d files. The history holds %d sessions: %s" % (count, total, tilde(HISTORY)))
         elif off:
             if args.sync:
@@ -3920,7 +4145,7 @@ def cmd_history(args):
                 print("No saved session holds all of these words. These hold some of them:")
             most = max(1, args.number or (10 if text else 20))
             for s in found[:most]:
-                print("%s  %s  %s  %s" % (moment(s["last"]), s["id"][:8], tilde(s["cwd"]), clip(s["title"], 100)))
+                print("%s  %s  %s  %s%s" % (moment(s["last"]), short_id(s), tilde(s["cwd"]), clip(s["title"], 100), "  codex" if s.get("agent") else ""))
                 if s.get("hit"):
                     print("    %s" % clip(snippet(db, s["hit"]), 240))
             if len(found) > most:
@@ -4140,7 +4365,7 @@ def cmd_list(args):
     rows, other = collect(with_detail=getattr(args, "detail", False))
     if getattr(args, "json", False):
         json.dump({"generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-                   "limits": limits(), "sessions": rows, "other_panes": other}, sys.stdout, ensure_ascii=False, indent=1)
+                   "limits": limits(), "codex_limits": codex_limits(), "sessions": rows, "other_panes": other}, sys.stdout, ensure_ascii=False, indent=1)
         print()
     else:
         table(rows, other)
@@ -4221,7 +4446,7 @@ def main():
     take = sub.add_parser("undock", help="close the sessions list in every tab")
     take.add_argument("--tab", metavar="BLOCK", help="only in the tab that holds this pane, and only when no other agent is in that tab")
     take.set_defaults(func=cmd_undock)
-    past = sub.add_parser("history", help="search and reopen every saved session, also the ones that Claude Code deleted")
+    past = sub.add_parser("history", help="search and reopen every saved session of Claude Code and Codex, also the deleted ones")
     past.add_argument("text", nargs="*", help="the words to search; with --show, only the messages that hold them; with --resume, the next prompt")
     past.add_argument("-n", "--number", type=int, help="how many sessions or messages to print")
     past.add_argument("--dir", help="with --resume: open the session in this folder")
@@ -4229,7 +4454,7 @@ def main():
     what.add_argument("--search", metavar="TEXT", help="the same as the words alone")
     what.add_argument("--show", metavar="ID", help="print the messages of one session")
     what.add_argument("--resume", metavar="ID", help="open a saved session in a new tab")
-    what.add_argument("--import", dest="import_from", metavar="FOLDER", help="add the sessions of an older copy of ~/.claude/projects")
+    what.add_argument("--import", dest="import_from", metavar="FOLDER", help="add the sessions of an older copy of ~/.claude/projects or ~/.codex/sessions")
     what.add_argument("--on", action="store_true", help="copy every session to ~/rex-sessions")
     what.add_argument("--off", action="store_true", help="stop copying; the saved sessions stay")
     what.add_argument("--sync", action="store_true", help="copy now")
@@ -4238,7 +4463,7 @@ def main():
     hook.add_argument("--install", action="store_true", help="add the hook to the settings of Claude Code and Codex")
     hook.add_argument("--remove", action="store_true", help="remove the hook from the settings of Claude Code and Codex")
     hook.set_defaults(func=cmd_hook)
-    plan = sub.add_parser("limits", help="print how much of your Claude plan limits is used")
+    plan = sub.add_parser("limits", help="print how much of your Claude and ChatGPT plan limits is used")
     plan.add_argument("--on", action="store_true", help="show the limits in the list")
     plan.add_argument("--off", action="store_true", help="hide the limits and stop loading them")
     plan.set_defaults(func=cmd_limits)

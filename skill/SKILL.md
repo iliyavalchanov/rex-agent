@@ -1,6 +1,6 @@
 ---
 name: rex-agent
-description: Report on and act on the other agent sessions, Claude Code and Codex, that run in Rex panes on this Mac. Use when the user asks what sessions are open, what waits for them, which session is done or stuck, or asks to go to, look at, message, close or make idle a session ("what waits for me?", "go to the calendar one", "tell the api session that staging is fixed", "close the idle ones", "make this session idle"). Also use it to search, read or reopen earlier Claude Code sessions ("what did we decide about pricing last month?", "find the session where we fixed the login", "continue the October one").
+description: Report on and act on the other agent sessions, Claude Code and Codex, that run in Rex panes on this Mac. Use when the user asks what sessions are open, what waits for them, which session is done or stuck, or asks to go to, look at, message, close or make idle a session ("what waits for me?", "go to the calendar one", "tell the api session that staging is fixed", "close the idle ones", "make this session idle"). Also use it to search, read or reopen earlier sessions of both ("what did we decide about pricing last month?", "find the session where we fixed the login", "continue the October one").
 allowed-tools:
   - "Bash(rex-agent)"
   - "Bash(rex-agent --json:*)"
@@ -36,9 +36,9 @@ Each entry has `name`, `agent` (`claude` or `codex`), `topic`, `state`, `kind`, 
 
 `clear` is true when a `done` session has nothing left to do: its last reply asks the user for nothing, and it has no commit to ship, no goal and no background task. The list has no mark for it. It comes from a text check of the last reply, so read `last_reply` before you call a session safe to close.
 
-A session that is `done` or `idle` with `subtasks` not empty has ended its turn while a background task of its own still runs, for example a wait for CI. It starts again by itself when the task ends, so its work is not finished yet. The same holds for a `working` session whose `activity` reads "1 shell still running" or the like. The list shows ◉ on its line.
+A session that is `done` or `idle` with `subtasks` not empty has ended its turn while a background task of its own still runs, for example a wait for CI. A Claude Code session starts again by itself when the task ends, and a Codex session does not. So its work is not finished yet. The same holds for a `working` session whose `activity` reads "1 shell still running" or the like. The list shows ◉ on its line.
 
-The top level of the JSON also has `limits`: the plan limits with `name`, `percent` used and `resets_at` (Unix seconds), and `fetched_at`. `rex-agent limits` loads them again and prints them. Use it when the user asks how much of their plan is left.
+The top level of the JSON also has `limits`: the plan limits with `name`, `percent` used and `resets_at` (Unix seconds), and `fetched_at`. `codex_limits` holds the same for the ChatGPT plan, from the last reply of Codex. `rex-agent limits` loads them again and prints them. Use it when the user asks how much of their plan is left.
 
 `goal` is not null when the session has an active `/goal`. It holds the goal's text. Such a session keeps working by itself until the goal is met. The list shows ◎ on its line.
 
@@ -62,7 +62,7 @@ The user refers to sessions loosely: "the calendar one", "the PR review", "tab 2
 
 ## Find earlier work
 
-`~/rex-sessions` keeps a copy of every Claude Code session of this user, also of the closed ones and of those that Claude Code deleted.
+`~/rex-sessions` keeps a copy of every Claude Code and Codex session of this user, also of the closed and the deleted ones.
 
 ```sh
 rex-agent history                        # the last sessions
@@ -128,5 +128,5 @@ The other sessions hold the user's work and act with the user's authority.
 - A Codex session that stays on its login screen shows `needs you` with the kind `auth`. Only the user can log in.
 - A session shows `outside Rex`: it runs in another terminal. You can report on it, but not jump, type or close.
 - State looks wrong: Rex takes the state from what the agent reports to the terminal. Codex does this from version 0.163 on. `rex-agent show NAME` gives the truth on screen.
-- No 🚢 on a session with a commit that is not pushed: Codex sessions never have the mark. For Claude Code, the mark comes from a hook that Claude Code runs after each Bash command. A session that started before the hook was installed has none. `rex-agent doctor` says whether the hook is installed.
+- No 🚢 on a session with a commit that is not pushed: the mark comes from a hook that the agent runs after each shell command. Codex runs it only after the user trusts it, and Codex asks for that when it starts. A session that started before the hook was installed has none. `rex-agent doctor` says whether the hook is installed.
 - A jump focuses the pane but the tab does not change: the Rex app did not run the `rex_agent_go` action. Run `rex config reload`, then `rex-agent doctor`.
