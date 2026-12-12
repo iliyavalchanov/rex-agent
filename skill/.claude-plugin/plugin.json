@@ -1,0 +1,8 @@
+{
+  "name": "rex-agent",
+  "version": "1.18.0",
+  "description": "Shows your other agents and their state above the prompt. Press one to go to it.",
+  "author": { "name": "Iliya Valchanov" },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

@@ -158,6 +158,10 @@ if [ -d "$CLAUDE_HOME" ] && ! off skill "${REX_AGENT_SKILL:-${REX_CLAUDE_SESSION
   SKILL="$CLAUDE_HOME/skills/rex-agent"
   mkdir -p "$SKILL"
   cp "$DEST/skill/SKILL.md" "$SKILL/SKILL.md"
+  for part in .claude-plugin hooks types; do
+    rm -rf "${SKILL:?}/$part"
+    if [ "${REX_AGENT_ROW:-1}" != "0" ]; then cp -R "$DEST/skill/$part" "$SKILL/$part"; fi
+  done
 fi
 
 if [ "${REX_AGENT_LIMITS:-${REX_CLAUDE_SESSIONS_LIMITS:-1}}" = "0" ]; then "$TARGET" limits --off >/dev/null; fi

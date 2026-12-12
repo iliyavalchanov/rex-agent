@@ -77,6 +77,8 @@ class Install(unittest.TestCase):
             self.assertTrue(version.stdout.startswith("rex-agent "), version.stdout + version.stderr)
         self.assertEqual(self.read(".config/rex/init.lua").count(LINE), 1)
         self.assertTrue(os.path.isfile(self.path(".claude/skills/rex-agent/SKILL.md")))
+        for part in (".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.tsx", "types/index.d.ts"):
+            self.assertTrue(os.path.isfile(self.path(".claude/skills/rex-agent", part)), part)
         self.assertTrue(os.path.isdir(self.path(".cache/rex-agent")))
         self.assertEqual(self.hooks(), ['"$HOME/.local/bin/rex-agent" hook 2>/dev/null || true # rex-agent'])
 
