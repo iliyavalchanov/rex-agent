@@ -597,12 +597,15 @@ mv "$HOME/next" %s
         self.wait_for(master, "s shortcuts")
         self.seen = ""
         os.write(master, b"1")
-        self.wait_for(master, "s shortcuts")
+        go = os.path.join(self.home, ".cache", "rex-agent", "go.json")
+        deadline = time.time() + 20
+        while not os.path.exists(go) and time.time() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(go))
         time.sleep(1)
-        try:
-            self.wait_for(master, "→", 1)
-        except AssertionError:
-            pass
+        self.seen = ""
+        os.write(master, b"\x1b[<64;5;2M")
+        self.wait_for(master, "s shortcuts")
         self.assertNotIn("→", self.seen)
 
     def test_the_input_grows_with_the_text(self):

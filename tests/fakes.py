@@ -115,6 +115,9 @@ class World(unittest.TestCase):
         tools = os.path.join(self.home, "tools")
         self.env = {"HOME": self.home, "PATH": tools + ":/usr/bin:/bin", "REX_BIN_DIR": tools, "LANG": "en_US.UTF-8",
                     "REX_BLOCK": "b0", "TERM": "xterm"}
+        with open(os.path.join(tools, "osascript"), "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(os.path.join(tools, "osascript"), 0o755)
         self.world(0)
 
     def world(self, sessions, **more):
