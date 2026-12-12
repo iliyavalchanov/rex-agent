@@ -160,6 +160,8 @@ class Install(unittest.TestCase):
         self.write(".local/bin/claude", "#!/bin/sh\n", 0o755)
         self.assertIn("agent home", typed())
         self.assertIn("real rex", typed("help"))
+        os.rename(self.path(".local/bin/claude"), self.path(".local/bin/codex"))
+        self.assertIn("agent home", typed())
         self.assertEqual(self.wrapper().stdout, "real rex\n")
 
     def test_wrapper_never_runs_itself(self):

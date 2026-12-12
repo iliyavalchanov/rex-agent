@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import time
 import unittest
@@ -68,6 +69,33 @@ class History(World):
         self.assertIn("| bbbb2222 | ~ | Цена за Айнхел", brief)
         self.assertIn("They typed `rex`", brief)
         self.assertEqual(len(self.claudes()), 2)
+
+    def test_home_in_codex(self):
+        folder = os.path.join(self.home, ".codex")
+        os.makedirs(folder)
+        db = sqlite3.connect(os.path.join(folder, "state_5.sqlite"))
+        db.execute("CREATE TABLE threads(id, cwd, name, title, updated_at, archived, rollout_path)")
+        db.execute("INSERT INTO threads VALUES('cccc3333-0000', ?, NULL, 'Cart\ntotals', 1790000000, 0, '')", (self.home,))
+        db.commit()
+        db.close()
+        _, brief = self.home_session()
+        self.assertIn("| cccc3333-0000 | ~ | Cart totals | codex", brief)
+        self.write(os.path.join(self.home, "tools", "codex"), '#!/bin/sh\npwd > "$HOME/opened"\nprintf "%s\\n" "$@" >> "$HOME/opened"\n')
+
+        def opened(*args):
+            code, out = in_terminal([sys.executable, AGENT, "home", *args], env=self.env, cwd=self.home)
+            self.assertEqual(code, 0, out)
+            with open(os.path.join(self.home, "opened")) as f:
+                return f.read().splitlines()
+
+        here = os.path.join(self.home, "rex-sessions")
+        self.assertEqual(opened("--agent", "codex"), [here, "-c", "project_doc_max_bytes=1000000"])
+        told = os.path.join(here, "AGENTS.override.md")
+        self.assertEqual(os.stat(told).st_mode & 0o777, 0o600)
+        with open(told, encoding="utf-8") as f:
+            self.assertIn("| aaaa1111 | ~ | Calendar repair", f.read())
+        os.remove(os.path.join(self.home, "tools", "claude"))
+        self.assertEqual(opened()[1], "-c")
 
     def test_home_works_without_history(self):
         self.run_agent("history", "--off")

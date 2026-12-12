@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.21.0"
+VERSION = "1.22.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -598,15 +598,36 @@ def codex_topic(title, cwd):
     return head if last in folders else title
 
 
-def codex_thread(row):
-    """The id and the transcript of a Codex session. Codex keeps no process id, so the folder and the name must match
-    exactly one session. The format of that database is not documented, so a failure means no answer."""
+def codex_state():
+    """The newest database of Codex. The number in its name is the version."""
     def version(path):
         return int((re.findall(r"\d+", os.path.basename(path)) or ["0"])[0])
 
+    return max(glob.glob(os.path.join(CODEX_HOME, "state_*.sqlite")), key=version, default=None)
+
+
+def codex_saved():
+    """Every saved Codex session. The format of that database is not documented, so a failure means no sessions."""
+    path = codex_state()
+    if not path:
+        return []
+    try:
+        db = sqlite3.connect("file:%s?mode=ro" % quote(path), uri=True, timeout=2)
+        try:
+            found = db.execute("SELECT id, cwd, name, title, updated_at FROM threads WHERE archived = 0 AND title != ''").fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+    return [{"id": sid, "cwd": cwd, "title": name or title, "last": last, "agent": "codex"} for sid, cwd, name, title, last in found]
+
+
+def codex_thread(row):
+    """The id and the transcript of a Codex session. Codex keeps no process id, so the folder and the name must match
+    exactly one session. The format of that database is not documented, so a failure means no answer."""
     if not row["topic"]:
         return None, None
-    for path in sorted(glob.glob(os.path.join(CODEX_HOME, "state_*.sqlite")), key=version, reverse=True)[:1]:
+    for path in filter(None, [codex_state()]):
         try:
             db = sqlite3.connect("file:%s?mode=ro" % quote(path), uri=True, timeout=2)
             try:
@@ -2485,10 +2506,10 @@ QUEUE_AGE = 86400
 STARTING = 90
 INDEX_MOST = 1000
 FROM_LIST = "They wrote their first message to you in the list that shows all of them, and it opened this session in a new tab."
-FROM_REX = """They typed `rex` in a terminal, and it opened this session in ~/rex-sessions. That folder keeps a copy of every Claude Code session, and INDEX.md in it lists them all. The index is below, so you know what the user worked on and where. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project."""
+FROM_REX = """They typed `rex` in a terminal, and it opened this session in ~/rex-sessions. That folder keeps a copy of every Claude Code session, and INDEX.md in it lists them all. The index is below, so you know what the user worked on and where. A line that ends with "codex" is a Codex session: `codex resume ID` opens it again, and its transcript is the file in ~/.codex/sessions whose name ends with the ID. `rex-agent history` does not hold these. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project."""
 BRIEF = """# Your place among the user's other agents
 
-The user runs several agents at once in the Rex terminal, Claude Code and Codex, each in its own pane. %s You are a normal, full Claude Code session: do the work yourself with all your tools. What you have on top of that is the state of the other sessions below, and the `rex-agent` command to read them and act on them.
+The user runs several agents at once in the Rex terminal, Claude Code and Codex, each in its own pane. %s You are a normal, full session: do the work yourself with all your tools. What you have on top of that is the state of the other sessions below, and the `rex-agent` command to read them and act on them.
 
 The message can be about the other sessions, about earlier work, or about something new. Use what is below when it helps, and leave it aside when it does not.
 
@@ -2712,18 +2733,21 @@ def board(rows):
 
 def earlier(rows, every=False):
     """The last saved sessions that are not open now, or the index of every saved session."""
-    if not os.path.exists(HISTORY_DB):
-        return ""
     there = set() if every else {r["claude_session_id"] for r in rows}
-    try:
-        db = history_db()
+    found = []
+    if os.path.exists(HISTORY_DB):
         try:
-            found = [s for s in sessions_of(db) if s["id"] not in there]
-        finally:
-            db.close()
-    except (sqlite3.Error, OSError):
-        return ""
-    lines = ["- %s | %s | %s | %s" % (moment(s["last"]), s["id"][:8], tilde(s["cwd"]), clip(s["title"], 100)) for s in found[:INDEX_MOST if every else 20]]
+            db = history_db()
+            try:
+                found = [s for s in sessions_of(db) if s["id"] not in there]
+            finally:
+                db.close()
+        except (sqlite3.Error, OSError):
+            pass
+    if every:
+        found = sorted(found + codex_saved(), key=lambda s: s["last"] or 0, reverse=True)
+    lines = ["- %s | %s | %s | %s" % (moment(s["last"]), s["id"] if s.get("agent") else s["id"][:8], tilde(s["cwd"]), clip(" ".join(s["title"].split()), 100))
+             + (" | codex" if s.get("agent") else "") for s in found[:INDEX_MOST if every else 20]]
     title = "Index of the saved sessions, the newest %d of %d" % (len(lines), len(found)) if every else "Last closed sessions"
     return "\n\n## %s: date, ID, folder, title\n\n%s" % (title, "\n".join(lines)) if lines else ""
 
@@ -2798,8 +2822,10 @@ def cmd_ask(args):
 
 
 def cmd_home(args):
-    if not installed("claude"):
-        die("This needs Claude Code. Install it and log in once. The list works without it.")
+    agent = args.agent or ("codex" if installed("codex") and not installed("claude") else "claude")
+    if not installed(agent):
+        die("This needs Claude Code or Codex. Install one and log in once. The list works without them." if not args.agent
+            else "%s is not installed on this Mac." % {"claude": "Claude Code", "codex": "Codex"}[agent])
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         die("`rex-agent home` needs a terminal.", 2)
     os.makedirs(HISTORY, mode=0o700, exist_ok=True)
@@ -2809,9 +2835,13 @@ def cmd_home(args):
         except (OSError, sqlite3.Error) as e:
             print("The newest sessions are not in the index: %s" % e, file=sys.stderr)
     path = brief(FROM_REX, every=True)
+    command = ["claude", "--append-system-prompt-file", path]
+    if agent == "codex":
+        # Codex takes no file with extra instructions. It reads this one in its folder, and cuts it at 32 KB without the option.
+        os.replace(path, os.path.join(HISTORY, "AGENTS.override.md"))
+        command = ["codex", "-c", "project_doc_max_bytes=1000000"]
     os.chdir(HISTORY)
-    claude = shutil.which("claude") or os.path.join(HOME, ".local", "bin", "claude")
-    os.execv(claude, ["claude", "--append-system-prompt-file", path])
+    os.execv(shutil.which(agent) or os.path.join(HOME, ".local", "bin", agent), command)
 
 
 def wrap_draft(text, width):
@@ -3433,7 +3463,9 @@ def main():
     ask.add_argument("--dir", help="the folder; the current one when omitted")
     ask.add_argument("--focus", metavar="BLOCK", help=argparse.SUPPRESS)
     ask.set_defaults(func=cmd_ask)
-    sub.add_parser("home", help="open a Claude Code session here that knows every session, open and saved; the same as rex").set_defaults(func=cmd_home)
+    whole = sub.add_parser("home", help="open a session here that knows every session, open and saved; the same as rex")
+    whole.add_argument("--agent", choices=AGENTS, help="claude or codex; Claude Code when both are installed")
+    whole.set_defaults(func=cmd_home)
     close = sub.add_parser("close", help="exit a session and close its pane")
     close.add_argument("session")
     close.add_argument("--force", action="store_true")

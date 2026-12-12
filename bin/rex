@@ -1,9 +1,11 @@
 #!/bin/sh
 # rex-agent
-# Adds `rex ui`, and opens a Claude Code session on plain `rex`. Every other command goes to the real rex, unchanged.
+# Adds `rex ui`, and opens a Claude Code or Codex session on plain `rex`. Every other command goes to the real rex, unchanged.
 if [ "${1:-}" = "ui" ]; then exec "$HOME/.local/bin/rex-agent" "$@"; fi
-if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ] && { command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ]; }; then
-  exec "$HOME/.local/bin/rex-agent" home
+if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+  for agent in claude codex; do
+    if command -v "$agent" >/dev/null 2>&1 || [ -x "$HOME/.local/bin/$agent" ]; then exec "$HOME/.local/bin/rex-agent" home; fi
+  done
 fi
 IFS=:
 for dir in "${REX_BIN_DIR:-}" "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS" $PATH; do

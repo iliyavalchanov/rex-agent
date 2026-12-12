@@ -191,7 +191,7 @@ say "rex-agent is installed."
 if [ -n "$MOVED" ]; then say "It replaces rex-claude-sessions on this Mac. Your settings moved with it."; fi
 say "  command   $TARGET"
 if [ -n "$SECOND" ]; then say "  also      $SECOND, a second name for the same command"; fi
-if [ -n "$UI" ]; then say "  rex       $UI: plain rex opens a Claude Code session that knows all your sessions,"
+if [ -n "$UI" ]; then say "  rex       $UI: plain rex opens a session that knows all your sessions,"
   say "            rex ui opens the list, and every other command goes to Rex"; fi
 say "  files     $DEST"
 say "  Rex       one line added to $CONFIG"
