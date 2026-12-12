@@ -166,6 +166,20 @@ class Install(unittest.TestCase):
         self.assertEqual(self.read(".config/rex/init.lua").strip(), "-- mine")
         self.assertEqual(json.loads(self.read(".claude/settings.json")), {"model": "x"})
 
+    def test_history_is_copied_and_stays(self):
+        self.write(".claude/projects/-a/s1.jsonl", '{"type":"user","message":{"content":"hello"}}\n')
+        self.assertIn("history --off stops it", self.script("install.sh"))
+        self.assertIn("stays in", self.script("uninstall.sh"))
+        self.assertTrue(os.path.isfile(self.path("rex-sessions/projects.noindex/-a/s1.jsonl")))
+
+    def test_history_can_be_off(self):
+        self.write(".claude/projects/-a/s1.jsonl", "{}\n")
+        self.env["REX_AGENT_HISTORY"] = "0"
+        self.assertNotIn("rex-sessions", self.script("install.sh"))
+        del self.env["REX_AGENT_HISTORY"]
+        self.assertNotIn("rex-sessions", self.script("install.sh"))
+        self.assertFalse(os.path.exists(self.path("rex-sessions")))
+
     def test_uninstall_removes_an_old_install(self):
         self.old_install()
         self.write(".local/bin/sessions", '#!/bin/sh\n# %s\nexit 0\n' % OLD, 0o755)

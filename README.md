@@ -28,6 +28,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 
 - **The list, in every tab.** A compact pane sits above your top-right pane. It has one line per session, grouped by state, and it updates when a session changes state. A new tab gets its own list, and so does a new Rex session. Close the list in a tab, and that tab stays without it.
 - **A chat that runs your agents.** Press `/` or Cmd+Shift+J and tell the list what you want: "start three sessions in the api repo, one per failing test", "tell the calendar one that staging is fixed", "close everything that is done". It knows what each session does. It starts sessions in new tabs, instructs them, reads them, answers their prompts and closes them. Every tab shows the same conversation.
+- **A memory of every session.** Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each one in `~/rex-sessions`, with an index, on your Mac only. Ask the chat "what did we decide about the pricing page?" or "continue the calendar work from October". It finds the session, reads it and opens it again, also when Claude Code deleted it.
 - **At most 25 sessions at once.** Every open session counts, also the ones you started by hand. Ask for 30, and the rest wait in a queue. Each one starts when a session closes.
 - **Click to go there.** A click on a line switches Rex to that session's tab and focuses its pane. The arrow keys and Enter do the same, and so do the keys 1 to 9.
 - **Project names.** Every session that is not idle starts with the name of its project, and sessions of one project stand together. Press `g` in the list to add the names to the idle sessions too, and press it again to hide all names. The project is the repository of the session's folder, or the folder itself outside a repository. The list remembers the choice.
@@ -74,6 +75,11 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | `rex-agent start --dir FOLDER "prompt"` | Start a session in a new tab. `--name` names it, `--model` sets its model and `--beside NAME` opens it next to a session. `--batch` takes a JSON list and starts many. |
 | `rex-agent queue` | Print the sessions that wait for a place. `--clear` empties the queue. |
 | `rex-agent chat "text"` | Send a message to the chat. `--new` starts a new conversation, `--stop` stops the current message, `--log` prints every message and every command that the chat ran, and `--model NAME` changes its model. |
+| `rex-agent history "words"` | Search every saved session. Without words, print the last ones. |
+| `rex-agent history --show ID` | Print the messages of a saved session. Add words to see only the messages that hold them. |
+| `rex-agent history --resume ID` | Open a saved session in a new tab. Add a text to send it as the next prompt, and `--dir` when its folder moved. |
+| `rex-agent history --import FOLDER` | Add the sessions of an older copy of `~/.claude/projects`. |
+| `rex-agent history --off` | Stop the copying. `--on` starts it again. |
 | `rex-agent close NAME` | Exit a session, close its pane and print the command that resumes it. |
 | `rex-agent idle NAME` | Make a `done` session idle. Without `NAME`, the session that runs the command goes idle when its turn ends. |
 | `rex-agent limits` | Print the plan limits. `--off` hides them and stops loading them, `--on` brings them back. |
@@ -96,9 +102,10 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | `~/.config/rex/init.lua` | One line at the end. It loads `rex/rex-agent.lua`, which defines the picker, the jump and the Cmd+J key. |
 | `~/.claude/skills/rex-agent` | The skill. |
 | `~/.claude/settings.json` | One hook after Bash commands. It notes each commit that a session makes, for the ship mark. |
+| `~/rex-sessions` | A copy of your Claude Code sessions, `INDEX.md` and the search index. Only your user account can read the folder. |
 | `~/.cache/rex-agent` | A small file with the target of the last jump, one small file per commit that waits to ship, the state that the open lists share, the queue, and the log of the chat. |
 
-The installer keeps a copy of your `init.lua` and of your `settings.json` next to each file before it changes it. Everything runs on your Mac. This tool sends nothing to a server itself. For the plan limits and the chat, it runs Claude Code with your own login. A chat message sends your words and the list of sessions to Anthropic.
+The installer keeps a copy of your `init.lua` and of your `settings.json` next to each file before it changes it. Everything runs on your Mac. This tool sends nothing to a server itself. For the plan limits and the chat, it runs Claude Code with your own login. A chat message sends your words and the list of sessions to Anthropic, and also what the chat reads in your history to answer you. Transcripts can hold secrets that a session read or printed, so do not share `~/rex-sessions` or put it in a public repository.
 
 ## Settings
 
@@ -107,6 +114,7 @@ The installer keeps a copy of your `init.lua` and of your `settings.json` next t
 - **No `rex ui`.** Run the installer with `REX_AGENT_WRAPPER=0`. `rex-agent ui` still opens the list.
 - **No skill.** Run the installer with `REX_AGENT_SKILL=0`.
 - **No ship mark.** Run the installer with `REX_AGENT_HOOK=0`. `rex-agent hook --remove` takes the hook out later and `rex-agent hook --install` puts it back.
+- **No history.** Run the installer with `REX_AGENT_HISTORY=0`, or run `rex-agent history --off`. The copies that exist stay until you delete `~/rex-sessions`.
 - **No limits.** Run the installer with `REX_AGENT_LIMITS=0`, or run `rex-agent limits --off`.
 - **An alert.** Put an executable file at `~/.config/rex-agent/alert`. The list runs it once when a session moves to `done` or `needs you`, with the state, the session name and the topic as arguments. A session with an active goal alerts only when the goal is met. Use it for a sound or a notification. The list must be open for the alert to run.
 - **No labels.** Run `rex-agent label --reset`. `rex-agent label` turns them on again.
@@ -124,12 +132,15 @@ To remove everything:
 sh ~/.local/share/rex-agent/uninstall.sh
 ```
 
+This leaves `~/rex-sessions` in place, because it can hold the only copy of your older sessions. Delete the folder if you do not want it.
+
 ## How it works
 
 - **Sessions.** `rex-agent` asks Rex for every pane, its foreground process and its title, in one call. It matches the processes with the session files that Claude Code keeps in `~/.claude/sessions`.
 - **States.** Claude Code reports its state to the terminal with the Program Status Protocol. Rex keeps that state per pane, and the list reads it from Rex. Claude Code reports `done` at the end of a turn, and never that you read the result. So the `i` key and `rex-agent idle` write the idle report to the pane's terminal themselves, and Rex keeps it like any other report. The one-day rule changes only what the list shows.
 - **The list.** It is one Python file with no dependencies. It listens to `rex events`, so it redraws when a state changes and stays idle between changes. Only one of the open lists asks Rex. It keeps the result in `~/.cache/rex-agent`, and the lists in the other tabs read it there. When that list closes, another one takes over.
 - **The chat.** Each message runs `claude -p` in the background with your own login, so it uses your plan. The model is Sonnet. It gets the list of sessions and your words, and it keeps one conversation. It may run only `rex-agent` and `rex` commands. That is a limit on what it does by itself, not a sandbox: those commands can start programs and type into sessions. It may close sessions and answer their prompts without asking you, so read `rex-agent chat --log` to see what it did.
+- **The history.** One of the open lists copies the changed files of `~/.claude/projects` in the background, every 10 minutes and after a session closes. `rex-agent history` does the same before it answers. On an APFS disk a copy shares the blocks of the original, so it takes almost no space until Claude Code deletes the original. Nothing is ever deleted from the history. The index holds your prompts and Claude's replies, not the output of tools. It is an SQLite file that rex-agent builds again when it is missing. The folder with the copies is named `projects.noindex`, so that Spotlight does not index your transcripts. `--resume` puts a deleted session back in `~/.claude/projects` first.
 - **The ceiling.** `rex-agent start` holds it, under a lock, so it also holds when many commands start sessions at once. The open list starts the sessions in the queue. A session that you start by hand is never stopped, but it takes a place. The queue holds 50 sessions for at most one day.
 - **The ship mark.** Claude Code runs `rex-agent hook` in the background after each Bash command. When the command made a commit, the hook notes that commit for the session. The list then asks git whether a remote branch holds the commit, and shows 🚢 until one does. A repository with no remote gets no mark.
 - **The limits.** One of the open lists runs `claude -p "/usage"`, at most once in 10 minutes and only while a session works. That command calls no model, so it uses none of your plan. Claude Code saves the result in its `.claude.json`, and the list reads it there. When the numbers are more than 30 minutes old, the line shows their age. `r` in the list loads them again. The format of that file is not documented, so a new version of Claude Code can break this line. The rest of the list does not depend on it.

@@ -1,0 +1,141 @@
+import json
+import os
+import shutil
+import sys
+import time
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fakes import World
+
+ONE, TWO = "aaaa1111-0000", "bbbb2222-0000"
+
+
+def line(role, text, day=1, **more):
+    return json.dumps(dict({"type": role, "timestamp": "2026-10-%02dT10:00:00.000Z" % day, "message": {"role": role, "content": text}}, **more)) + "\n"
+
+
+class History(World):
+    def live(self, *parts):
+        return os.path.join(self.home, ".claude", "projects", *parts)
+
+    def kept(self, *parts):
+        return os.path.join(self.home, "rex-sessions", "projects.noindex", *parts)
+
+    def write(self, path, text, mode="w"):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, mode) as f:
+            f.write(text)
+
+    def setUp(self):
+        super().setUp()
+        self.one, self.two = self.live("-p", ONE + ".jsonl"), self.live("-p", TWO + ".jsonl")
+        self.write(self.one, line("user", "Fix the calendar sync", cwd=self.home)
+                   + line("user", "<system-reminder>zebra</system-reminder>") + line("user", "<task-notification>zebra</task-notification>")
+                   + line("user", [{"type": "tool_result", "content": "zebra"}]) + line("assistant", [{"type": "text", "text": "The timezone was wrong."}])
+                   + json.dumps({"type": "ai-title", "aiTitle": "Calendar repair"}) + "\n")
+        self.write(self.two, line("user", "Цена за Айнхел", 2, cwd=self.home) + line("assistant", "We agreed on 20K for the calendar.", 2))
+        self.write(self.live("-p", ONE, "subagents", "a.jsonl"), "{}\n")
+
+    def test_copies_and_lists_newest_first(self):
+        out = self.run_agent("history").splitlines()
+        self.assertIn("Цена за Айнхел", out[0])
+        self.assertIn("Calendar repair", out[1])
+        self.assertTrue(os.path.isfile(self.kept("-p", ONE, "subagents", "a.jsonl")))
+        self.assertEqual(os.stat(os.path.join(self.home, "rex-sessions")).st_mode & 0o777, 0o700)
+        with open(os.path.join(self.home, "rex-sessions", "INDEX.md"), encoding="utf-8") as f:
+            self.assertIn("(projects.noindex/-p/%s.jsonl)" % ONE, f.read())
+
+    def test_search(self):
+        self.assertIn("bbbb2222", self.run_agent("history", "айнхел"))
+        self.assertIn("aaaa1111", self.run_agent("history", "calendar timez"))
+        self.assertNotIn("bbbb2222", self.run_agent("history", "calendar timez"))
+        self.assertIn("No saved session", self.run_agent("history", "zebra"))
+        some = self.run_agent("history", "--search", '20K "OR (* unknownword')
+        self.assertIn("bbbb2222", some)
+        self.assertIn("hold some of them", some)
+        self.assertIn("No saved session", self.run_agent("history", "--search", "***"))
+
+    def test_a_deleted_session_stays(self):
+        self.run_agent("history", "--sync")
+        shutil.rmtree(self.live("-p"))
+        self.assertIn("The timezone was wrong.", self.run_agent("history", "--show", "aaaa"))
+
+    def test_reads_new_lines_once_and_a_changed_file_again(self):
+        self.run_agent("history", "--sync")
+        new = line("user", "Now the reminders", 3)
+        self.write(self.one, new[:30], "a")
+        self.assertIn("2 messages", self.run_agent("history", "--show", "aaaa"))
+        self.write(self.one, new[30:], "a")
+        self.assertIn("3 messages", self.run_agent("history", "--show", "aaaa"))
+        self.write(self.one, line("user", "Something else " * 200, 4, cwd=self.home))
+        self.assertIn("1 messages", self.run_agent("history", "--show", "aaaa"))
+        self.assertNotIn("aaaa1111", self.run_agent("history", "timezone"))
+
+    def test_an_emptied_file_does_not_replace_the_copy(self):
+        self.run_agent("history", "--sync")
+        self.write(self.one, "")
+        self.assertIn("The timezone was wrong.", self.run_agent("history", "--show", "aaaa"))
+
+    def test_a_broken_index_is_built_again(self):
+        self.run_agent("history", "--sync")
+        self.write(os.path.join(self.home, "rex-sessions", "index.db"), "not a database " * 100)
+        self.assertIn("aaaa1111", self.run_agent("history", "timezone"))
+
+    def test_show_only_the_messages_with_the_words(self):
+        out = self.run_agent("history", "--show", "aaaa", "timezone")
+        self.assertIn("The timezone was wrong.", out)
+        self.assertNotIn("Fix the calendar", out)
+        self.assertIn("No saved session", self.run_agent("history", "--show", "cccc", code=2))
+
+    def test_resume_puts_a_deleted_session_back(self):
+        self.run_agent("history", "--sync")
+        shutil.rmtree(self.live("-p"))
+        self.run_agent("history", "--resume", "aaaa", "go on")
+        pane, = self.claudes()
+        self.assertEqual(pane["command"], ["claude", "--resume", ONE, "--", "go on"])
+        self.assertEqual(pane["dir"], self.home)
+        self.assertLess(time.time() - os.path.getmtime(self.one), 60)
+        self.assertTrue(os.path.isfile(self.live("-p", ONE, "subagents", "a.jsonl")))
+
+    def test_resume_in_another_folder_when_the_old_one_is_gone(self):
+        self.write(self.one, line("user", "x", cwd="/gone"))
+        self.assertIn("--dir", self.run_agent("history", "--resume", "aaaa", code=2))
+        self.run_agent("history", "--resume", "aaaa", "--dir", self.home)
+        self.assertEqual(self.claudes()[0]["dir"], self.home)
+        self.assertTrue(os.path.isfile(self.live("".join(c if c.isalnum() else "-" for c in self.home), ONE + ".jsonl")))
+
+    def test_resume_waits_in_the_queue(self):
+        self.world(25)
+        self.assertIn("waits in the queue", self.run_agent("history", "--resume", "aaaa"))
+        self.assertIn("Calendar repair", self.run_agent("queue"))
+
+    def test_import_adds_but_never_replaces_newer(self):
+        self.run_agent("history", "--sync")
+        old = os.path.join(self.home, "backup", "projects", "-p")
+        self.write(os.path.join(old, "cccc3333.jsonl"), line("user", "An older one"))
+        self.write(os.path.join(old, ONE + ".jsonl"), line("user", "stale"))
+        os.utime(os.path.join(old, ONE + ".jsonl"), (1, 1))
+        self.assertIn("holds 3 sessions", self.run_agent("history", "--import", os.path.join(self.home, "backup")))
+        self.assertIn("The timezone was wrong.", self.run_agent("history", "--show", "aaaa"))
+        self.assertIn("holds no Claude", self.run_agent("history", "--import", os.path.join(self.home, "tools"), code=2))
+        self.assertTrue(os.path.isfile(os.path.join(old, "cccc3333.jsonl")))
+
+    def test_off_stops_the_copying_and_keeps_the_search(self):
+        self.run_agent("history", "--off")
+        self.assertIn("is off", self.run_agent("history", code=1))
+        self.assertFalse(os.path.exists(os.path.join(self.home, "rex-sessions")))
+        self.assertIn("holds 2 sessions", self.run_agent("history", "--on"))
+        self.run_agent("history", "--off")
+        self.write(self.one, line("user", "later words", 5), "a")
+        self.assertIn("No saved session", self.run_agent("history", "later"))
+        self.assertIn("aaaa1111", self.run_agent("history", "timezone"))
+
+    def test_the_chat_cannot_change_it(self):
+        for change in (["--off"], ["--on"], ["--import", self.home]):
+            self.assertIn("Only the user", self.run_agent("history", *change, code=2, REX_AGENT_CHAT="1"))
+        self.assertIn("aaaa1111", self.run_agent("history", "timezone", REX_AGENT_CHAT="1"))
+
+
+if __name__ == "__main__":
+    unittest.main()
