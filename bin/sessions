@@ -1530,7 +1530,7 @@ def cmd_ui(args):
 
         def grid():
             if not rows:
-                return [("\033[2m %s\033[0m" % ("no Claude sessions" if loaded else "loading…"), [])]
+                return [("\033[2m %s\033[0m" % ("no agents" if loaded else "loading…"), [])]
             per_line = max(1, cols // CELL)
             while per_line < len(rows) and -(-len(rows) // per_line) > height:
                 per_line += 1
@@ -1556,7 +1556,7 @@ def cmd_ui(args):
 
         def listing():
             waits = sum(1 for r in rows if to_ship(r))
-            lines = [("\033[1m Claude sessions\033[0m\033[2m · %d open%s · %s\033[0m"
+            lines = [("\033[1m Agents\033[0m\033[2m · %d open%s · %s\033[0m"
                       % (len(rows), " · %d to ship" % waits if waits else "", time.strftime("%H:%M")), [])]
             if not loaded:
                 lines.append(("\033[2m loading…\033[0m", []))
@@ -1710,7 +1710,7 @@ def cmd_ui(args):
     dirty.set()
     try:
         tty.setcbreak(fd)
-        sys.stdout.write("\033[?1049h\033[?25l\033[?1000h\033[?1006h\033[2J")
+        sys.stdout.write("\033]0;rex-agent\007\033[?1049h\033[?25l\033[?1000h\033[?1006h\033[2J")
         last = 0
         while not stop.is_set():
             projects = project_view()
@@ -1735,7 +1735,7 @@ def cmd_ui(args):
         for proc in list(listeners.values()):
             if proc is not None:
                 proc.terminate()
-        sys.stdout.write("\033[?1006l\033[?1000l\033[?25h\033[?1049l")
+        sys.stdout.write("\033[?1006l\033[?1000l\033[?25h\033[?1049l\033]0;\007")
         sys.stdout.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
