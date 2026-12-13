@@ -187,6 +187,25 @@ class Codex(World):
         self.run_agent("limits", "--off")
         self.assertEqual(json.loads(self.run_agent("--json"))["codex_limits"], {})
 
+    def test_limits_follow_the_agent_of_the_buttons(self):
+        loader = importlib.machinery.SourceFileLoader("rex_agent_limits", AGENT)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        window = {"name": "week", "percent": 1, "resets_at": None}
+        module.limits = lambda: {"windows": [window]}
+        module.codex_limits = lambda: {"windows": [window]}
+
+        def names(chosen, *agents):
+            return [line.split()[0] for line in module.limits_lines(70, False, [{"agent": a} for a in agents], chosen)]
+
+        self.assertEqual(names("claude", "claude"), ["week"])
+        self.assertEqual(names("codex", "claude"), ["Codex"])
+        self.assertEqual(names("claude", "claude", "codex"), ["Claude", "Codex"])
+        self.assertEqual(names("codex", "claude", "codex"), ["Claude", "Codex"])
+        # Without limits of Codex, the line says that it is the plan of Claude.
+        module.codex_limits = lambda: {}
+        self.assertEqual(names("codex", "claude"), ["Claude"])
+
     def test_codex_knows_its_own_session_by_its_id(self):
         self.codex()
         self.saved()

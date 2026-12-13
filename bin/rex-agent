@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.30.2"
+VERSION = "1.30.3"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -1188,13 +1188,16 @@ def reset_text(resets):
     return when.strftime("%H:%M" if when.date() == datetime.now().date() else "%a %H:%M")
 
 
-def limits_lines(width, color=True, rows=None):
-    """One line for each plan. The line of Codex shows while a Codex session is open."""
-    plans = [("Claude", limits())]
-    if rows is None or any(r["agent"] == "codex" for r in rows):
+def limits_lines(width, color=True, rows=None, chosen="claude"):
+    """One line for each plan. The line of Codex shows while a Codex session is open. When the buttons of the list open
+    Codex and no Codex session is open, its line takes the place of the other one."""
+    plans, running = [("Claude", limits())], rows is None or any(r["agent"] == "codex" for r in rows)
+    if running or chosen == "codex":
         plans.append(("Codex", codex_limits()))
     plans = [(name, found) for name, found in plans if found.get("windows")]
-    both = len(plans) > 1 or (plans and plans[0][0] == "Codex")
+    if not running and len(plans) > 1:
+        plans = plans[1:]
+    both = len(plans) > 1 or chosen == "codex" or (plans and plans[0][0] == "Codex")
     return [("%-7s" % name if both else "") + limits_line(found, width - (7 if both else 0), color) for name, found in plans]
 
 
@@ -2660,7 +2663,7 @@ def cmd_ui(args):
                                     for keys, does in SHORTCUTS if keys != "u" or newer()]
 
         compact = height <= 6
-        usage_lines = [] if compact else limits_lines(cols - 2, rows=rows)
+        usage_lines = [] if compact else limits_lines(cols - 2, rows=rows, chosen=chosen)
         tag = "" if compact else newer()
         last = height - 1 if tag else height
         if compact:
