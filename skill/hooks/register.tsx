@@ -51,6 +51,8 @@ let drawn = ''
 let timer: Timer | null = null
 let projects = ''
 let band = ''
+let isInput = false
+let isUsed = false
 
 const clip = (text: string, width: number) => (text.length > width ? `${text.slice(0, Math.max(1, width - 1))}…` : text)
 const rank = (state: string) => (ORDER.includes(state) ? ORDER.indexOf(state) : ORDER.length)
@@ -286,6 +288,16 @@ async function hand($: EngineInterface, name: string) {
   }
 }
 
+// Esc in the empty input of the list goes back to the list and closes this session.
+async function leaveInput($: EngineInterface) {
+  const home = await $.env.get('HOME')
+  const block = await $.env.get('REX_BLOCK')
+
+  if (home && block) {
+    await $.process.run([await pathOf($, home), 'ask', '--focus', block], { timeoutMs: 15_000 }).catch(() => undefined)
+  }
+}
+
 // Before the first message the list shows in the session, so the list pane of this tab closes.
 // The command keeps a pane that another agent uses, or the only one; the list in the session then stays hidden.
 async function clearTab($: EngineInterface) {
@@ -312,6 +324,15 @@ async function clearTab($: EngineInterface) {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+
+    // The input of the list: the list stands right above this session and moves it to a tab of its own.
+    if (await $.env.get('REX_AGENT_INPUT')) {
+      isInput = !isUsed
+      await update($, isStarted, () => true)
+
+      return started
+    }
+
     const said = await $.session.messages({ last: 1 })
 
     if (!('deny' in said) && said.length > 0) {
@@ -343,6 +364,9 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
+    isInput = false
+    isUsed = true
+
     if (e.agentId === undefined && !(await read($, isStarted))) {
       timer?.cancel()
       timer = null
@@ -397,6 +421,12 @@ export const register: Register = on => {
   })
 
   on('ui.key', { component: 'Prompt', key: 'escape' }, async ($, e, next) => {
+    if (isInput && (await $.prompt.read()).text === '') {
+      void leaveInput($)
+
+      return {}
+    }
+
     if (!(await pickedAgent($))) {
       return next(e)
     }
