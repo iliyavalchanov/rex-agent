@@ -32,6 +32,9 @@ const ASK_MS = 10_000
 // The list pane of a new tab opens a moment after the tab, so the session looks for it more than once.
 const CLEAR_MS = [300, 1800, 5000]
 const TAG = 18
+const TOPIC = 12
+// A phone with its keyboard open leaves about four rows, so a list this short spends them on sessions.
+const TIGHT = 8
 const AT_REST = ['done', 'idle']
 const ACTIVE = ['needs you', 'error', 'done', 'working']
 const ORDER = ['needs you', 'error', 'done', 'working', 'idle', 'unknown']
@@ -438,19 +441,38 @@ export const register: Register = on => {
     const columns = e.props.bodyColumns
     const ships = now.agents.filter(a => a.isShip).length
     const isMixed = new Set(now.agents.map(a => a.agent)).size > 1
+    const groups = new Set(now.agents.map(a => a.state)).size
+    const isTight = e.props.scroll.bodyRows < TIGHT && now.agents.length + groups + 1 > e.props.maxRows
+    const count = ` · ${now.agents.length} open${ships ? ` · ${ships} to ship` : ''}`
+    const keys = id === null ? ' · ↓ to choose' : ' · ↑↓ · enter go · i idle · g projects · esc'
+    const clock = ` · ${now.clock}`
+    const isWide = 'Agents'.length + count.length + clock.length + keys.length <= columns
     const rows = [
-      <Box>
+      <Text wrap="truncate-end">
         <Text bold>Agents</Text>
-        <Text dimColor>
-          {' '}
-          · {now.agents.length} open{ships ? ` · ${ships} to ship` : ''} · {now.clock} · {id === null ? '↓ to choose' : '↑↓ · enter go · i idle · g projects · esc'}
-        </Text>
-      </Box>,
+        <Text dimColor>{`${count}${isWide ? clock : ''}${keys}`}</Text>
+      </Text>,
     ]
+
+    if (isTight && e.props.scroll.bodyRows < 4) {
+      rows.pop()
+    }
+
+    // The text after the topic, the project before it, and the cells that are left for the topic.
+    const partsOf = (agent: Agent, hasName: boolean) => {
+      const age = hasName ? `${agent.agent} · ${agent.age}` : agent.age
+      const tail = agent.kind ? `${agent.kind} · ${age}` : age
+      const tag = isTagged(agent.state, now.view) && agent.project ? clip(agent.project, TAG) : ''
+      const room = columns - 8 - (agent.marks ? agent.marks.length + 3 : 0) - tail.length - (agent.isCostly ? 4 : 0) - (tag ? tag.length + 3 : 0)
+
+      return { tail, tag, room }
+    }
+
+    const isNamed = isMixed && now.agents.every(a => partsOf(a, true).room >= TOPIC)
     let group = ''
 
     now.agents.forEach((agent, n) => {
-      if (agent.state !== group) {
+      if (!isTight && agent.state !== group) {
         group = agent.state
         rows.push(
           <Text
@@ -463,10 +485,14 @@ export const register: Register = on => {
         )
       }
 
-      const age = isMixed ? `${agent.agent} · ${agent.age}` : agent.age
-      const tail = agent.kind ? `${agent.kind} · ${age}` : age
-      const tag = isTagged(agent.state, now.view) && agent.project ? clip(agent.project, TAG) : ''
-      const room = columns - 8 - (agent.marks ? agent.marks.length + 3 : 0) - tail.length - (agent.isCostly ? 4 : 0) - (tag ? tag.length + 3 : 0)
+      let { tail, tag, room } = partsOf(agent, isNamed)
+
+      if (tag && room < TOPIC) {
+        const short = tag.length - (TOPIC - room)
+        room = short >= 4 ? TOPIC : room + tag.length + 3
+        tag = short >= 4 ? clip(tag, short) : ''
+      }
+
       const body = [
         agent.isShip ? '🚢' : <Text color={agent.isMerged ? 'merged' : COLOR[agent.state] ?? 'inactive'}>{MARK[agent.state] ?? '?'}</Text>,
         agent.marks ? ` ${agent.marks} ` : ' ',
@@ -474,7 +500,7 @@ export const register: Register = on => {
         tag ? `${tag} ` : '',
         tag ? <Text dimColor>· </Text> : '',
         <Text underline inverse={id === null ? agent.isMe : agent.id === id}>
-          {clip(agent.label, Math.max(10, room))}
+          {clip(agent.label, Math.max(4, room))}
         </Text>,
         <Text dimColor>{`  ${tail}${agent.isCostly ? ' · $' : ''}`}</Text>,
       ]
