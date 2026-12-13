@@ -991,33 +991,89 @@ mv "$HOME/next" %s
                 self.assertIn("13m", frame)
             self.assertEqual("codex" in frame, cols == 67)
 
-    def test_a_button_under_the_sessions_opens_the_input(self):
+    BUTTONS = "\033[6;2H\033[1;7m n New agent \033[0m  \033[1;7m o Orchestrate \033[0m  \033[2mClaude Code · Tab\033[0m"
+
+    def test_two_buttons_under_the_sessions(self):
         self.world(2)
         master = self.open()
         self.wait_for(master, "s shortcuts")
         self.wait_for(master, "topic 2.")
-        self.wait_for(master, "\033[6;2H\033[1;7m Tell your agents what to do \033[0m")
+        self.wait_for(master, self.BUTTONS)
         self.assertNotIn("╭", self.seen)
         self.assertNotIn("you can write now", self.seen)
         os.write(master, b"\033[<0;30;7M")
         self.wait_for(master, "Starting Claude Code · you can write now")
         self.wait_for(master, "╭")
 
+    def test_new_agent_opens_a_tab_in_the_folder_of_this_tab(self):
+        folder = os.path.join(self.home, "project")
+        os.makedirs(folder)
+        self.world(2)
+        world = self.get()
+        world["panes"][1]["window"], world["panes"][1]["dir"] = "w0", folder
+        self.put(world)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        os.write(master, b"\033[<0;5;5M")
+        self.wait_for(master, "Opening Claude Code…")
+        self.until(lambda: len(self.claudes()) == 3 and os.path.exists(self.cache("go.json")), master=master)
+        pane = self.claudes()[-1]
+        self.assertEqual((pane["command"][:2], pane["dir"], pane["window"]), (["claude", "--append-system-prompt-file"], folder, "w3"))
+        note = self.brief(pane)
+        self.assertIn("New agent button", note)
+        self.assertIn("| claude | idle | ~/project", note)
+        self.assertNotIn("rex-agent tell", note)
+        with open(self.cache("go.json")) as f:
+            self.assertEqual(json.load(f)["block_id"], pane["block"])
+        self.assertEqual([p for p in self.claudes() if p["label"] == "Orchestrator"], [])
+        # The session has no message yet, so the button goes back to it.
+        world = self.get()
+        world["panes"][-1]["state"] = "idle"
+        self.put(world)
+        os.remove(self.cache("go.json"))
+        os.write(master, b"n")
+        self.until(lambda: os.path.exists(self.cache("go.json")), master=master)
+        self.assertEqual(len(self.claudes()), 3)
+        # After its first message the button opens the next one. Codex starts plain.
+        world = self.get()
+        world["panes"][-1]["state"] = "done"
+        self.put(world)
+        os.write(master, b"\tn")
+        self.until(lambda: len(self.claudes()) == 4, master=master)
+        self.assertEqual((self.claudes()[-1]["command"], self.claudes()[-1]["dir"]), (["codex"], folder))
+
+    def test_start_here_is_the_new_agent_button_for_a_key(self):
+        self.world(1)
+        self.assertEqual(self.run_agent("start", "--here", "b1", REX_BLOCK=""), "")
+        pane = self.claudes()[-1]
+        self.assertEqual((len(self.claudes()), pane["dir"], pane["command"][0]), (2, self.home, "claude"))
+        with open(self.cache("go.json")) as f:
+            self.assertEqual(json.load(f)["block_id"], pane["block"])
+        world = self.get()
+        world["panes"][-1]["state"] = "idle"
+        self.put(world)
+        self.run_agent("start", "--here", "b1", REX_BLOCK="")
+        self.assertEqual(len(self.claudes()), 2)
+
     BOX = {"claude": "──────\n❯\xa0", "codex": "──────\n› Ask Codex"}
 
     def change(self, **more):
         self.put(dict(self.get(), **more))
 
-    def until(self, what, seconds=20):
+    def until(self, what, seconds=20, master=None):
+        """With a list on screen, read what it draws, or it stops when its terminal is full."""
         deadline = time.time() + seconds
         while not what():
             self.assertLess(time.time(), deadline, json.dumps(self.get(), indent=1))
-            time.sleep(0.1)
+            if master is None:
+                time.sleep(0.1)
+            elif select.select([master], [], [], 0.1)[0]:
+                self.seen += os.read(master, 65536).decode("utf-8", "ignore")
 
-    def test_the_input_is_claude_code_under_the_list(self):
+    def test_the_orchestrator_is_claude_code_under_the_list(self):
         self.write_in("claude")
 
-    def test_the_input_is_codex_under_the_list(self):
+    def test_the_orchestrator_is_codex_under_the_list(self):
         self.write_in("codex")
 
     def write_in(self, agent):
@@ -1037,35 +1093,62 @@ mv "$HOME/next" %s
         os.write(master, "fiy\x7fx the café /s\r".encode())
         self.wait_for(master, "fix the café /s")
         self.until(lambda: len(self.claudes()) == 3)
-        pane = self.claudes()[-1]
-        self.assertEqual((pane["command"][0], pane["dir"], pane["env"], pane["window"]), (agent, folder, {"REX_AGENT_INPUT": "1"}, None))
-        self.assertIn("topic 2.", self.brief(pane))
+        pane, history = self.claudes()[-1], os.path.join(self.home, "rex-sessions")
+        self.assertEqual((pane["command"][0], pane["dir"], pane["env"], pane["window"], pane["label"]),
+                         (agent, history, {"REX_AGENT_ORCHESTRATOR": "1"}, None, "Orchestrator"))
+        if agent == "codex":
+            with open(os.path.join(history, "AGENTS.override.md")) as f:
+                brief = f.read()
+        else:
+            brief = self.brief(pane)
+        self.assertIn("topic 2.", brief)
+        self.assertIn("You are their orchestrator", brief)
         self.assertNotIn("typed", self.get())
         self.change(screen=self.BOX[agent])
         self.until(lambda: ["send-key", pane["block"], "enter"] in self.get()["sent"])
         self.assertEqual("".join(self.get()["typed"]), "fiy\x7fx the café /s")
         self.assertEqual([self.get()["focused"], self.claudes()[-1]["window"], self.claudes()[-1]["moved"]], [pane["block"], "w0", ["vertical", "after"]])
-        self.seen = ""
-        os.write(master, b"r")
-        time.sleep(2)
+
+        def orchestrator(**more):
+            world = self.get()
+            world["panes"][3].update(more)
+            self.put(world)
+            self.seen = ""
+            os.write(master, b"r")
+
+        # It works on the message and stays under the list. It is no session of the list, and no tab opens for it.
+        self.until(lambda: self.seen.rstrip().endswith("s shortcuts\033[0m\033[K"), master=master)
+        orchestrator(state="working")
+        deadline = time.time() + 2
+        self.until(lambda: time.time() > deadline, master=master)
         self.assertNotIn("new 3", self.seen)
-        world = self.get()
-        world["panes"][3]["state"] = "working"
-        self.put(world)
+        self.assertNotIn("● working", self.seen)
+        self.assertEqual([(p["block"], p["window"]) for p in self.get()["panes"][3:]], [(pane["block"], "w0")])
+        # The user hides it. It keeps running in no tab, and the button shows its state.
+        self.run_agent("ask", "--focus", pane["block"])
+        self.assertEqual([self.get()["panes"][3]["window"], self.get()["focused"]], [None, "b0"])
         os.write(master, b"r")
-        self.wait_for(master, "new 3")
-        moved, beside = self.get()["panes"][3:5]
-        self.assertEqual([moved["window"], beside["label"]], [beside["window"], "rex-agent"])
-        self.assertNotEqual(moved["window"], "w0")
-        self.until(lambda: os.path.exists(self.cache("go.json")))
+        self.wait_for(master, "\033[36m● working\033[0m")
+        orchestrator(state="done", at="2999-01-01T00:00:00Z")
+        self.wait_for(master, "\033[32m✔ answered\033[0m")
+        orchestrator(state="blocked", kind="permission")
+        self.wait_for(master, "▲ needs you")
+        # The button brings the same session back, also from another tab.
+        for window in (None, "w7"):
+            orchestrator(window=window)
+            self.wait_for(master, "▲ needs you")
+            os.write(master, b"o")
+            self.until(lambda: self.get()["panes"][3]["window"] == "w0" and self.get()["focused"] == pane["block"], master=master)
+            self.until(lambda: "Starting" in self.seen and self.seen.rstrip().endswith("s shortcuts\033[0m\033[K"), master=master)
+        self.assertEqual(len(self.claudes()), 3)
 
     def test_tab_switches_the_agent_and_the_list_remembers_it(self):
         self.world(1, screen="starting")
         master = self.open()
         self.wait_for(master, "topic 1.")
-        self.wait_for(master, "Claude Code · press /")
+        self.wait_for(master, "Claude Code · Tab")
         os.write(master, b"\t")
-        self.wait_for(master, "Codex · press /")
+        self.wait_for(master, "Codex · Tab")
         self.seen = ""
         os.write(master, b"/")
         self.wait_for(master, "Starting Codex · you can write now · Tab Claude Code")
@@ -1092,32 +1175,56 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 1.")
         os.write(master, b"/hello\r")
         self.until(lambda: any(p.get("moved") for p in self.claudes()))
-        self.wait_for(master, "Answer Claude Code below first")
+        self.wait_for(master, "Answer the orchestrator below first")
         self.assertEqual(self.get()["sent"], [])
         self.change(screen=self.BOX["claude"])
         self.until(lambda: self.get()["sent"])
         self.assertEqual(self.get()["typed"], ["hello"])
 
-    def test_no_input_above_the_ceiling_or_without_an_agent(self):
-        self.world(25)
+    def test_no_new_agent_above_the_ceiling_and_no_button_without_an_agent(self):
+        self.world(25, screen="starting")
         master = self.open(rows=60)
         self.wait_for(master, "topic 25.")
-        os.write(master, b"/")
+        os.write(master, b"n")
         self.wait_for(master, "25 sessions run. Close one first.")
+        self.assertEqual(len(self.claudes()), 25)
+        # The orchestrator is no session of the list, so it still opens.
+        os.write(master, b"o")
+        self.until(lambda: len(self.claudes()) == 26, master=master)
+        os.write(master, b"\x1b")
+        self.until(lambda: len(self.claudes()) == 25, master=master)
         for agent in ("claude", "codex"):
             os.remove(os.path.join(self.home, "tools", agent))
-        os.write(master, b"/")
-        self.wait_for(master, "This needs Claude Code or Codex.")
+        for key in (b"n", b"o"):
+            self.seen = ""
+            os.write(master, key)
+            self.wait_for(master, "This needs Claude Code or Codex.")
 
-    def test_back_from_the_input_closes_it_only_when_it_is_empty(self):
-        for screen, left in (("❯ fix", 2), ("❯ ", 1)):
-            self.world(1, screen=screen)
+    def test_back_from_the_orchestrator_hides_it_and_returns_the_focus(self):
+        for label, came, back in (("Orchestrator", "b1", "b1"), ("rex-agent input", "b9", "b0"), ("Orchestrator", None, "b0")):
+            self.world(1, screen="❯ fix")
             world = self.get()
-            world["panes"].append(dict(world["panes"][1], block="b2", window="w0", label="rex-agent input"))
+            world["panes"][1]["window"] = "w0"
+            world["panes"].append(dict(world["panes"][1], block="b2", label=label))
             world["count"] = 2
             self.put(world)
+            if came:
+                os.makedirs(os.path.dirname(self.cache("x")), exist_ok=True)
+                with open(self.cache("orchestrator-from.json"), "w") as f:
+                    json.dump({"block": came}, f)
             self.run_agent("ask", "--focus", "b2")
-            self.assertEqual([len(self.claudes()), self.get()["focused"], self.get()["sent"]], [left, "b0", []])
+            self.assertEqual([[p["window"] for p in self.claudes()], self.get()["focused"], self.get()["sent"]], [["w0", None], back, []])
+            self.assertEqual([r["topic"] for r in json.loads(self.run_agent("--json"))["sessions"]], ["topic 1."])
+
+    def test_the_key_from_a_pane_calls_the_orchestrator_and_notes_the_pane(self):
+        self.world(1)
+        world = self.get()
+        world["panes"][1]["window"] = "w0"
+        self.put(world)
+        self.run_agent("ask", "--focus", "b1")
+        self.assertEqual([self.get()["focused"], self.get()["sent"]], ["b0", [["send", "b0", "\x1b[97~"]]])
+        with open(self.cache("orchestrator-from.json")) as f:
+            self.assertEqual(json.load(f), {"block": "b1"})
 
     def test_typed_text_pastes_and_enter_go_to_the_agent_apart(self):
         agent = importlib.util.module_from_spec(importlib.util.spec_from_loader("ra", importlib.machinery.SourceFileLoader("ra", AGENT)))
@@ -1167,13 +1274,13 @@ mv "$HOME/next" %s
         self.world(2)
         master = self.open(rows=10)
         self.wait_for(master, "topic 2.")
-        self.wait_for(master, "\033[6;2H\033[1;7m Tell your agents what to do \033[0m")
+        self.wait_for(master, self.BUTTONS)
 
     def test_no_command_opens_the_list_in_a_terminal(self):
         self.world(2)
         master = self.open(command=())
         self.wait_for(master, "topic 2.")
-        self.assertIn("Tell your agents what to do", self.seen)
+        self.assertIn(" n New agent ", self.seen)
 
     def test_no_command_prints_the_table_to_a_pipe(self):
         self.world(2)

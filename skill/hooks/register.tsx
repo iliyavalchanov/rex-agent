@@ -54,7 +54,7 @@ let drawn = ''
 let timer: Timer | null = null
 let band = ''
 let isInput = false
-let isUsed = false
+let isBusy = false
 
 const clip = (text: string, width: number) => (text.length > width ? `${text.slice(0, Math.max(1, width - 1))}…` : text)
 const rank = (state: string) => (ORDER.includes(state) ? ORDER.indexOf(state) : ORDER.length)
@@ -245,7 +245,7 @@ async function dockList($: EngineInterface) {
   }
 }
 
-// Esc in the empty input of the list goes back to the list and closes this session.
+// Esc at the empty prompt of the orchestrator hides it. It keeps running, and the list shows its state.
 async function leaveInput($: EngineInterface) {
   const home = await $.env.get('HOME')
   const block = await $.env.get('REX_BLOCK')
@@ -282,9 +282,10 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
 
-    // The input of the list: the list stands right above this session and moves it to a tab of its own.
-    if (await $.env.get('REX_AGENT_INPUT')) {
-      isInput = !isUsed
+    // The orchestrator: the list stands right above this session, so it draws no list of its own.
+    if (await $.env.get('REX_AGENT_ORCHESTRATOR')) {
+      isInput = true
+      isBusy = (await $.session.info()).state?.status === 'busy'
       await update($, isStarted, () => true)
 
       return started
@@ -319,10 +320,13 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('turn.start', async ($, e, next) => {
-    isInput = false
-    isUsed = true
+  on('session.state', ($, e, next) => {
+    isBusy = e.status === 'busy'
 
+    return next(e)
+  })
+
+  on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined && !(await read($, isStarted))) {
       timer?.cancel()
       timer = null
@@ -376,7 +380,8 @@ export const register: Register = on => {
   })
 
   on('ui.key', { component: 'Prompt', key: 'escape' }, async ($, e, next) => {
-    if (isInput && (await $.prompt.read()).text === '') {
+    // While a turn runs, Esc must stop that turn.
+    if (isInput && !isBusy && (await $.prompt.read()).text === '') {
       void leaveInput($)
 
       return {}
