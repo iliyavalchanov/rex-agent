@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.30.3"
+VERSION = "1.30.4"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2621,8 +2621,7 @@ def cmd_ui(args):
         def listing():
             waits = sum(1 for r in rows if to_ship(r))
             head = " · %d open%s" % (len(rows), " · %d to ship" % waits if waits else "")
-            clock = time.strftime(" · %H:%M")
-            lines = [("\033[1m Agents\033[0m\033[2m%s\033[0m" % (head + clock if len(" Agents" + head + clock) < cols else head), [])]
+            lines = [("\033[1m Agents\033[0m\033[2m%s\033[0m" % head, [])]
             if not loaded:
                 lines.append(("\033[2m loading…\033[0m", []))
             group, mixed, wide = None, len({r["agent"] for r in rows}) > 1, 1 if waits else 0
