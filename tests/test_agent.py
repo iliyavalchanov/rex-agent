@@ -1281,6 +1281,47 @@ mv "$HOME/next" %s
             os.write(master, key)
             self.wait_for(master, "This needs Claude Code or Codex.")
 
+    def test_on_a_phone_the_orchestrator_has_a_tab_of_its_own(self):
+        self.world(1, phone=True, screen="starting")
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+        self.wait_for(master, self.BUTTONS)
+        os.write(master, b"o")
+        self.until(lambda: self.get().get("shown"), master=master)
+        pane = self.claudes()[-1]
+        self.assertEqual(pane["label"], "Orchestrator")
+        self.assertNotIn(pane["window"], (None, "w0"))
+        self.assertEqual([p["block"] for p in self.get()["panes"] if p["window"] == pane["window"]], [pane["block"]])
+        self.assertEqual((self.get()["shown"], self.get()["focused"]), ("window_id=" + pane["window"], pane["block"]))
+        # No list comes into that tab.
+        self.run_agent("dock")
+        self.assertEqual([p["block"] for p in self.get()["panes"] if p["window"] == pane["window"]], [pane["block"]])
+        # The next tap goes back to the same tab.
+        self.change(shown=None, screen=self.BOX["claude"])
+        self.ready(master)
+        os.write(master, b"o")
+        self.until(lambda: self.get().get("shown"), master=master)
+        windows = lambda: [p["window"] for p in self.get()["panes"] if p["label"] == "Orchestrator"]
+        self.assertEqual(windows(), [pane["window"]])
+        # On the Mac it comes under the list.
+        self.change(phone=False)
+        self.ready(master)
+        os.write(master, b"o")
+        self.until(lambda: windows() == ["w0"], master=master)
+
+    def test_the_orchestrator_hides_from_a_tab_of_its_own(self):
+        self.world(2)
+        world = self.get()
+        world["panes"][2]["label"] = "Orchestrator"
+        self.put(world)
+        os.makedirs(os.path.dirname(self.cache("x")), exist_ok=True)
+        with open(self.cache("orchestrator-from.json"), "w") as f:
+            json.dump({"block": "b1"}, f)
+        self.run_agent("ask", "--focus", "b2")
+        self.assertIsNone(self.get()["panes"][2]["window"])
+        with open(self.cache("go.json")) as f:
+            self.assertEqual(json.load(f)["block_id"], "b1")
+
     def test_back_from_the_orchestrator_hides_it_and_returns_the_focus(self):
         for label, came, back in (("Orchestrator", "b1", "b1"), ("rex-agent input", "b9", "b0"), ("Orchestrator", None, "b0")):
             self.world(1, screen="❯ fix")
