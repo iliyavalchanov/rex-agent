@@ -14,7 +14,7 @@ export type Agent = {
   marks: string
 }
 
-export type Board = { agents: Agent[]; view: number; clock: string }
+export type Board = { agents: Agent[]; view: number }
 
 declare module 'claude-code' {
   interface PluginState {

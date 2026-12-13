@@ -92,9 +92,8 @@ const inOrder = (rows: Row[], view: number) => {
     .map(one => one.r)
 }
 
-const toBoard = (rows: Row[], me: string | undefined, view: number, clock: string): Board => ({
+const toBoard = (rows: Row[], me: string | undefined, view: number): Board => ({
   view,
-  clock,
   agents: inOrder(rows, view).map(r => ({
     id: r.rex ? r.rex.block_id : `pid:${r.pid}`,
     block: r.rex ? r.rex.block_id : null,
@@ -157,9 +156,7 @@ async function refresh($: EngineInterface) {
   last = (await rowsNow($, dir, home, now).catch(() => undefined)) ?? last
   const chosen = await $.fs.read(`${dir}/project-view`).catch(() => '')
   const view = chosen.trim() === 'off' ? 0 : chosen.trim() === 'all' ? 2 : 1
-  const time = new Date(now)
-  const clock = `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`
-  const next = toBoard(last, await $.env.get('REX_BLOCK'), view, clock)
+  const next = toBoard(last, await $.env.get('REX_BLOCK'), view)
   const text = JSON.stringify(next)
 
   if (text !== drawn) {
@@ -450,12 +447,10 @@ export const register: Register = on => {
     const isTight = e.props.scroll.bodyRows < TIGHT && now.agents.length + groups + 1 > e.props.maxRows
     const count = ` · ${now.agents.length} open${ships ? ` · ${ships} to ship` : ''}`
     const keys = id === null ? ' · ↓ to choose' : ' · ↑↓ · enter go · i idle · g projects · esc'
-    const clock = ` · ${now.clock}`
-    const isWide = 'Agents'.length + count.length + clock.length + keys.length <= columns
     const rows = [
       <Text wrap="truncate-end">
         <Text bold>Agents</Text>
-        <Text dimColor>{`${count}${isWide ? clock : ''}${keys}`}</Text>
+        <Text dimColor>{`${count}${keys}`}</Text>
       </Text>,
     ]
 
