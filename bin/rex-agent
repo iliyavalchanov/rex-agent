@@ -1214,6 +1214,29 @@ def limits_line(found, width, color=True):
     return clip(plain, width)
 
 
+CODEX_ROWS = 10
+
+
+def cmd_above(args):
+    """The list as plain text, for a screen that shows one pane. It leaves the rows that Codex needs for its first screen."""
+    if os.path.exists(ROW_OFF):
+        sys.exit(1)
+    rows, _ = collect()
+    if not rows:
+        sys.exit(1)
+    cols, height = shutil.get_terminal_size((48, 22))
+    most = max(3, height - CODEX_ROWS - 1)
+    shown = rows if len(rows) <= most else rows[:most - 1]
+    print("\033[1m Agents\033[0m\033[2m · %d open\033[0m" % len(rows))
+    for r in shown:
+        marks = (" " + WAIT if backgrounded(r) else "") + (" " + GOAL if r["goal"] else "")
+        tail = r["age"] + (COST if costly(r) else "")
+        used = 7 + (WAIT_CELLS if backgrounded(r) else 0) + (GOAL_CELLS if r["goal"] else 0) + len(tail)
+        print(" %s%s %s\033[2m  %s\033[0m" % (mark_of(r, 1), marks, clip(r["topic"] or r["name"], max(4, cols - used)), tail))
+    if len(shown) < len(rows):
+        print("\033[2m    %d more\033[0m" % (len(rows) - len(shown)))
+
+
 def cmd_limits(args):
     if args.on or args.off:
         os.makedirs(STATE_DIR, exist_ok=True)
@@ -1973,7 +1996,7 @@ def put_list(bar, count, above=None):
     if not tiled:
         return
     anchor = next((p for p in tiled if p["block_id"] == above), None) or top_right(tiled)
-    cells = window_cells([p for p in LAST["panes"] if p["session_id"] == bar["session_id"]]).get(bar["session_id"], CELLS)
+    cells = window_cells([p for p in LAST["panes"] if p["window_id"] == bar["window_id"]]).get(bar["session_id"], CELLS)
     split = list_split([0, 0, 1, 1] if len(tiled) == 1 else anchor["rect"], cells, count, bool(above))
     rex("api", "call", "-s", bar["session_id"], "session.move_block",
         json.dumps(dict(split, block_id=bar["block_id"], anchor_block_id=anchor["block_id"])))
@@ -4315,6 +4338,7 @@ def main():
     hook.add_argument("--install", action="store_true", help="add the hook to the settings of Claude Code and Codex")
     hook.add_argument("--remove", action="store_true", help="remove the hook from the settings of Claude Code and Codex")
     hook.set_defaults(func=cmd_hook)
+    sub.add_parser("above", help="print the short list that stands above Codex on a phone").set_defaults(func=cmd_above)
     plan = sub.add_parser("limits", help="print how much of your Claude and ChatGPT plan limits is used")
     plan.add_argument("--on", action="store_true", help="show the limits in the list")
     plan.add_argument("--off", action="store_true", help="hide the limits and stop loading them")

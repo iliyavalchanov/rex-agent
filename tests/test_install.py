@@ -200,6 +200,30 @@ class Install(unittest.TestCase):
         self.script("uninstall.sh")
         self.assertEqual(self.read(".local/bin/rex"), "#!/bin/sh\necho mine\n")
 
+    def test_codex_prints_the_list_on_a_phone(self):
+        os.makedirs(self.path(".codex"))
+        self.write(".zshrc", "export MINE=1")
+        self.script("install.sh")
+        self.script("install.sh")
+        self.assertEqual(self.read(".zshrc").count("codex.zsh ] &&"), 1)
+        self.assertTrue(self.read(".zshrc").startswith("export MINE=1\n"))
+        self.write("tools/codex", '#!/bin/sh\necho "codex:$*"\n', 0o755)
+        self.write(".local/bin/rex-agent", "#!/bin/sh\necho list\n", 0o755)
+        env = dict(self.env, PATH=self.path("tools") + ":" + self.env["PATH"], REX_BLOCK="b1")
+
+        def typed(command, **more):
+            return in_terminal(["/bin/zsh", "-c", ". ~/.zshrc; " + command], env=dict(env, **more))[1]
+
+        phone = "list\ncodex:--no-alt-screen -c tui.show_tooltips=false\n"
+        self.assertEqual(typed("COLUMNS=48; codex"), phone)
+        self.assertEqual(typed("COLUMNS=107; codex"), "codex:\n")
+        self.assertEqual(typed("COLUMNS=48; codex resume 'a b'"), "codex:resume a b\n")
+        self.assertEqual(typed("COLUMNS=48; codex", REX_BLOCK=""), "codex:\n")
+        self.write(".local/bin/rex-agent", "#!/bin/sh\n# rex-agent\nexit 1\n", 0o755)
+        self.assertEqual(typed("COLUMNS=48; codex"), "codex:\n")
+        self.script("uninstall.sh")
+        self.assertEqual(self.read(".zshrc").strip(), "export MINE=1")
+
     def test_wrapper_can_be_turned_off(self):
         self.script("install.sh")
         self.env["REX_AGENT_WRAPPER"] = "0"

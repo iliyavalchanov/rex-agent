@@ -200,6 +200,16 @@ class Codex(World):
         rows = json.loads(self.run_agent("--json", REX_BLOCK="b1", CODEX_THREAD_ID="t2"))["sessions"]
         self.assertEqual([r["topic"] for r in rows if r["me"]], [])
 
+    def test_list_on_a_phone(self):
+        self.world(14)
+        out = self.run_agent("above", COLUMNS="48", LINES="22")
+        lines = re.sub(r"\x1b\[[\d;]*m", "", out).splitlines()
+        self.assertEqual(len(lines), 12)
+        self.assertEqual(lines[0], " Agents · 14 open")
+        self.assertIn("4 more", lines[-1])
+        self.assertTrue(all(len(line) < 48 for line in lines), lines)
+        self.assertEqual(len(self.run_agent("above", COLUMNS="48", LINES="44").splitlines()), 15)
+
     def test_topic_keeps_a_bar_of_its_own(self):
         self.codex(title="a | b")
         self.assertEqual(self.row()["topic"], "a | b")
@@ -312,6 +322,13 @@ class AboveCodex(unittest.TestCase):
             self.agent.lift_lists([self.row(state="working", topic="Fix it")], lifted)
         self.assertEqual(lifted, {})
         self.assertEqual([(m["direction"], m["side"]) for m in self.moves[1:]], [("horizontal", "after")])
+
+    def test_the_height_comes_from_the_tab_itself(self):
+        asked = []
+        self.agent.window_cells = lambda panes: asked.extend(panes) or {"s1": (200, 60)}
+        self.agent.LAST["panes"].append(dict(self.pane("b9", "phone", [0, 0.6, 1, 0.4]), window_id="w2"))
+        self.agent.lift_lists([self.row()], {})
+        self.assertEqual({p["window_id"] for p in asked}, {"w1"})
 
     def test_the_list_stays(self):
         for rows in ([self.row(agent="claude")], [self.row(topic="Fix it")], [self.row(state="done")], [self.row(), self.row(agent="claude")]):

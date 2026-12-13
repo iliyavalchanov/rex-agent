@@ -10,6 +10,8 @@ WRAPPER="$HOME/.local/bin/rex"
 CONFIG="${REX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua}"
 LOADS="rex-agent/rex/rex-agent.lua"
 OLD_LOADS="$OLD/rex/claude-sessions.lua"
+ZSHRC="${ZDOTDIR:-$HOME}/.zshrc"
+SHELL_LOADS="rex-agent/shell/codex.zsh"
 CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 
 say() { printf '%s\n' "$*"; }
@@ -35,6 +37,13 @@ if [ -f "$CONFIG" ] && grep -qF -e "$LOADS" -e "$OLD_LOADS" "$CONFIG"; then
   cat "$CONFIG.tmp-$MARK" > "$CONFIG"
   rm -f "$CONFIG.tmp-$MARK"
   say "Removed the rex-agent line from $CONFIG"
+fi
+
+if grep -qF "$SHELL_LOADS" "$ZSHRC" 2>/dev/null; then
+  grep -vF "$SHELL_LOADS" "$ZSHRC" > "$ZSHRC.tmp-$MARK" || true
+  cat "$ZSHRC.tmp-$MARK" > "$ZSHRC"
+  rm -f "$ZSHRC.tmp-$MARK"
+  say "Removed the rex-agent line from $ZSHRC"
 fi
 
 rm -rf "$CLAUDE_HOME/skills/rex-agent" "$HOME/.agents/skills/rex-agent" "$CLAUDE_HOME/skills/$OLD" "$HOME/.cache/rex-agent" "$HOME/.cache/$OLD"
