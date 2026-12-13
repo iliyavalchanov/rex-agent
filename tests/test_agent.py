@@ -758,6 +758,23 @@ mv "$HOME/next" %s
         fcntl.flock(lock, fcntl.LOCK_EX)
         self.wait_for(self.open(), " Update to 99.0.0 ")
 
+    def test_a_release_shows_within_an_hour(self):
+        self.world(1)
+        self.release("v99.0.0")
+        os.makedirs(os.path.dirname(self.cache("x")), exist_ok=True)
+
+        def checked(minutes):
+            at = time.time() - minutes * 60
+            with open(self.cache("update.json"), "w") as f:
+                json.dump({"tried": at, "found": at, "tag": "v0.1.0"}, f)
+
+        checked(50)
+        self.wait_for(self.open(), "topic 1.")
+        time.sleep(1)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "curl.calls")))
+        checked(61)
+        self.wait_for(self.open(), " Update to 99.0.0 ")
+
     def test_a_failed_update_says_so_and_keeps_the_button(self):
         self.world(1)
         self.release("v99.0.0", "exit 3\n")

@@ -17,3 +17,11 @@ Everything that rex-agent does for Claude Code, it must also do for Codex. A fea
 ## Tests
 
 `/usr/bin/python3 -m unittest discover -s tests`
+
+## Releases
+
+A merge is not a release. Start `release.yml` by hand, and only when the user asks for a public release. Then finish these steps before you say that it is done:
+
+1. Check that the run passed and that the new version is the latest release.
+2. Run `rex-agent update` on the user's Mac. A release that the user asks for includes this step.
+3. Check that `rex-agent --version` prints the new version, and that an open list shows the change.

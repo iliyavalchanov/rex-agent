@@ -100,7 +100,7 @@ $ after the age: the session runs on Fable or Mythos in Claude Code, or on Astra
 | `rex-agent sound` | Play the sound for a session that is done or needs you. `--off` turns it off, `--on` turns it on again. |
 | `rex-agent label` | Set each agent pane's label to its topic, also where you set a label by hand. |
 | `rex-agent label --reset` | Set the labels back to `shell`. The list then leaves them alone until you run `rex-agent label`. |
-| `rex-agent update` | Install the newest version. `--off` stops the daily check for a new version, `--on` starts it again. |
+| `rex-agent update` | Install the newest version. `--off` stops the hourly check for a new version, `--on` starts it again. |
 | `rex-agent doctor` | Check the installation and say what to fix. |
 
 `NAME` is a session name from the list, or any text that matches exactly one name or topic.
@@ -125,7 +125,7 @@ $ after the age: the session runs on Fable or Mythos in Claude Code, or on Astra
 | `~/rex-sessions` | A copy of your Claude Code and Codex sessions, `INDEX.md` and the search index. Only your user account can read the folder. |
 | `~/.cache/rex-agent` | A small file with the target of the last jump, one small file per commit that waits to ship, the state that the open lists share, the queue, and what each session that you started from the list was told about the others. Only your user account can read that last part. |
 
-The installer keeps a copy of your `init.lua`, of your `settings.json`, of your `hooks.json` and of your `.zshrc` next to each file before it changes it. Everything runs on your Mac. Once a day, the list asks GitHub for the number of the newest version. This tool sends nothing else to a server itself. For the plan limits, it runs Claude Code with your own login. The orchestrator sends to Anthropic, or to OpenAI for Codex, your message, the list of sessions with the end of each last reply, the titles of the last closed sessions, and what it reads in your history. A new Claude Code agent from the button sends the name, state and folder of each open session. Transcripts can hold secrets that a session read or printed, so do not share `~/rex-sessions` or put it in a public repository.
+The installer keeps a copy of your `init.lua`, of your `settings.json`, of your `hooks.json` and of your `.zshrc` next to each file before it changes it. Everything runs on your Mac. Once an hour, the list asks GitHub for the number of the newest version. This tool sends nothing else to a server itself. For the plan limits, it runs Claude Code with your own login. The orchestrator sends to Anthropic, or to OpenAI for Codex, your message, the list of sessions with the end of each last reply, the titles of the last closed sessions, and what it reads in your history. A new Claude Code agent from the button sends the name, state and folder of each open session. Transcripts can hold secrets that a session read or printed, so do not share `~/rex-sessions` or put it in a public repository.
 
 ## Settings
 

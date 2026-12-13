@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.30.0"
+VERSION = "1.30.1"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -46,7 +46,7 @@ UPDATE = os.path.join(STATE_DIR, "update.json")
 UPDATE_OFF = os.path.join(STATE_DIR, "update-off")
 UPDATE_LOCK = os.path.join(STATE_DIR, "update.lock")
 UPDATE_LOG = os.path.join(STATE_DIR, "update.log")
-UPDATE_EVERY = 86400
+UPDATE_EVERY = 3600
 SOUND_OFF = os.path.join(STATE_DIR, "sound-off")
 LIMITS_TRIED = os.path.join(STATE_DIR, "limits-tried")
 CLAUDE_STATE = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or HOME, ".claude.json")
@@ -1285,7 +1285,7 @@ def newer():
 def check_release(least=UPDATE_EVERY):
     """GitHub redirects /releases/latest to the page of the newest release. Returns False when the check failed."""
     known, now = load(UPDATE, {}), time.time()
-    if now - known.get("found", 0) < least or now - known.get("tried", 0) < min(least, 3600):
+    if now - known.get("found", 0) < least or now - known.get("tried", 0) < least:
         return True
     try:
         save(UPDATE, dict(known, tried=now))
@@ -1306,11 +1306,11 @@ def cmd_update(args):
         if args.off:
             with open(UPDATE_OFF, "w"):
                 pass
-            print("The daily check for a new version is off. `rex-agent update --on` turns it on.")
+            print("The hourly check for a new version is off. `rex-agent update --on` turns it on.")
         else:
             if os.path.exists(UPDATE_OFF):
                 os.remove(UPDATE_OFF)
-            print("The daily check for a new version is on.")
+            print("The hourly check for a new version is on.")
         return
     if not check_release(0):
         die("GitHub did not say which version is the newest. Try again later.")
@@ -4510,7 +4510,7 @@ def main():
     sound.add_argument("--off", action="store_true", help="do not play the sound")
     sound.set_defaults(func=cmd_sound)
     fresh = sub.add_parser("update", help="install the newest version and restart the open lists")
-    fresh.add_argument("--on", action="store_true", help="look for a new version once a day")
+    fresh.add_argument("--on", action="store_true", help="look for a new version once an hour")
     fresh.add_argument("--off", action="store_true", help="do not look for new versions")
     fresh.set_defaults(func=cmd_update)
     sub.add_parser("doctor", help="check the installation").set_defaults(func=cmd_doctor)
