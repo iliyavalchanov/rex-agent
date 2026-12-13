@@ -1124,10 +1124,12 @@ mv "$HOME/next" %s
         self.wait_for(master, "you can write now")
         os.write(master, "fiy\x7fx the café /s\r".encode())
         self.wait_for(master, "fix the café /s")
-        self.until(lambda: len(self.claudes()) == 3)
+        # The pane is under the list before the agent can read text. The focus and the text wait for the agent.
+        self.until(lambda: len(self.claudes()) == 3 and self.claudes()[-1]["window"], master=master)
+        self.assertNotEqual(self.get().get("focused"), self.claudes()[-1]["block"])
         pane, history = self.claudes()[-1], os.path.join(self.home, "rex-sessions")
         self.assertEqual((pane["command"][0], pane["dir"], pane["env"], pane["window"], pane["label"]),
-                         (agent, history, {"REX_AGENT_ORCHESTRATOR": "1"}, None, "Orchestrator"))
+                         (agent, history, {"REX_AGENT_ORCHESTRATOR": "1"}, "w0", "Orchestrator"))
         if agent == "codex":
             with open(os.path.join(history, "AGENTS.override.md")) as f:
                 brief = f.read()
