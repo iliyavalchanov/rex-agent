@@ -27,7 +27,7 @@ def view():
         windows.setdefault(p["window"], []).append(p)
     return {"session_id": "s1", "active_window_id": world.get("active", "w0"), "windows": [
         {"window_id": w, "label": "Window 1", "focused_block_id": next((p["block"] for p in ps if p["block"] == world.get("focused")), ps[0]["block"]), "layers": [{"kind": "tiled", "layout": {"block_id": ps[0]["block"], "rect": [0, 0, 1, 1]},
-         "blocks": [{"block_id": p["block"], "label": p["label"], "creator_name": "com.superlogical.terminal"} for p in ps]}]}
+         "blocks": [{"block_id": p["block"], "label": p["label"], "creator_name": "com.superlogical.terminal", "owner": "c1"} for p in ps]}]}
         for w, ps in windows.items()]}
 
 def info(p):
@@ -50,6 +50,10 @@ elif args[:2] == ["do", "-e"]:
         out = {"sessions": [{"view": view(), "info": {p["block"]: info(p) for p in world["panes"]}, "inputs": [
             {"session_id": "s1", "block_id": p["block"], "window_id": p["window"], "status": info(p)["program_status"]}
             for p in world["panes"] if p["label"] == "Orchestrator"]}]}
+elif args[:2] == ["client", "ls"]:
+    out = {"clients": [{"client_id": "c1", "info": {"kind": "app", "label": "iPhone"}, "principal": {"transport": "tailscale" if world.get("phone") else "unix"}}]}
+elif args[0] == "-C":
+    world["shown"] = args[-1]
 elif args[0] == "whoami":
     out = {"session_id": "s1"}
 elif args[:2] == ["session", "inspect"]:

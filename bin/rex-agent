@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.30.5"
+VERSION = "1.30.6"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -1981,7 +1981,8 @@ def dock_now(only):
     for w in windows:
         if only and w["window_id"] not in only:
             continue
-        if set(BAR_LABELS) & set(w["labels"]):
+        # The orchestrator fills its own tab on a phone. A list there would halve it.
+        if set(BAR_LABELS) & set(w["labels"]) or (w["labels"] and set(w["labels"]) <= set(INPUT_LABELS)):
             seen = True
             continue
         tiled = [p for p in everything if p["window_id"] == w["window_id"] and p["tiled"] and p.get("rect")]
@@ -2850,10 +2851,18 @@ def cmd_ui(args):
             boxes = [can_write(pane, a) for a in (AGENTS if found else (agent,))]
             return None not in boxes and not any(boxes)
 
+        phone = remote_app()
+        if phone:
+            # A phone shows one pane at a time, and a pane beside others keeps the size that the Mac gives it.
+            alone = found and any(w["window_id"] == found.get("window_id") and w["blocks"] == 1 for w in LAST["windows"])
+            window = found["window_id"] if alone else own_tab(home, block)
+            problem = focus_remote(dict(pane, window_id=window), phone)
+            if problem:
+                raise RexError(problem)
         # The pane shows at once, and the agent starts in it. The focus stays here until the agent can read the text.
-        if not shows:
+        elif not shows:
             place()
-        while not found and not stop.is_set():
+        while not (found or phone) and not stop.is_set():
             ready = can_write(pane, agent)
             # Codex shows its prompt box for a moment before it asks about the folder or a new hook. In its first second
             # it also keeps the path of a pasted picture as text.
@@ -2873,7 +2882,8 @@ def cmd_ui(args):
             if ready:
                 break
             time.sleep(0.05)
-        rex("focus", "-s", home, block)
+        if not phone:
+            rex("focus", "-s", home, block)
         see_input()
         # Keys can still reach the list until Rex has moved the focus, so it looks again before it stops.
         quiet = time.time()
@@ -3534,6 +3544,19 @@ def new_input(session_id, agent):
     return made["block_id"]
 
 
+def own_tab(session_id, block):
+    """Give the orchestrator a tab that holds nothing else. Rex moves a pane only beside another one, so a short-lived pane makes the tab."""
+    made = json.loads(rex("api", "call", "-s", session_id, "session.new_window", json.dumps({"focus": False, "window_label": INPUT_LABEL, "layout": {
+        "block": {"flavor": TERMINAL + ".shell", "label": BAR_LABEL, "options": {"command": ["/bin/sleep", "60"]}}}})))
+    first = made["block_ids"][0]
+    try:
+        rex("api", "call", "-s", session_id, "session.move_block", json.dumps({
+            "block_id": block, "anchor_block_id": first, "direction": "vertical", "side": "after"}))
+    finally:
+        rex("block", "close", "-s", session_id, first, check=False)
+    return find_input(session_id)["window_id"]
+
+
 def find_input(session_id):
     """The orchestrator of a Rex session now, also while it is in no tab."""
     try:
@@ -3670,6 +3693,13 @@ def open_input(block):
         if here is None:
             die("No pane %s." % block, 2)
         bar = next((p for p in LAST["panes"] if p["window_id"] == here["window_id"] and p["pane_label"] in BAR_LABELS), None)
+        if not bar and here["pane_label"] in INPUT_LABELS:
+            back = next((p for p in LAST["panes"] if p["block_id"] == load(INPUT_FROM, {}).get("block")), None)
+            if back:
+                focus_pane(back)
+            rex("api", "call", "-s", here["session_id"], "session.detach_block", json.dumps({"block_id": block}))
+            see_input()
+            return
         if bar or again:
             break
         dock({here["window_id"]})
