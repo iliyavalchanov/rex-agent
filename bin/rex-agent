@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.27.0"
+VERSION = "1.28.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -111,7 +111,6 @@ GOAL_CELLS = 2
 WAIT = "\033[33m◉\033[0m"
 WAIT_CELLS = 2
 COST = " · $"
-DRAFT = "REX_AGENT_DRAFT"
 COSTLY = re.compile(r"fable|mythos|astra|daybreak[- ]red", re.I)
 ALERTS = ("done", "needs you")
 AT_REST = ("done", "idle")
@@ -183,7 +182,7 @@ def ps(*args):
 
 
 def in_closed_tabs(pids):
-    """Sessions whose pane is in no tab: Rex runs a closed tab for about a minute more, so that the close can be undone."""
+    """Sessions whose pane is in no tab, or is the input of a list. Rex runs a closed tab for about a minute more, so that the close can be undone."""
     if not pids:
         return set()
     parents, servers = {}, set()
@@ -194,7 +193,7 @@ def in_closed_tabs(pids):
         parents[int(m.group(1))] = int(m.group(2))
         if re.search(r"/rex server run( |$)", m.group(3)):
             servers.add(int(m.group(1)))
-    open_blocks, out = {p["block_id"] for p in LAST["panes"]}, set()
+    open_blocks, out = {p["block_id"] for p in LAST["panes"] if p["pane_label"] != INPUT_LABEL}, set()
     for pid in pids:
         up, steps = pid, 0
         while up in parents and up not in servers and steps < 50:
@@ -258,6 +257,7 @@ def position(rect):
 
 BAR_LABEL = "rex-agent"
 BAR_LABELS = (BAR_LABEL, "Sessions")
+INPUT_LABEL = "rex-agent input"
 PLAIN_LABEL = "shell"
 LAST = {"panes": [], "windows": [], "titled": set(), "plain": set()}
 GATHER = """
@@ -312,7 +312,7 @@ def layout_of(views=None):
         for index, w in enumerate(view.get("windows", []), 1):
             label = w.get("label") or ""
             tab = {"session_id": view.get("session_id"), "window_id": w.get("window_id"), "tab": index,
-                   "labels": [], "blocks": 0, "anchor": None, "focused": w.get("focused_block_id"),
+                   "labels": [], "blocks": 0, "input": False, "anchor": None, "focused": w.get("focused_block_id"),
                    "active": w.get("window_id") == view.get("active_window_id"),
                    "zoomed": bool(w.get("zoomed_block_id"))}
             windows.append(tab)
@@ -331,6 +331,7 @@ def layout_of(views=None):
                 for b in blocks:
                     tab["blocks"] += 1
                     tab["labels"].append(b.get("label"))
+                    tab["input"] = tab["input"] or b.get("label") == INPUT_LABEL
                     if b.get("creator_name") != TERMINAL:
                         continue
                     rect = rects.get(b["block_id"])
@@ -934,7 +935,7 @@ def collect(with_detail=False):
     threads = {}
     found = gather()
     if found is None:
-        all_panes = [p for p in panes() if p["pane_label"] not in BAR_LABELS]
+        all_panes = [p for p in panes() if p["pane_label"] not in BAR_LABELS + (INPUT_LABEL,)]
         jobs = [(p, m) for p in all_panes for m in ("process", "title", "program_status")]
         with ThreadPoolExecutor(max_workers=12) as pool:
             results = list(pool.map(lambda j: block_call(*j), jobs))
@@ -942,7 +943,7 @@ def collect(with_detail=False):
         for (p, m), r in zip(jobs, results):
             info.setdefault(p["block_id"], {})[m] = r
     else:
-        all_panes = [p for p in panes([s.get("view") or {} for s in found]) if p["pane_label"] not in BAR_LABELS]
+        all_panes = [p for p in panes([s.get("view") or {} for s in found]) if p["pane_label"] not in BAR_LABELS + (INPUT_LABEL,)]
         info = {block: one for s in found for block, one in (s.get("info") or {}).items()}
 
     now = time.time()
@@ -2345,15 +2346,11 @@ def cmd_ui(args):
     dirty, redraw, stop = threading.Event(), threading.Event(), threading.Event()
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
-             "help": False, "foot": 0, "typing": False, "text": "", "at": 0, "said": "", "input": (), "pasting": False, "room": 60, "agent": input_agent(),
+             "help": False, "foot": 0, "input": (), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
              "button": None, "updating": False}
-    try:
-        state["text"], state["at"], state["typing"] = json.loads(os.environ.pop(DRAFT, ""))
-    except ValueError:
-        pass
     listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
     agents = [a for a in AGENTS if installed(a)]
-    server, ended, hosted = "server", set(), set()
+    server, ended, hosted, sent = "server", set(), set(), set()
     lead = {"fd": None}
     usage = {"busy": time.time(), "running": False, "pids": set(), "closed": False, "copy": None}
     home = my_rex_session()
@@ -2427,6 +2424,7 @@ def cmd_ui(args):
             current = tab["focused"]
         elif current not in here:
             current = here[0] if here else None
+        state["beside"] = tab["input"]
         place = (tab["active"], current)
         state["window"], state["current"] = tab["window_id"], current
         if place != state["place"]:
@@ -2444,7 +2442,8 @@ def cmd_ui(args):
             if any(b.get("block_id") == me for layer in w.get("layers", []) for b in layer.get("blocks", [])):
                 with lock:
                     track({"window_id": w.get("window_id"), "focused": w.get("focused_block_id"),
-                           "active": w.get("window_id") == view.get("active_window_id")}, state["rows"])
+                           "active": w.get("window_id") == view.get("active_window_id"),
+                           "input": any(b.get("label") == INPUT_LABEL for layer in w.get("layers", []) for b in layer.get("blocks", []))}, state["rows"])
                 redraw.set()
                 return
 
@@ -2542,6 +2541,8 @@ def cmd_ui(args):
                     if window_id == tab["shown"] or (window_id == tab["before"] and time.time() - tab["since"] < 1):
                         if tab["open"] or window_id in hosted:
                             threading.Thread(target=after_close, args=(session_id, bool(tab["open"])), daemon=True).start()
+            if not DEMO and '"working"' in line:
+                send_off(line)
             if me and not DEMO and session_id == home and '"session_view_changed"' in line:
                 try:
                     glance()
@@ -2550,6 +2551,24 @@ def cmd_ui(args):
             dirty.set()
         listeners.pop(session_id, None)
         tabs.pop(session_id, None)
+
+    def send_off(line=None):
+        """An input that works on its first message becomes a session in a tab of its own."""
+        for p in [p for p in LAST["panes"] if p["pane_label"] == INPUT_LABEL and (line is None or p["block_id"] in line)]:
+            with lock:
+                if p["block_id"] in sent:
+                    continue
+                sent.add(p["block_id"])
+
+            def run(p=p):
+                try:
+                    if not own_tab(p):
+                        sent.discard(p["block_id"])
+                except Exception:
+                    sent.discard(p["block_id"])
+                dirty.set()
+
+            threading.Thread(target=run, daemon=True).start()
 
     def hear(session_id):
         with lock:
@@ -2697,7 +2716,7 @@ def cmd_ui(args):
     def replaced():
         """True when another version of this file is in place and it can start, but not while the user types."""
         mark = source()
-        if mark in (None, started["file"]) or state["pasting"] or time.time() - started["key"] < 2:
+        if mark in (None, started["file"]) or state["pasting"] or state["opening"] or time.time() - started["key"] < 2:
             return False
         try:
             with open(os.path.abspath(__file__), encoding="utf-8") as f:
@@ -2774,6 +2793,7 @@ def cmd_ui(args):
             rows, problem = poll()
             tab = show(rows, problem, LAST["panes"], LAST["windows"])
             if rows is not None and not DEMO:
+                send_off()
                 hosted.update(r["rex"]["window_id"] for r in rows if r["rex"])
                 if old:
                     try:
@@ -2834,8 +2854,8 @@ def cmd_ui(args):
         rows, projects = shown()
         with lock:
             selected, note, problem, loaded = state["selected"], state["note"], state["problem"], state["loaded"]
-            typing, draft, at = state["typing"], state["text"], state["at"]
-            shortcuts = state["help"]
+            opening, shortcuts = state["opening"], state["help"]
+            away = state["beside"] and not opening
 
         def age(r):
             return age_text(now - r["since"]) if r.get("since") else "-"
@@ -2921,10 +2941,7 @@ def cmd_ui(args):
             foot = len(usage_lines) + 1 + (1 if tag else 0)
             wide = min(cols - 2, BOX_WIDTH)
             width = max(8, wide - 6 if boxed else cols - 4)
-            free = height - foot - (3 if boxed else 1)
-            wrapped = wrap_draft(draft, width)
-            tall = min(len(wrapped), max(1, free // 2, free - len(lines)))
-            body = max(1, free - tall)
+            body = max(1, height - foot - (0 if away else 4 if boxed else 2))
         top = 0
         picked = [i for i, (_, spans) in enumerate(lines) if any(k == selected for _, _, k in spans)]
         if picked and picked[-1] >= body:
@@ -2937,38 +2954,29 @@ def cmd_ui(args):
                 hit[y] = spans
         out.append("\033[J")
         if not compact:
-            y = len(view) + 2
-            on = draft_row(wrapped, at)
-            first = max(0, on - tall + 1) if typing else 0
-            entry = []
-            for start, end in wrapped[first:first + tall]:
-                line = draft[start:end]
-                if typing and (start, end) == wrapped[on]:
-                    n = at - start
-                    line = "%s\033[7m%s\033[0m%s" % (line[:n], line[n:n + 1] or " ", line[n + 1:])
-                entry.append(line)
-            if not draft:
-                hint = clip("tell your agents what to do", width)
-                entry = ["\033[7m%s\033[0;2m%s\033[0m" % (hint[0], hint[1:]) if typing else hint]
-            edge = "36" if typing else "0"
+            y, box = len(view) + 2, ()
+        if not compact and not away:
+            hint = "tell your agents what to do"
+            if opening:
+                typed = echo(opening["held"] + opening["raw"])
+                line = "%s\033[7m \033[0m" % (typed if len(typed) < width else "…" + typed[2 - width:]) if typed else "\033[7m%s\033[0;2m%s\033[0m" % (hint[0], clip(hint, width)[1:])
+            else:
+                line = clip(hint, width)
+            edge = "36" if opening else "0"
             if boxed:
                 name = " %s " % TITLES[state["agent"]] if len(agents) > 1 and wide > 20 else ""
                 out.append("\033[%d;2H\033[%sm╭─%s%s╮\033[0m" % (y, edge, name, "─" * (wide - 3 - len(name))))
                 y += 1
-            for n, line in enumerate(entry):
-                mark = " " if n else "\033[1m›\033[0m"
-                if boxed:
-                    out.append("\033[%d;2H\033[%sm│\033[0m %s %s\033[K" % (y + n, edge, mark, line))
-                    out.append("\033[%d;%dH\033[%sm│\033[0m" % (y + n, wide + 1, edge))
-                else:
-                    out.append("\033[%d;1H %s %s\033[K" % (y + n, mark, line))
-            if boxed:
-                out.append("\033[%d;2H\033[%sm╰%s╯\033[0m" % (y + len(entry), edge, "─" * (wide - 2)))
-            box = range(y - 1, y + len(entry) + 1) if boxed else range(y, y + len(entry))
+                out.append("\033[%d;2H\033[%sm│\033[0m \033[1m›\033[0m %s\033[K" % (y, edge, line))
+                out.append("\033[%d;%dH\033[%sm│\033[0m" % (y, wide + 1, edge))
+                out.append("\033[%d;2H\033[%sm╰%s╯\033[0m" % (y + 1, edge, "─" * (wide - 2)))
+            else:
+                out.append("\033[%d;1H \033[1m›\033[0m %s\033[K" % (y, line))
+            box = range(y - 1, y + 2) if boxed else (y,)
         for n, line in enumerate(usage_lines):
             out.append("\033[%d;1H %s\033[K" % (last - len(usage_lines) + n, line))
         if problem or not compact:
-            footer = problem or (entering() if typing else note or ("s close" if shortcuts else "s shortcuts"))
+            footer = problem or (entering(opening) if opening else note or ("s close" if shortcuts else "s shortcuts"))
             out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (last, "31" if problem else "2", clip(footer, max(10, cols - 2))))
         button = None
         if tag:
@@ -2978,96 +2986,125 @@ def cmd_ui(args):
                 height, "2;7" if updating else "1;7;32", text, "" if updating or cols < len(text) + 14 else "\033[2m  or press u\033[0m"))
             button = (height, 2, len(text) + 3)
         with lock:
-            state["button"], state["foot"] = button, 0 if compact or typing else last
+            state["button"], state["foot"] = button, 0 if compact or opening else last
             state["hit"], state["input"] = hit, () if compact else box
-            if not compact:
-                state["room"] = width
         sys.stdout.write("".join(out))
         sys.stdout.flush()
 
-    def entering():
-        if len(agents) < 2:
-            return "Enter opens a new tab · Esc leave"
-        other = next(a for a in agents if a != state["agent"])
-        return "Enter opens %s in a new tab · Tab %s · Esc leave" % (TITLES[state["agent"]], TITLES[other])
+    def entering(one):
+        if one["asks"]:
+            return "Answer %s below first · your text waits here" % TITLES[one["agent"]]
+        tab = "" if len(agents) < 2 or one["raw"] else " · Tab %s" % TITLES[next(a for a in agents if a != one["agent"])]
+        return "Starting %s · you can write now%s · Esc leave" % (TITLES[one["agent"]], tab)
 
-    def ask(text):
-        """Open a new session with this text. The text comes back to the input when no session opened."""
+    def switch():
+        """The other agent for the input. The list remembers it."""
+        if len(agents) < 2:
+            return
+        state["agent"] = next(a for a in agents if a != state["agent"])
+        try:
+            save(INPUT_AGENT, state["agent"])
+        except OSError:
+            pass
+        redraw.set()
+
+    def write():
+        """Open the input: a real agent session under the list. The list keeps what the user types until the agent can read it."""
+        agent = state["agent"] = input_agent()
         with lock:
-            row = next((r for r in state["rows"] if row_key(r) == state["current"]), None)
-            state["typing"], state["text"], state["at"], state["said"], state["note"] = False, "", 0, text, "Opening a new tab…"
+            rows = state["rows"]
+            row = next((r for r in rows if row_key(r) == state["current"]), None)
+            if state["opening"] or DEMO:
+                return
+            state["help"], state["note"] = False, ""
+            problem = ("This needs Claude Code or Codex. Install one and log in once." if not installed(agent)
+                       else "The input needs a list in a Rex pane." if not (me and home)
+                       else "%d sessions run. Close one first." % len(rows) if len(rows) >= MAX_SESSIONS and not state["beside"] else "")
+            if problem:
+                state["note"] = problem
+                redraw.set()
+                return
+            one = state["opening"] = {"agent": agent, "raw": "", "held": "", "asks": False, "block": None, "left": False, "again": False}
         folder = row["cwd"] if row and os.path.isdir(row["cwd"]) else os.getcwd()
+        redraw.set()
 
         def run():
+            note = ""
             try:
-                done = subprocess.run([sys.executable, os.path.abspath(__file__), "ask", "--agent", state["agent"], "--dir", folder, "-"], input=text,
-                                      capture_output=True, text=True, start_new_session=True)
-                note, failed = " ".join((done.stderr if done.returncode else done.stdout).split()), done.returncode
-            except OSError as e:
-                note, failed = str(e), 1
+                open_agent(one, agent, folder)
+            except (Exception, SystemExit) as e:
+                note = str(e) if isinstance(e, RexError) else "The input did not open. Try again."
             with lock:
-                state["note"] = note
-                if failed and not state["text"]:
-                    state["text"], state["at"] = text, len(text)
+                state["opening"], state["note"] = None, note
+                again = one["again"]
             dirty.set()
             redraw.set()
+            if again:
+                write()
 
         threading.Thread(target=run, daemon=True).start()
 
-    def type_key(token):
-        if token in ("\r", "\n") and not state["pasting"]:
-            if state["text"].strip() and not DEMO:
-                ask(state["text"].strip())
-            redraw.set()
-            return
-        if token == "\t" and not state["pasting"]:
-            if len(agents) > 1:
-                state["agent"] = next(a for a in agents if a != state["agent"])
-                try:
-                    save(INPUT_AGENT, state["agent"])
-                except OSError:
-                    pass
-            redraw.set()
-            return
-        with lock:
-            text, at = state["text"], state["at"]
-            if token in ("\r", "\n"):
-                text, at = text[:at] + " " + text[at:], at + 1
-            elif token == "\x1b":
-                state["typing"], state["note"] = False, ""
-            elif token == "\x03":
-                if text:
-                    text, at = "", 0
-                else:
-                    state["typing"] = False
-            elif token in ("\x7f", "\x08"):
-                text, at = text[:max(0, at - 1)] + text[at:], max(0, at - 1)
-            elif token == "\x15":
-                text, at = text[at:], 0
-            elif token == "\x17":
-                left = re.sub(r"\S*\s*$", "", text[:at])
-                text, at = left + text[at:], len(left)
-            elif token in ("\x1b[D", "\x1bOD"):
-                at = max(0, at - 1)
-            elif token in ("\x1b[C", "\x1bOC"):
-                at = min(len(text), at + 1)
-            elif token in ("\x1b[A", "\x1bOA"):
-                if not text:
-                    text, at = state["said"], len(state["said"])
-                else:
-                    at = draft_step(text, at, state["room"], -1)
-            elif token in ("\x1b[B", "\x1bOB"):
-                at = draft_step(text, at, state["room"], 1)
-            elif token == "\x01":
-                at = 0
-            elif token == "\x05":
-                at = len(text)
-            elif token.isprintable():
-                text, at = text[:at] + token + text[at:], at + len(token)
-            elif token == "\t":
-                text, at = text[:at] + " " + text[at:], at + 1
-            state["text"], state["at"] = text, at
-        redraw.set()
+    def open_agent(one, agent, folder):
+        here = pane_of(me)
+        there = next((p for p in LAST["panes"] if p["window_id"] == here["window_id"] and p["pane_label"] == INPUT_LABEL), None)
+        if there:
+            block, shows = there["block_id"], True
+        else:
+            block, shows = new_input(home, agent, folder), False
+        pane, begun = {"session_id": home, "block_id": block}, time.time()
+        since = None
+        while not stop.is_set():
+            ready = can_write(pane, agent)
+            # Codex shows its prompt box for a moment before it asks about the folder or a new hook. In its first second
+            # it also keeps the path of a pasted picture as text.
+            since = (since or time.time()) if ready else None
+            if ready:
+                ready = time.time() - since >= SETTLED[agent]
+            if one["left"] or ready is None:
+                if not there:
+                    rex("block", "close", "-s", home, block, check=False)
+                if not one["left"]:
+                    raise RexError("%s ended before it could read your message." % TITLES[agent])
+                return
+            # Without a prompt it asks something first, such as if the folder is trusted. The user must see that.
+            if not shows and (ready or time.time() - begun > 4):
+                rows = shutil.get_terminal_size((80, 24)).lines
+                part = min(0.6, max(INPUT_ROWS, rows * 0.45) / max(rows, 1))
+                rex("api", "call", "-s", home, "session.move_block", json.dumps({
+                    "block_id": block, "anchor_block_id": me, "direction": "vertical", "side": "after", "ratio": round(1 - part, 4)}))
+                shows = True
+                state["beside"] = True
+                if not ready:
+                    one["asks"] = True
+                    redraw.set()
+                    rex("focus", "-s", home, block)
+            if ready:
+                break
+            time.sleep(0.05)
+        rex("focus", "-s", home, block)
+        # Keys can still reach the list until Rex has moved the focus, so it looks again before it stops.
+        quiet = time.time()
+        while time.time() - quiet < 0.3:
+            with lock:
+                raw, one["raw"] = one["raw"], ""
+                one["held"], one["asks"] = raw, False
+            if raw:
+                for part in pieces(raw):
+                    if part == "\r":
+                        time.sleep(0.4)
+                    # Nothing that the user wrote may answer a question of the agent.
+                    while can_write(pane, agent) is False and not stop.is_set():
+                        if one["left"]:
+                            return
+                        one["asks"] = True
+                        redraw.set()
+                        time.sleep(0.2)
+                    if part == "\r":
+                        press(pane, "enter")
+                    else:
+                        rex("send", "-s", home, "-b", block, stdin=part)
+                quiet = time.time()
+            time.sleep(0.05)
 
     def keys():
         return [row_key(r) for r in shown()[0]]
@@ -3108,9 +3145,23 @@ def cmd_ui(args):
         redraw.set()
 
     def handle(data):
+        with lock:
+            one = state["opening"]
+            if one:
+                data = re.sub(r"\x1b\[<\d+;\d+;\d+[Mm]", "", data.replace(INPUT_KEY, ""))
+                if data in ("\x1b", "\x03"):
+                    one["left"] = True
+                elif data == "\t" and not one["raw"] and len(agents) > 1:
+                    if not one["again"]:
+                        one["left"] = one["again"] = True
+                        switch()
+                else:
+                    one["raw"] += data
+                redraw.set()
+                return
         for token in re.findall(r"\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[A-D]|\x1bO[A-D]|\x1b\[[\d;]*~|.", data, re.S):
             mouse = re.match(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])", token)
-            if not (mouse or state["typing"] or state["pasting"]):
+            if not (mouse or state["pasting"]):
                 with lock:
                     state["help"], state["note"] = token == "s" and not state["help"], ""
                 redraw.set()
@@ -3126,28 +3177,31 @@ def cmd_ui(args):
                         if y == state["foot"]:
                             state["help"] = not state["help"]
                         redraw.set()
-                        if y in state["input"]:
-                            state["typing"], state["help"], state["agent"] = True, False, input_agent()
+                        wanted = y in state["input"]
+                    if wanted:
+                        write()
                     if button and y == button[0] and button[1] <= x <= button[2]:
                         update()
                     if key:
                         go(key)
-            elif token == INPUT_KEY or (token == "/" and not state["typing"]):
-                with lock:
-                    state["typing"], state["note"], state["agent"] = True, "", input_agent()
-                redraw.set()
+            elif token in (INPUT_KEY, "/") and not state["pasting"]:
+                write()
+                rest = data[data.index(token) + len(token):]
+                if rest and state["opening"]:
+                    handle(rest)
+                    return
             elif token in ("\x1b[200~", "\x1b[201~"):
                 state["pasting"] = token == "\x1b[200~"
             elif token.startswith("\x1b[") and token.endswith("~"):
                 continue
-            elif state["typing"]:
-                type_key(token)
             elif state["pasting"]:
                 continue
             elif token in ("\x1b[A", "\x1bOA", "\x1b[D", "\x1bOD", "k", "h"):
                 move(-1)
             elif token in ("\x1b[B", "\x1bOB", "\x1b[C", "\x1bOC", "j", "l"):
                 move(1)
+            elif token == "\t":
+                switch()
             elif token in ("\r", "\n"):
                 with lock:
                     key = state["selected"]
@@ -3217,7 +3271,7 @@ def cmd_ui(args):
                 look_for_release()
             projects, chosen = project_view(), load(INPUT_AGENT, None)
             with lock:
-                if chosen in agents and chosen != state["agent"] and not state["typing"]:
+                if chosen in agents and chosen != state["agent"] and not state["opening"]:
                     state["agent"] = chosen
                     redraw.set()
                 if projects != state["projects"]:
@@ -3250,8 +3304,6 @@ def cmd_ui(args):
         sys.stdout.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
     if again:
-        if state["text"]:
-            os.environ[DRAFT] = json.dumps([state["text"], state["at"], state["typing"]])
         os.execv(sys.executable, [sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
 
 
@@ -3259,8 +3311,8 @@ SHORTCUTS = (
     ("↑ ↓", "select an agent"),
     ("Enter", "go to the selected agent"),
     ("1-9", "go to the agent with that number"),
-    ("/", "write a message that opens a new session"),
-    ("Tab", "in a message: Claude Code or Codex"),
+    ("/", "write to a new session, in its own input"),
+    ("Tab", "input of Claude Code or Codex"),
     ("i", "make the selected agent idle"),
     ("g", "show or hide project names"),
     ("r", "refresh"),
@@ -3268,6 +3320,9 @@ SHORTCUTS = (
     ("q", "quit"),
 )
 MAX_SESSIONS = 25
+INPUT_ROWS = 12
+SETTLED = {"claude": 0, "codex": 1.5}
+IMAGE = re.compile(r"\.(png|jpe?g|gif|webp)$", re.I)
 MAX_QUEUE = 50
 QUEUE_AGE = 86400
 STARTING = 90
@@ -3354,13 +3409,16 @@ def launch(item, rows):
     if item.get("model"):
         command += ["--model", item["model"]]
     if item.get("ask"):
-        path = brief(agent=agent)
-        if agent == "claude":
-            command += ["--append-system-prompt-file", path]
-        elif own_instructions():
-            prompt = "%s\n\n(%s)" % (prompt, BRIEF_FILE % path)
+        if agent == "codex" and own_instructions():
+            prompt = "%s\n\n(%s)" % (prompt, BRIEF_FILE % brief(agent=agent))
         else:
-            command += ["-c", "developer_instructions=" + json.dumps(BRIEF_FILE % path, ensure_ascii=False)]
+            command += briefed(agent)
+    images = item.get("images") or []
+    if agent == "codex":
+        command += ["--image=" + path for path in images]
+    elif images:
+        # A path alone is not enough: Claude Code must then ask before it reads a file outside the project.
+        prompt = "\n".join([(prompt or "") + "\n"] + ['[Image #%d]: @"%s"' % one for one in enumerate(images, 1)]).strip()
     if prompt:
         command += ["--", prompt]
     place = ["--cwd", item["dir"], "--interactive", "--focus=false", "--json", "--"] + command
@@ -3394,6 +3452,14 @@ def input_agent():
     there = [a for a in AGENTS if installed(a)] or list(AGENTS)
     chosen = load(INPUT_AGENT, None)
     return chosen if chosen in there else there[0]
+
+
+def image_paths(paths):
+    found = [os.path.abspath(os.path.expanduser(str(p))) for p in paths or []]
+    for path in found:
+        if not (IMAGE.search(path) and os.path.isfile(path)):
+            die("%s is not a picture (PNG, JPEG, GIF or WebP). Nothing was started." % path, 2)
+    return found
 
 
 def installed(agent):
@@ -3447,7 +3513,7 @@ def cmd_start(args):
         if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
             die("--batch needs a JSON list of objects with dir, name and prompt.", 2)
     else:
-        items = [{"dir": args.dir, "name": args.name, "model": args.model, "agent": args.agent, "beside": args.beside, "prompt": " ".join(args.prompt)}]
+        items = [{"dir": args.dir, "name": args.name, "model": args.model, "agent": args.agent, "beside": args.beside, "prompt": " ".join(args.prompt), "images": args.image}]
     rows, _ = collect()
     taken = {r["name"] for r in rows} | {q.get("name") for q in waiting()}
     home, ready = my_rex_session(), []
@@ -3461,6 +3527,9 @@ def cmd_start(args):
         one["dir"] = os.path.abspath(os.path.expanduser(one["dir"] or os.getcwd()))
         if not os.path.isdir(one["dir"]):
             die("%s is not a folder. Nothing was started." % one["dir"], 2)
+        if not isinstance(item.get("images") or [], list):
+            die("images needs a JSON list of files. Nothing was started.", 2)
+        one["images"] = image_paths(item.get("images"))
         if one["beside"]:
             one["beside"] = need_pane(find(rows, one["beside"]))["block_id"]
         if one["name"]:
@@ -3568,8 +3637,84 @@ def brief(opened=FROM_LIST, every=False, rows=None, agent="claude"):
     return path
 
 
+BRIEF_FILE = "Before you answer the first message, read the file %s. It describes the user's other agent sessions and how to reach them."
+
+
+def briefed(agent):
+    """The options that tell a new session of the others."""
+    path = brief(agent=agent)
+    if agent == "claude":
+        return ["--append-system-prompt-file", path]
+    return ["-c", "developer_instructions=" + json.dumps(BRIEF_FILE % path, ensure_ascii=False)]
+
+
+def new_input(session_id, agent, folder):
+    """Start an agent in no tab at all. The list puts it on screen when it can read text."""
+    made = json.loads(rex("api", "call", "-s", session_id, "session.new_block", json.dumps({
+        "flavor": TERMINAL + ".shell", "label": INPUT_LABEL,
+        "options": {"command": [agent] + briefed(agent), "cwd": folder, "interactive": True, "env": {"REX_AGENT_INPUT": "1"}}})))
+    return made["block_id"]
+
+
+def can_write(pane, agent):
+    """True when the agent shows its prompt box. None when its pane is gone. A question with choices is not a prompt box."""
+    try:
+        lines = rex("capture", "-s", pane["session_id"], "-b", pane["block_id"], "--trim").replace("\xa0", " ").splitlines()
+    except RexError:
+        return None
+    if agent == "codex":
+        return any(re.match(r"\s*› (?!\d+\.)", line + " ") for line in lines)
+    return any(line.startswith("❯") and above.startswith("───") for above, line in zip(lines, lines[1:]))
+
+
+PASTED = re.compile(r"(\x1b\[200~.*?\x1b\[201~)", re.S)
+
+
+def pieces(raw):
+    """Typed text, pastes and Enter apart, because an agent takes an Enter inside a block of text as a new line."""
+    out = []
+    for part in PASTED.split(raw):
+        out += [part] if PASTED.match(part) else re.split(r"([\r\n])", part)
+    return ["\r" if part == "\n" else part for part in out if part]
+
+
+def echo(raw):
+    """What the input shows while the agent starts."""
+    raw = PASTED.sub(lambda m: "[Image]" if IMAGE.search(m.group(1)[6:-6].strip().strip("'\"")) else m.group(1)[6:-6], raw)
+    typed = ""
+    for c in re.sub(r"\x1b(\[[\d;]*[A-Za-z~]|O[A-Z])?", "", raw):
+        typed = typed[:-1] if c in "\x7f\x08" else typed + (c if c.isprintable() else " ")
+    return typed
+
+
+def own_tab(p):
+    """Move an input that has its first message to a tab of its own, with a list beside it. Go there if the user is still in it."""
+    with locked(DOCK_LOCK):
+        here = next((q for q in panes() if q["block_id"] == p["block_id"]), None)
+        if here is None or here["pane_label"] != INPUT_LABEL:
+            return True
+        records = block_call(here, "program_status").get("records") or []
+        if next((x.get("state") for x in records if not x.get("id")), None) not in ("working", "done", "error"):
+            return False
+        tab = next(w for w in LAST["windows"] if w["window_id"] == here["window_id"])
+        cols, rows = window_cells([q for q in LAST["panes"] if q["window_id"] == here["window_id"]]).get(here["session_id"], (210, 56))
+        made = json.loads(rex("api", "call", "-s", here["session_id"], "session.new_window", json.dumps({"focus": False, "layout": {
+            "block": {"flavor": TERMINAL + ".shell", "label": BAR_LABEL, "options": {"command": [SELF, "ui", "--docked"]}}}})))
+        side = {"direction": "horizontal", "side": "before", "ratio": round(max(0.3, 1 - (PANEL_COLS + 1) / cols), 4)}
+        if cols <= PANEL_COLS * 1.5:
+            side = {"direction": "vertical", "side": "after", "ratio": round(min(0.6, (PANEL_ROWS + 0.6) / rows), 4)}
+        rex("api", "call", "-s", here["session_id"], "session.move_block",
+            json.dumps(dict(side, block_id=here["block_id"], anchor_block_id=made["block_ids"][0])))
+        relabel(here, PLAIN_LABEL)
+    if tab["active"] and tab["focused"] == here["block_id"] and shown_session() in (None, here["session_id"]):
+        moved = next((q for q in panes() if q["block_id"] == here["block_id"]), None)
+        if moved:
+            focus_pane(moved)
+    return True
+
+
 def open_input(block):
-    """Put the cursor in the input of the list in the tab that holds this pane."""
+    """Put the cursor in the input of the list in the tab that holds this pane. From the input itself, go back to the list."""
     for again in (False, True):
         panes()
         here = next((p for p in LAST["panes"] if p["block_id"] == block), None)
@@ -3583,6 +3728,11 @@ def open_input(block):
     if not bar:
         die("No list opened in this tab. Run `rex-agent doctor`.")
     rex("focus", "-s", bar["session_id"], bar["block_id"])
+    if here["pane_label"] == INPUT_LABEL:
+        # An input with text stays, so that nothing is lost.
+        if not any(unsent_text({"agent": agent, "rex": here}) for agent in AGENTS):
+            rex("block", "close", "-s", here["session_id"], here["block_id"], check=False)
+        return
     rex("send", "-s", bar["session_id"], "-b", bar["block_id"], INPUT_KEY)
 
 
@@ -3690,30 +3840,6 @@ def cmd_home(args):
         trust_history()
     os.chdir(HISTORY)
     os.execv(shutil.which(agent) or os.path.join(HOME, ".local", "bin", agent), command)
-
-
-def wrap_draft(text, width):
-    """The (start, end) of each row of the input. The last row always has a cell for the cursor."""
-    rows, start = [], 0
-    while len(text) - start >= width:
-        space = text.rfind(" ", start, start + width + 1)
-        end = space + 1 if space > start else start + width
-        rows.append((start, end))
-        start = end
-    return rows + [(start, len(text))]
-
-
-def draft_row(rows, at):
-    return max(n for n, (start, _) in enumerate(rows) if start <= at)
-
-
-def draft_step(text, at, width, step):
-    rows = wrap_draft(text, width)
-    row = draft_row(rows, at)
-    if not 0 <= row + step < len(rows):
-        return at
-    start, end = rows[row + step]
-    return min(start + at - rows[row][0], end if row + step == len(rows) - 1 else end - 1)
 
 
 HISTORY_DIRS = {re.sub(r"[^A-Za-z0-9]", "-", os.path.join(os.path.realpath(HOME), ".cache", name)) for name in (NAME, OLD_NAME)}
@@ -4423,7 +4549,8 @@ def main():
     start.add_argument("--agent", choices=AGENTS, help="claude or codex; claude when both are installed and this is omitted")
     start.add_argument("--model", help="the model of the session")
     start.add_argument("--beside", metavar="SESSION", help="open a pane next to this session, not a tab")
-    start.add_argument("--batch", metavar="JSON", help="start many: a JSON list of objects with dir, name and prompt, or - for stdin")
+    start.add_argument("--image", metavar="FILE", action="append", help="a picture for the first prompt; repeat it for more")
+    start.add_argument("--batch", metavar="JSON", help="start many: a JSON list of objects with dir, name, prompt and images, or - for stdin")
     start.set_defaults(func=cmd_start)
     new = sub.add_parser("new", help="start a clean agent session in this pane, in your general folder; a new tab does this by itself")
     new.add_argument("--on", action="store_true", help="let every new tab start a session")

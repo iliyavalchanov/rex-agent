@@ -222,6 +222,15 @@ class Codex(World):
         self.assertEqual(pane["command"], ["codex", "--model", "gpt", "--", "-fix it"])
         self.assertEqual(self.row()["name"], "one")
 
+    def test_start_with_pictures(self):
+        one = self.picture("one.png")
+        self.run_agent("start", "--agent", "codex", "--image", one, "look")
+        self.assertEqual(self.claudes()[-1]["command"], ["codex", "--image=" + one, "--", "look"])
+        self.run_agent("start", "--batch", json.dumps([{"agent": "claude", "prompt": "look", "images": [one]}]))
+        self.assertEqual(self.claudes()[-1]["command"], ["claude", "--", 'look\n\n[Image #1]: @"%s"' % one])
+        self.assertIn("is not a picture", self.run_agent("start", "--image", "/no/such.png", "look", code=2))
+        self.assertEqual(len(self.claudes()), 2)
+
     def test_batch_of_both_holds_the_ceiling(self):
         both = [{"dir": "~", "name": "x%d" % n, "agent": ("claude", "codex")[n % 2], "prompt": "go"} for n in range(28)]
         self.assertIn("Started 25", self.run_agent("start", "--batch", json.dumps(both)))
@@ -931,24 +940,6 @@ mv "$HOME/next" %s
         self.assertNotIn("b9", left)
         self.assertIn("b8", left)
 
-    def test_a_list_with_unsent_text_starts_again_and_keeps_the_text(self):
-        self.world(1)
-        path = self.copy()
-        master = self.open(agent=path)
-        self.wait_for(master, "topic 1.")
-        os.write(master, b"/fix the caf\xc3\xa9 page\x1b")
-        self.wait_for(master, "fix the caf\u00e9 page")
-        with open(path) as f:
-            newer = f.read().replace(" Agents", " Newer agents")
-        with open(path + ".new", "w") as f:
-            f.write(newer)
-        os.replace(path + ".new", path)
-        self.wait_for(master, "Newer agents")
-        self.seen = ""
-        self.wait_for(master, "fix the caf\u00e9 page")
-        os.write(master, b"/!")
-        self.wait_for(master, "fix the caf\u00e9 page!")
-
     def test_a_broken_file_does_not_stop_the_list(self):
         self.world(1)
         path = self.copy()
@@ -957,8 +948,8 @@ mv "$HOME/next" %s
         with open(path, "w") as f:
             f.write("def broken(\n")
         time.sleep(1)
-        os.write(master, b"/")
-        self.wait_for(master, "Enter opens Claude Code in a new tab")
+        os.write(master, b"s")
+        self.wait_for(master, "make the selected agent idle")
 
     def played(self):
         try:
@@ -1041,72 +1032,6 @@ mv "$HOME/next" %s
                 self.fail("%r did not show:\n%s" % (text, self.seen[-3000:]))
             if select.select([master], [], [], 0.2)[0]:
                 self.seen += os.read(master, 65536).decode("utf-8", "ignore")
-
-    def test_a_message_opens_a_new_session(self):
-        self.world(2)
-        master = self.open()
-        self.wait_for(master, "topic 2.")
-        self.assertIn("tell your agents what to do", self.seen)
-        os.write(master, b"/")
-        self.wait_for(master, "Enter opens Claude Code in a new tab")
-        self.seen = ""
-        os.write(master, "qирж 1\x7f2\r".encode())
-        self.wait_for(master, "new 3")
-        self.assertEqual(self.claudes()[-1]["command"][-2:], ["--", "qирж 2"])
-        self.assertEqual(self.get()["sent"], [])
-        self.wait_for(master, "s shortcuts")
-        os.write(master, b"/\x1b[A")
-        self.wait_for(master, "qирж 2\x1b[7m ")
-
-    def test_a_message_opens_in_the_folder_of_the_tab(self):
-        self.world(2)
-        folder = os.path.join(self.home, "project")
-        os.makedirs(folder)
-        world = self.get()
-        world["panes"][1]["window"], world["panes"][1]["dir"] = "w0", folder
-        self.put(world)
-        master = self.open()
-        self.wait_for(master, "topic 2.")
-        os.write(master, b"/hello\r")
-        self.wait_for(master, "new 3")
-        self.assertEqual(self.claudes()[-1]["dir"], folder)
-
-    def test_a_mac_with_only_codex(self):
-        os.remove(os.path.join(self.home, "tools", "claude"))
-        self.world(2)
-        world = self.get()
-        for pane in world["panes"][1:]:
-            pane.update(runs="codex", state="working")
-        self.put(world)
-        master = self.open()
-        self.wait_for(master, "topic 2.")
-        os.write(master, b"/")
-        self.wait_for(master, "Enter opens a new tab")
-        os.remove(os.path.join(self.home, "tools", "codex"))
-        os.write(master, b"hello\r")
-        self.wait_for(master, "Codex is not installed")
-        self.wait_for(master, "hello\x1b[K")
-        world["panes"][2]["title"] = "another topic"
-        self.put(world)
-        os.write(master, b"\x1b")
-        time.sleep(0.5)
-        os.write(master, b"r")
-        self.wait_for(master, "another topic")
-
-
-    def test_tab_switches_the_agent_and_the_list_remembers_it(self):
-        self.world(2)
-        master = self.open()
-        self.wait_for(master, "topic 2.")
-        self.wait_for(master, "╭─ Claude Code ─")
-        os.write(master, b"/\t")
-        self.wait_for(master, "╭─ Codex ─")
-        self.wait_for(master, "Enter opens Codex in a new tab")
-        os.write(master, b"hello\r")
-        self.wait_for(master, "new 3")
-        self.assertEqual(self.claudes()[-1]["command"][0], "codex")
-        with open(self.cache("input-agent")) as f:
-            self.assertEqual(json.load(f), "codex")
 
     def test_a_list_reads_the_rows_of_an_older_list(self):
         import fcntl
@@ -1207,9 +1132,133 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 2.")
         self.wait_for(master, "\033[6;2H\033[0m╭")
         self.assertIn("\033[7;2H\033[0m│\033[0m \033[1m›\033[0m tell your agents what to do", self.seen)
-        self.assertNotIn("Enter opens", self.seen)
+        self.assertNotIn("you can write now", self.seen)
         os.write(master, b"\033[<0;30;8M")
-        self.wait_for(master, "Enter opens Claude Code in a new tab")
+        self.wait_for(master, "Starting Claude Code · you can write now")
+
+    BOX = {"claude": "──────\n❯\xa0", "codex": "──────\n› Ask Codex"}
+
+    def change(self, **more):
+        self.put(dict(self.get(), **more))
+
+    def until(self, what, seconds=20):
+        deadline = time.time() + seconds
+        while not what():
+            self.assertLess(time.time(), deadline, json.dumps(self.get(), indent=1))
+            time.sleep(0.1)
+
+    def test_the_input_is_claude_code_under_the_list(self):
+        self.write_in("claude")
+
+    def test_the_input_is_codex_under_the_list(self):
+        self.write_in("codex")
+
+    def write_in(self, agent):
+        folder = os.path.join(self.home, "project")
+        os.makedirs(folder, exist_ok=True)
+        self.world(2, screen="starting")
+        world = self.get()
+        world["panes"][1]["window"], world["panes"][1]["dir"] = "w0", folder
+        self.put(world)
+        os.makedirs(os.path.dirname(self.cache("input-agent")), exist_ok=True)
+        with open(self.cache("input-agent"), "w") as f:
+            json.dump(agent, f)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        os.write(master, b"/")
+        self.wait_for(master, "you can write now")
+        os.write(master, "fiy\x7fx the café /s\r".encode())
+        self.wait_for(master, "fix the café /s")
+        self.until(lambda: len(self.claudes()) == 3)
+        pane = self.claudes()[-1]
+        self.assertEqual((pane["command"][0], pane["dir"], pane["env"], pane["window"]), (agent, folder, {"REX_AGENT_INPUT": "1"}, None))
+        self.assertIn("topic 2.", self.brief(pane))
+        self.assertNotIn("typed", self.get())
+        self.change(screen=self.BOX[agent])
+        self.until(lambda: ["send-key", pane["block"], "enter"] in self.get()["sent"])
+        self.assertEqual("".join(self.get()["typed"]), "fiy\x7fx the café /s")
+        self.assertEqual([self.get()["focused"], self.claudes()[-1]["window"], self.claudes()[-1]["moved"]], [pane["block"], "w0", ["vertical", "after"]])
+        self.seen = ""
+        os.write(master, b"r")
+        time.sleep(2)
+        self.assertNotIn("new 3", self.seen)
+        world = self.get()
+        world["panes"][3]["state"] = "working"
+        self.put(world)
+        os.write(master, b"r")
+        self.wait_for(master, "new 3")
+        moved, beside = self.get()["panes"][3:5]
+        self.assertEqual([moved["window"], beside["label"]], [beside["window"], "rex-agent"])
+        self.assertNotEqual(moved["window"], "w0")
+        self.until(lambda: os.path.exists(self.cache("go.json")))
+
+    def test_tab_switches_the_agent_and_the_list_remembers_it(self):
+        self.world(1, screen="starting")
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+        self.wait_for(master, "╭─ Claude Code ─")
+        os.write(master, b"\t")
+        self.wait_for(master, "╭─ Codex ─")
+        self.seen = ""
+        os.write(master, b"/")
+        self.wait_for(master, "Starting Codex · you can write now · Tab Claude Code")
+        self.until(lambda: [p["command"][0] for p in self.claudes()[1:]] == ["codex"])
+        os.write(master, b"\t")
+        self.wait_for(master, "Starting Claude Code · you can write now")
+        self.until(lambda: [p["command"][0] for p in self.claudes()[1:]] == ["claude"])
+        with open(self.cache("input-agent")) as f:
+            self.assertEqual(json.load(f), "claude")
+
+    def test_esc_leaves_the_input_while_the_agent_starts(self):
+        self.world(1, screen="starting")
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+        os.write(master, b"/")
+        self.wait_for(master, "you can write now")
+        self.until(lambda: len(self.claudes()) == 2)
+        os.write(master, b"\x1b")
+        self.until(lambda: len(self.claudes()) == 1)
+
+    def test_a_question_before_the_prompt_comes_on_screen_and_gets_no_text(self):
+        self.world(1, screen="──────\n Trust this folder?\n ❯ No, exit\n")
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+        os.write(master, b"/hello\r")
+        self.until(lambda: any(p.get("moved") for p in self.claudes()))
+        self.wait_for(master, "Answer Claude Code below first")
+        self.assertEqual(self.get()["sent"], [])
+        self.change(screen=self.BOX["claude"])
+        self.until(lambda: self.get()["sent"])
+        self.assertEqual(self.get()["typed"], ["hello"])
+
+    def test_no_input_above_the_ceiling_or_without_an_agent(self):
+        self.world(25)
+        master = self.open(rows=60)
+        self.wait_for(master, "topic 25.")
+        os.write(master, b"/")
+        self.wait_for(master, "25 sessions run. Close one first.")
+        for agent in ("claude", "codex"):
+            os.remove(os.path.join(self.home, "tools", agent))
+        os.write(master, b"/")
+        self.wait_for(master, "This needs Claude Code or Codex.")
+
+    def test_back_from_the_input_closes_it_only_when_it_is_empty(self):
+        for screen, left in (("❯ fix", 2), ("❯ ", 1)):
+            self.world(1, screen=screen)
+            world = self.get()
+            world["panes"].append(dict(world["panes"][1], block="b2", window="w0", label="rex-agent input"))
+            world["count"] = 2
+            self.put(world)
+            self.run_agent("ask", "--focus", "b2")
+            self.assertEqual([len(self.claudes()), self.get()["focused"], self.get()["sent"]], [left, "b0", []])
+
+    def test_typed_text_pastes_and_enter_go_to_the_agent_apart(self):
+        agent = importlib.util.module_from_spec(importlib.util.spec_from_loader("ra", importlib.machinery.SourceFileLoader("ra", AGENT)))
+        agent.__loader__.exec_module(agent)
+        raw = "look \x1b[200~/a/b.png\x1b[201~ no\x7f\r"
+        self.assertEqual(agent.pieces(raw), ["look ", "\x1b[200~/a/b.png\x1b[201~", " no\x7f", "\r"])
+        self.assertEqual(agent.pieces("\x1b[200~a\rb\x1b[201~"), ["\x1b[200~a\rb\x1b[201~"])
+        self.assertEqual(agent.echo(raw), "look [Image] n ")
 
     def test_s_shows_the_shortcuts_and_goes_back(self):
         self.world(2)
@@ -1229,14 +1278,6 @@ mv "$HOME/next" %s
             self.wait_for(master, "topic 2.")
             self.wait_for(master, "s shortcuts")
 
-    def test_s_is_a_letter_in_the_input(self):
-        self.world(2)
-        master = self.open()
-        self.wait_for(master, "topic 2.")
-        os.write(master, b"/sss")
-        self.wait_for(master, "sss\x1b[7m ")
-        self.assertNotIn("make the selected agent idle", self.seen)
-
     def test_a_jump_leaves_the_shortcuts_line(self):
         self.world(2)
         master = self.open()
@@ -1254,21 +1295,6 @@ mv "$HOME/next" %s
         os.write(master, b"\x1b[<64;5;2M")
         self.wait_for(master, "s shortcuts")
         self.assertNotIn("→", self.seen)
-
-    def test_the_input_grows_with_the_text(self):
-        self.world(2)
-        master = self.open()
-        self.wait_for(master, "topic 2.")
-        words = " ".join("word%02d" % n for n in range(30))
-        os.write(master, b"/" + words.encode())
-        self.wait_for(master, "word29\033[7m \033[0m")
-        frame = self.seen[self.seen.rindex("\033[H"):]
-        for n in range(30):
-            self.assertIn("word%02d" % n, frame)
-        self.assertEqual(frame.count("│"), 2 * 4)
-        os.write(master, b"\033[AX\x15\r")
-        self.wait_for(master, "new 3")
-        self.assertTrue(words.endswith(self.claudes()[-1]["command"][-1]))
 
     def test_a_short_list_has_an_input_without_a_box(self):
         self.world(2)

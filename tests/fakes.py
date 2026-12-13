@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,9 +22,11 @@ after = lambda flag: args[args.index(flag) + 1]
 def view():
     windows = {}
     for p in world["panes"]:
+        if p["window"] is None:
+            continue
         windows.setdefault(p["window"], []).append(p)
     return {"session_id": "s1", "active_window_id": world.get("active", "w0"), "windows": [
-        {"window_id": w, "label": "Window 1", "focused_block_id": ps[0]["block"], "layers": [{"kind": "tiled", "layout": {"block_id": ps[0]["block"], "rect": [0, 0, 1, 1]},
+        {"window_id": w, "label": "Window 1", "focused_block_id": next((p["block"] for p in ps if p["block"] == world.get("focused")), ps[0]["block"]), "layers": [{"kind": "tiled", "layout": {"block_id": ps[0]["block"], "rect": [0, 0, 1, 1]},
          "blocks": [{"block_id": p["block"], "label": p["label"], "creator_name": "com.superlogical.terminal"} for p in ps]}]}
         for w, ps in windows.items()]}
 
@@ -67,6 +70,26 @@ elif args[:2] == ["api", "call"] and args[-2] == "session.new_split":
     old = next(p for p in world["panes"] if p["block"] == split["anchor_id"])
     world["panes"].append({"block": "b%%d" %% world["count"], "window": old["window"], "label": split["layout"]["block"]["label"], "pid": 1,
                            "runs": "python", "dir": home, "title": "", "state": "idle", "split": [split["direction"], split["side"], split["focus"]]})
+elif args[:2] == ["api", "call"] and args[-2] == "session.new_block":
+    made = json.loads(args[-1])
+    command = made["options"]["command"]
+    world["count"] += 1
+    world["panes"].append({"block": "b%%d" %% world["count"], "window": None, "label": made["label"], "pid": 900000 + world["count"], "runs": command[0],
+                           "dir": made["options"]["cwd"], "title": "new %%d" %% world["count"], "state": "idle", "command": command, "env": made["options"]["env"]})
+    out = {"block_id": "b%%d" %% world["count"]}
+elif args[:2] == ["api", "call"] and args[-2] == "session.move_block":
+    move = json.loads(args[-1])
+    old = next(p for p in world["panes"] if p["block"] == move["anchor_block_id"])
+    next(p for p in world["panes"] if p["block"] == move["block_id"]).update(window=old["window"], moved=[move["direction"], move["side"]])
+elif args[:2] == ["api", "call"] and args[-2] == "session.new_window":
+    world["count"] += 1
+    world["panes"].append({"block": "b%%d" %% world["count"], "window": "w%%d" %% world["count"], "label": json.loads(args[-1])["layout"]["block"]["label"],
+                           "pid": 1, "runs": "python", "dir": home, "title": "", "state": "idle"})
+    out = {"block_ids": ["b%%d" %% world["count"]]}
+elif args[:2] == ["block", "rename"]:
+    next(p for p in world["panes"] if p["block"] == args[-2])["label"] = args[-1]
+elif args[0] == "focus":
+    world["focused"] = args[-1]
 elif args[:2] == ["block", "call"]:
     out = info(next(p for p in world["panes"] if p["block"] == after("-b"))).get(args[-1]) or {}
 elif args[:2] == ["block", "close"]:
@@ -76,6 +99,8 @@ elif args[0] == "capture":
     sys.exit()
 elif args[0] in ("send", "send-key"):
     world["sent"].append([args[0], after("-b"), args[-1]])
+    if args[0] == "send" and args[-1] == after("-b"):
+        world.setdefault("typed", []).append(sys.stdin.read())
 json.dump(world, open(path, "w"))
 print(json.dumps(out))
 ''' % sys.executable
@@ -160,8 +185,16 @@ class World(unittest.TestCase):
     def claudes(self):
         return [p for p in self.get()["panes"] if p["block"] != "b0"]
 
+    def picture(self, name):
+        path = os.path.join(self.home, name)
+        with open(path, "w"):
+            return path
+
     def brief(self, pane):
         command = pane["command"]
+        if command[0] == "codex":
+            with open(re.search(r"read the file (\S+\.md)", command[2]).group(1)) as f:
+                return f.read()
         with open(command[command.index("--append-system-prompt-file") + 1]) as f:
             return f.read()
 
