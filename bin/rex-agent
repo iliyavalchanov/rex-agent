@@ -2671,7 +2671,7 @@ def cmd_ui(args):
             lines, body = helped() if shortcuts else grid(), height
         else:
             lines = helped() if shortcuts else listing()
-            boxed = height >= BOXED
+            boxed = opening and height >= BOXED
             foot = len(usage_lines) + 1 + (1 if tag else 0)
             wide = min(cols - 2, BOX_WIDTH)
             width = max(8, wide - 6 if boxed else cols - 4)
@@ -2694,10 +2694,13 @@ def cmd_ui(args):
             if opening:
                 typed = echo(opening["held"] + opening["raw"])
                 line = "%s\033[7m \033[0m" % (typed if len(typed) < width else "…" + typed[2 - width:]) if typed else "\033[7m%s\033[0;2m%s\033[0m" % (hint[0], clip(hint, width)[1:])
-            else:
-                line = clip(hint, width)
-            edge = "36" if opening else "0"
-            if boxed:
+                edge = "36"
+            if not opening:
+                text = clip(hint[0].upper() + hint[1:], max(4, cols - 4))
+                more = "  %s · press /" % TITLES[state["agent"]] if len(agents) > 1 else "  or press /"
+                out.append("\033[%d;2H\033[1;7m %s \033[0m%s\033[K" % (
+                    y, text, "" if cols < len(text) + len(more) + 4 else "\033[2m%s\033[0m" % more))
+            elif boxed:
                 name = " %s " % TITLES[state["agent"]] if len(agents) > 1 and wide > 20 else ""
                 out.append("\033[%d;2H\033[%sm╭─%s%s╮\033[0m" % (y, edge, name, "─" * (wide - 3 - len(name))))
                 y += 1
@@ -2706,7 +2709,7 @@ def cmd_ui(args):
                 out.append("\033[%d;2H\033[%sm╰%s╯\033[0m" % (y + 1, edge, "─" * (wide - 2)))
             else:
                 out.append("\033[%d;1H \033[1m›\033[0m %s\033[K" % (y, line))
-            box = range(y - 1, y + 2) if boxed else (y,)
+            box = range(y - 1, min(y + 2, last))
         for n, line in enumerate(usage_lines):
             out.append("\033[%d;1H %s\033[K" % (last - len(usage_lines) + n, line))
         if problem or not compact:

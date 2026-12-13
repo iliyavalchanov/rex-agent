@@ -991,16 +991,17 @@ mv "$HOME/next" %s
                 self.assertIn("13m", frame)
             self.assertEqual("codex" in frame, cols == 67)
 
-    def test_the_input_is_a_box_under_the_sessions(self):
+    def test_a_button_under_the_sessions_opens_the_input(self):
         self.world(2)
         master = self.open()
         self.wait_for(master, "s shortcuts")
         self.wait_for(master, "topic 2.")
-        self.wait_for(master, "\033[6;2H\033[0m╭")
-        self.assertIn("\033[7;2H\033[0m│\033[0m \033[1m›\033[0m tell your agents what to do", self.seen)
+        self.wait_for(master, "\033[6;2H\033[1;7m Tell your agents what to do \033[0m")
+        self.assertNotIn("╭", self.seen)
         self.assertNotIn("you can write now", self.seen)
-        os.write(master, b"\033[<0;30;8M")
+        os.write(master, b"\033[<0;30;7M")
         self.wait_for(master, "Starting Claude Code · you can write now")
+        self.wait_for(master, "╭")
 
     BOX = {"claude": "──────\n❯\xa0", "codex": "──────\n› Ask Codex"}
 
@@ -1062,9 +1063,9 @@ mv "$HOME/next" %s
         self.world(1, screen="starting")
         master = self.open()
         self.wait_for(master, "topic 1.")
-        self.wait_for(master, "╭─ Claude Code ─")
+        self.wait_for(master, "Claude Code · press /")
         os.write(master, b"\t")
-        self.wait_for(master, "╭─ Codex ─")
+        self.wait_for(master, "Codex · press /")
         self.seen = ""
         os.write(master, b"/")
         self.wait_for(master, "Starting Codex · you can write now · Tab Claude Code")
@@ -1162,18 +1163,17 @@ mv "$HOME/next" %s
         self.wait_for(master, "s shortcuts")
         self.assertNotIn("→", self.seen)
 
-    def test_a_short_list_has_an_input_without_a_box(self):
+    def test_a_short_list_has_the_button_too(self):
         self.world(2)
         master = self.open(rows=10)
         self.wait_for(master, "topic 2.")
-        self.wait_for(master, "\033[6;1H \033[1m›\033[0m tell your agents what to do")
-        self.assertNotIn("╭", self.seen)
+        self.wait_for(master, "\033[6;2H\033[1;7m Tell your agents what to do \033[0m")
 
     def test_no_command_opens_the_list_in_a_terminal(self):
         self.world(2)
         master = self.open(command=())
         self.wait_for(master, "topic 2.")
-        self.assertIn("tell your agents what to do", self.seen)
+        self.assertIn("Tell your agents what to do", self.seen)
 
     def test_no_command_prints_the_table_to_a_pipe(self):
         self.world(2)
