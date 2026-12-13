@@ -85,13 +85,26 @@ rex.action{
 
 rex.action{
   name     = "rex_agent_ask",
-  title    = "Rex Agent: New Session with a Message",
+  title    = "Rex Agent: Orchestrate",
   category = "Rex Agent",
-  keywords = "claude codex sessions agents ask tell start orchestrate",
+  keywords = "claude codex sessions agents ask tell orchestrate orchestrator",
   run      = function(ctx)
     local r, err = rex.exec({ agent, "ask", "--focus", ctx.block_id }, { timeout = 30 })
     if r == nil or not r.ok then
       error("rex-agent ask failed: " .. (err or (r and r.stderr) or "unknown"), 0)
+    end
+  end,
+}
+
+rex.action{
+  name     = "rex_agent_new",
+  title    = "Rex Agent: New Agent",
+  category = "Rex Agent",
+  keywords = "claude codex sessions agents new start tab",
+  run      = function(ctx)
+    local r, err = rex.exec({ agent, "start", "--here", ctx.block_id }, { timeout = 30 })
+    if r == nil or not r.ok then
+      error("rex-agent start failed: " .. (err or (r and r.stderr) or "unknown"), 0)
     end
   end,
 }
@@ -105,3 +118,7 @@ local input_key = rawget(_G, "REX_AGENT_INPUT_KEY")
 if input_key == nil then input_key = rawget(_G, "REX_AGENT_CHAT_KEY") end
 if input_key == nil and key ~= "cmd+shift+j" then input_key = "cmd+shift+j" end
 if input_key then rex.bind(input_key, "rex_agent_ask") end
+
+local new_key = rawget(_G, "REX_AGENT_NEW_KEY")
+if new_key == nil and key ~= "cmd+shift+a" and input_key ~= "cmd+shift+a" then new_key = "cmd+shift+a" end
+if new_key then rex.bind(new_key, "rex_agent_new") end

@@ -32,7 +32,7 @@ def view():
 
 def info(p):
     return {"process": {"foreground": {"pid": p["pid"], "name": p["runs"], "argv0": p["runs"], "cwd": p["dir"]}}, "title": {"title": p["title"]},
-            "program_status": {"records": [{"state": p["state"], "kind": p.get("kind")}] if p["runs"] in ("claude", "codex") and p["state"] else []}}
+            "program_status": {"records": [{"state": p["state"], "kind": p.get("kind"), "updated_at": p.get("at")}] if p["runs"] in ("claude", "codex") and p["state"] else []}}
 
 out = {}
 if args[0] == "events":
@@ -47,7 +47,9 @@ elif args[:2] == ["do", "-s"] and "session.close_window" in args[-1]:
     world["panes"] = [p for p in world["panes"] if p["label"] != "rex-agent" or windows.count(p["window"]) > 1]
 elif args[:2] == ["do", "-e"]:
     if "session.list" in args[2]:
-        out = {"sessions": [{"view": view(), "info": {p["block"]: info(p) for p in world["panes"]}}]}
+        out = {"sessions": [{"view": view(), "info": {p["block"]: info(p) for p in world["panes"]}, "inputs": [
+            {"session_id": "s1", "block_id": p["block"], "window_id": p["window"], "status": info(p)["program_status"]}
+            for p in world["panes"] if p["label"] == "Orchestrator"]}]}
 elif args[0] == "whoami":
     out = {"session_id": "s1"}
 elif args[:2] == ["session", "inspect"]:
@@ -77,6 +79,11 @@ elif args[:2] == ["api", "call"] and args[-2] == "session.new_block":
     world["panes"].append({"block": "b%%d" %% world["count"], "window": None, "label": made["label"], "pid": 900000 + world["count"], "runs": command[0],
                            "dir": made["options"]["cwd"], "title": "new %%d" %% world["count"], "state": "idle", "command": command, "env": made["options"]["env"]})
     out = {"block_id": "b%%d" %% world["count"]}
+elif args[:2] == ["api", "call"] and args[-2] == "session.list_blocks":
+    out = {"blocks": [dict({"block_id": p["block"], "label": p["label"], "placement": "placed" if p["window"] else "detached"},
+                           **({"window_id": p["window"]} if p["window"] else {})) for p in world["panes"]]}
+elif args[:2] == ["api", "call"] and args[-2] == "session.detach_block":
+    next(p for p in world["panes"] if p["block"] == json.loads(args[-1])["block_id"])["window"] = None
 elif args[:2] == ["api", "call"] and args[-2] == "session.move_block":
     move = json.loads(args[-1])
     old = next(p for p in world["panes"] if p["block"] == move["anchor_block_id"])
