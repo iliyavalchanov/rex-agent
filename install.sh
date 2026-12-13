@@ -18,6 +18,8 @@ OLD_OWN="${XDG_CONFIG_HOME:-$HOME/.config}/$OLD"
 CONFIG="${REX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua}"
 LOADS="rex-agent/rex/rex-agent.lua"
 OLD_LOADS="$OLD/rex/claude-sessions.lua"
+ZSHRC="${ZDOTDIR:-$HOME}/.zshrc"
+SHELL_LOADS="rex-agent/shell/codex.zsh"
 CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
 CODEX_SKILL="$HOME/.agents/skills/rex-agent"
@@ -88,7 +90,7 @@ mkdir -p "$CACHE"
 STALE=""
 if [ -n "${REX_BLOCK:-}" ] && [ -f "$DEST/bin/rex-agent" ] && ! grep -q "def replaced" "$DEST/bin/rex-agent"; then STALE=1; fi
 if [ "$SRC" != "$DEST" ]; then
-  for part in bin rex skill sounds; do
+  for part in bin rex shell skill sounds; do
     rm -rf "${DEST:?}/$part.new"
     cp -R "$SRC/$part" "$DEST/$part.new"
     rm -rf "${DEST:?}/$part"
@@ -160,6 +162,18 @@ SKILL=""
 CODEX=""
 ROW=1
 if off row "${REX_AGENT_ROW:-}"; then ROW=0; fi
+PHONE=""
+if [ "$ROW" != "0" ] && [ -d "$CODEX_HOME" ]; then
+  PHONE=1
+  if ! grep -qF "$SHELL_LOADS" "$ZSHRC" 2>/dev/null; then
+    if [ -f "$ZSHRC" ]; then cp "$ZSHRC" "$ZSHRC.before-$MARK"; fi
+    printf '\n[ -f ~/.local/share/%s ] && . ~/.local/share/%s # %s\n' "$SHELL_LOADS" "$SHELL_LOADS" "$MARK" >> "$ZSHRC"
+  fi
+elif grep -qF "$SHELL_LOADS" "$ZSHRC" 2>/dev/null; then
+  grep -vF "$SHELL_LOADS" "$ZSHRC" > "$ZSHRC.tmp-$MARK" || true
+  cat "$ZSHRC.tmp-$MARK" > "$ZSHRC"
+  rm -f "$ZSHRC.tmp-$MARK"
+fi
 if ! off skill "${REX_AGENT_SKILL:-${REX_CLAUDE_SESSIONS_SKILL:-}}" && [ -d "$CODEX_HOME" ]; then
   CODEX="$CODEX_SKILL"
   mkdir -p "$CODEX"
@@ -206,6 +220,7 @@ if [ -n "$UI" ]; then say "  rex       $UI: plain rex opens a session that knows
   say "            rex ui opens the list, and every other command goes to Rex"; fi
 say "  files     $DEST"
 say "  Rex       one line added to $CONFIG"
+if [ -n "$PHONE" ]; then say "  zsh       one line in $ZSHRC, so that codex shows the list on a phone"; fi
 if [ -n "$SKILL" ]; then say "  skill     $SKILL"; fi
 if [ -n "$CODEX" ]; then say "  skill     $CODEX, for Codex"; fi
 if [ -n "$HISTORY" ]; then
