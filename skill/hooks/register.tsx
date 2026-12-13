@@ -32,6 +32,8 @@ const ASK_MS = 10_000
 // The list pane of a new tab opens a moment after the tab, so the session looks for it more than once.
 const CLEAR_MS = [300, 1800, 5000]
 const TAG = 18
+// A phone with its keyboard open leaves about four rows, so a list this short spends them on sessions.
+const TIGHT = 8
 const AT_REST = ['done', 'idle']
 const ACTIVE = ['needs you', 'error', 'done', 'working']
 const ORDER = ['needs you', 'error', 'done', 'working', 'idle', 'unknown']
@@ -438,19 +440,27 @@ export const register: Register = on => {
     const columns = e.props.bodyColumns
     const ships = now.agents.filter(a => a.isShip).length
     const isMixed = new Set(now.agents.map(a => a.agent)).size > 1
+    const groups = new Set(now.agents.map(a => a.state)).size
+    const isTight = e.props.scroll.bodyRows < TIGHT && now.agents.length + groups + 1 > e.props.maxRows
+    const count = ` · ${now.agents.length} open${ships ? ` · ${ships} to ship` : ''}`
+    const keys = id === null ? ' · ↓ to choose' : ' · ↑↓ · enter go · i idle · g projects · esc'
+    const clock = ` · ${now.clock}`
+    const isWide = 'Agents'.length + count.length + clock.length + keys.length <= columns
     const rows = [
-      <Box>
+      <Text wrap="truncate-end">
         <Text bold>Agents</Text>
-        <Text dimColor>
-          {' '}
-          · {now.agents.length} open{ships ? ` · ${ships} to ship` : ''} · {now.clock} · {id === null ? '↓ to choose' : '↑↓ · enter go · i idle · g projects · esc'}
-        </Text>
-      </Box>,
+        <Text dimColor>{`${count}${isWide ? clock : ''}${keys}`}</Text>
+      </Text>,
     ]
+
+    if (isTight && e.props.scroll.bodyRows < 4) {
+      rows.pop()
+    }
+
     let group = ''
 
     now.agents.forEach((agent, n) => {
-      if (agent.state !== group) {
+      if (!isTight && agent.state !== group) {
         group = agent.state
         rows.push(
           <Text
