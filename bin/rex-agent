@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.30.4"
+VERSION = "1.30.5"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2106,7 +2106,7 @@ def cmd_ui(args):
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
              "help": False, "foot": 0, "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
-             "button": None, "updating": False, "starting": False, "orchestrator": None}
+             "button": None, "updating": False, "starting": False, "orchestrator": None, "mouse": None, "shape": "default"}
     listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
     agents = [a for a in AGENTS if installed(a)]
     server, ended, hosted = "server", set(), set()
@@ -2717,13 +2717,13 @@ def cmd_ui(args):
                     drawn[1] += "\033[2m%s\033[0m %s  " % (key, label)
                 found.append([x, x + wide, name])
                 x += wide + (1 if framed else 2)
-            found[-1][1] = cols
             waits = steers and not beside and INPUT_MARKS.get(steers["state"])
             if waits and steers["state"] == "done" and (steers["since"] or 0) <= seen_input():
                 waits = None
             tail = waits[1] if waits else "%s · Tab" % TITLES[chosen] if len(agents) > 1 else ""
             if tail and x + 1 + len(tail) < cols:
                 drawn[1] += " \033[%sm%s\033[0m" % (waits[0] if waits else "2", tail)
+                found.append([x + 1, x + 1 + len(tail), "ask" if waits else "switch"])
             if framed:
                 out.append("\033[%d;2H\033[2m%s\033[0m" % (y, drawn[0]))
                 out.append("\033[%d;2H\033[2m%s\033[0m" % (y + 2, drawn[2]))
@@ -2937,6 +2937,29 @@ def cmd_ui(args):
             state["selected"] = order[max(0, min(len(order) - 1, index))]
         redraw.set()
 
+    def under(x, y):
+        """What a click on this cell does, and the session that it goes to."""
+        with lock:
+            button = state["button"]
+            if state["opening"]:
+                return None, None
+            key = next((k for x0, x1, k in state["hit"].get(y, []) if x0 <= x <= x1), None)
+            if key:
+                return "go", key
+            if y in state["taps"][0]:
+                return next((name for x0, x1, name in state["taps"][1] if x0 <= x <= x1), None), None
+            if button and y == button[0] and button[1] <= x <= button[2]:
+                return "update", None
+            return "help" if y == state["foot"] else None, None
+
+    def point():
+        """The pointer is a hand over everything that takes a click."""
+        shape = "pointer" if state["mouse"] and under(*state["mouse"])[0] else "default"
+        if shape != state["shape"]:
+            state["shape"] = shape
+            sys.stdout.write("\033]22;%s\033\\" % shape)
+            sys.stdout.flush()
+
     def handle(data):
         with lock:
             one = state["opening"]
@@ -2962,23 +2985,25 @@ def cmd_ui(args):
                 button, x, y = int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3))
                 if button & 64:
                     move(1 if button & 1 else -1)
-                elif mouse.group(4) == "M" and button & 3 == 0 and not button & 32:
+                elif button & 32:
+                    state["mouse"] = (x, y)
+                elif mouse.group(4) == "M" and button & 3 == 0:
+                    does, key = under(x, y)
                     with lock:
-                        key = next((k for x0, x1, k in state["hit"].get(y, []) if x0 <= x <= x1), None)
-                        button = state["button"]
                         state["note"] = ""
-                        if y == state["foot"]:
+                        if does == "help":
                             state["help"] = not state["help"]
-                        redraw.set()
-                        wanted = next((name for x0, x1, name in state["taps"][1] if x0 <= x <= x1), None) if y in state["taps"][0] else None
-                    if wanted == "ask":
+                    redraw.set()
+                    if does == "ask":
                         came_from(me)
                         write()
-                    elif wanted == "new":
+                    elif does == "new":
                         start()
-                    if button and y == button[0] and button[1] <= x <= button[2]:
+                    elif does == "switch":
+                        switch()
+                    elif does == "update":
                         update()
-                    if key:
+                    elif does == "go":
                         go(key)
             elif token in (INPUT_KEY, "/", "o") and not state["pasting"]:
                 if token != INPUT_KEY:
@@ -3060,8 +3085,8 @@ def cmd_ui(args):
         quiet[3] &= ~(termios.ISIG | termios.IEXTEN)
         termios.tcsetattr(fd, termios.TCSANOW, quiet)
         decoder = codecs.getincrementaldecoder("utf-8")("ignore")
-        sys.stdout.write("\033[?1049h\033[?25l\033[?1000h\033[?1006h\033[?2004h\033[2J")
-        last, title, looked = 0, None, 0
+        sys.stdout.write("\033[?1049h\033[?25l\033[?1003h\033[?1006h\033[?2004h\033[2J")
+        last, title, looked, half = 0, None, 0, ""
         while not stop.is_set():
             again = replaced()
             if again:
@@ -3085,11 +3110,20 @@ def cmd_ui(args):
             if redraw.is_set() or time.time() - last > 20:
                 redraw.clear()
                 draw()
+                point()
                 last = time.time()
             ready, _, _ = select.select([fd], [], [], 0.2 if state["loaded"] else 0.02)
             if ready:
-                started["key"] = time.time()
-                handle(decoder.decode(os.read(fd, 4096)))
+                read = os.read(fd, 4096)
+                data = half + decoder.decode(read)
+                # The rest of a cut mouse report must not count as keys.
+                cut = re.search(r"\x1b\[(<[\d;]*)?$" if len(read) < 1024 else r"\x1b(\[(<[\d;]*)?)?$", data)
+                half = cut.group() if cut else ""
+                data = data[:len(data) - len(half)]
+                if re.sub(r"\x1b\[<3[2-5];\d+;\d+[Mm]", "", data):
+                    started["key"] = time.time()
+                handle(data)
+                point()
     except KeyboardInterrupt:
         pass
     finally:
@@ -3100,7 +3134,7 @@ def cmd_ui(args):
         for proc in list(listeners.values()):
             if proc is not None:
                 proc.terminate()
-        sys.stdout.write("\033[?2004l\033[?1006l\033[?1000l\033[?25h\033[?1049l\033]0;\007")
+        sys.stdout.write("\033]22;default\033\\\033[?2004l\033[?1006l\033[?1003l\033[?25h\033[?1049l\033]0;\007")
         sys.stdout.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
     if again:

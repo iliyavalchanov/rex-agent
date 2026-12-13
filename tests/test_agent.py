@@ -1043,6 +1043,34 @@ mv "$HOME/next" %s
         self.wait_for(master, "Starting Claude Code · you can write now")
         self.wait_for(master, "╭─ Claude Code ")
 
+    def test_the_pointer_is_a_hand_over_what_takes_a_click(self):
+        self.world(2)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        self.wait_for(master, self.BUTTONS)
+        hand, arrow = "\033]22;pointer\033\\", "\033]22;default\033\\"
+        for x, y in ((5, 3), (5, 21), (30, 20), (45, 21), (5, 24)):
+            self.seen = ""
+            os.write(master, b"\033[<35;%d;%dM" % (x, y))
+            self.wait_for(master, hand)
+            self.seen = ""
+            os.write(master, b"\033[<35;60;12M")
+            self.wait_for(master, arrow)
+        # A report that comes in two parts is no key, and the pointer alone starts nothing.
+        os.write(master, b"\033[<35;1")
+        time.sleep(0.3)
+        os.write(master, b"2;12M")
+        time.sleep(0.5)
+        self.assertFalse(os.path.exists(self.cache("go.json")))
+        self.assertEqual(len(self.claudes()), 2)
+
+    def test_a_click_on_the_name_of_the_agent_switches_it(self):
+        self.world(1)
+        master = self.open()
+        self.wait_for(master, "Claude Code · Tab")
+        os.write(master, b"\033[<0;45;21M")
+        self.wait_for(master, "Codex · Tab")
+
     def test_a_long_list_and_a_narrow_pane_get_plain_buttons(self):
         self.world(12)
         self.wait_for(self.open(rows=18), "\033[16;2H\033[2mn\033[0m New agent  \033[2mo\033[0m Orchestrate")
