@@ -1027,6 +1027,7 @@ mv "$HOME/next" %s
             self.assertEqual(json.load(f)["block_id"], pane["block"])
         self.assertEqual([p for p in self.claudes() if p["label"] == "Orchestrator"], [])
         # The session has no message yet, so the button goes back to it.
+        self.ready(master)
         world = self.get()
         world["panes"][-1]["state"] = "idle"
         self.put(world)
@@ -1038,6 +1039,7 @@ mv "$HOME/next" %s
         world = self.get()
         world["panes"][-1]["state"] = "done"
         self.put(world)
+        self.ready(master)
         os.write(master, b"\tn")
         self.until(lambda: len(self.claudes()) == 4, master=master)
         self.assertEqual((self.claudes()[-1]["command"], self.claudes()[-1]["dir"]), (["codex"], folder))
@@ -1069,6 +1071,10 @@ mv "$HOME/next" %s
                 time.sleep(0.1)
             elif select.select([master], [], [], 0.1)[0]:
                 self.seen += os.read(master, 65536).decode("utf-8", "ignore")
+
+    def ready(self, master):
+        """Wait until the list has opened the agent. Until then it ignores the button."""
+        self.until(lambda: "s shortcuts" in self.seen.rpartition("\033[H")[2], master=master)
 
     def test_the_orchestrator_is_claude_code_under_the_list(self):
         self.write_in("claude")
