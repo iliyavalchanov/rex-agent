@@ -8,6 +8,7 @@ import re
 import select
 import shutil
 import signal
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -105,8 +106,6 @@ class Codex(World):
             self.assertEqual((row["topic"], row["state"], row["name"]), ("Fix the cart", shown, "codex-900002"))
 
     def test_the_most_expensive_model_is_costly(self):
-        import sqlite3
-
         self.codex(title="Fix the cart | shop")
         self.assertEqual((self.row()["model"], self.row()["costly"]), (None, False))
         os.makedirs(os.path.join(self.home, ".codex"))
@@ -119,6 +118,88 @@ class Codex(World):
             db.commit()
             row = self.row()
             self.assertEqual((row["model"], row["costly"]), (model, costly))
+
+    def saved(self, *events):
+        """A saved session of the Codex pane, with the limits and the goal that Codex notes."""
+        folder = os.path.join(self.home, ".codex")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "rollout.jsonl")
+        with open(path, "w") as f:
+            for event in events:
+                f.write(json.dumps({"type": "event_msg", "timestamp": "2026-12-13T01:00:00.000Z", "payload": event}) + "\n")
+        for name, table, row in (("state_5", "threads(id, rollout_path, archived, cwd, name, title, model, updated_at)",
+                                  ("t1", path, 0, self.home + "/shop", "Fix the cart", "", "", 1)),
+                                 ("goals_1", "thread_goals(thread_id, objective, status)", ("t1", "ship the cart", "paused"))):
+            db = sqlite3.connect(os.path.join(folder, name + ".sqlite"))
+            db.execute("DROP TABLE IF EXISTS " + table.split("(")[0])
+            db.execute("CREATE TABLE " + table)
+            db.execute("INSERT INTO %s VALUES(%s)" % (table.split("(")[0], ", ".join("?" * len(row))), row)
+            db.commit()
+            db.close()
+
+    def test_nothing_left_comes_from_the_last_reply(self):
+        self.codex(state="done")
+        said = {"type": "task_complete", "last_agent_message": "The cart is fixed."}
+        for events, clear in (([said], True), ([dict(said, last_agent_message="Shall I ship it?")], False),
+                              ([said, {"type": "task_started"}], False), ([said, {"type": "turn_aborted"}], False), ([], False)):
+            self.saved(*events)
+            self.assertEqual(self.row()["clear"], clear, events)
+
+    def test_goal(self):
+        self.codex()
+        self.saved()
+        self.assertIsNone(self.row()["goal"])
+        db = sqlite3.connect(os.path.join(self.home, ".codex", "goals_1.sqlite"))
+        db.execute("UPDATE thread_goals SET status = 'active'")
+        db.commit()
+        db.close()
+        self.assertEqual(self.row()["goal"], "ship the cart")
+
+    def test_background_terminals(self):
+        self.codex(state="done")
+        self.saved({"type": "task_complete", "last_agent_message": "Started."})
+        world = self.get()
+        world["screen"] = "\u2022 ok\n  1 background terminal running \u00b7 /ps to view \u00b7 /stop to close"
+        self.put(world)
+        row = self.row()
+        self.assertEqual((row["subtasks"], row["clear"]), (["1 background terminal"], False))
+
+    def test_ship_mark(self):
+        self.codex(state="done")
+        self.saved()
+        shop = os.path.join(self.home, "shop")
+        git = ["git", "-C", shop, "-c", "user.name=x", "-c", "user.email=x@x"]
+        subprocess.run(["git", "init", "-q", shop], check=True)
+        subprocess.run(git + ["remote", "add", "origin", "/no/such"], check=True)
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        subprocess.run([sys.executable, AGENT, "hook"], env=self.env, text=True, check=True, input=json.dumps(
+            {"hook_event_name": "PostToolUse", "session_id": "t1", "cwd": shop, "tool_name": "Bash", "tool_input": {"command": "git commit -m x"}}))
+        self.assertEqual(self.row()["ship"]["folder"], shop)
+
+    def test_limits(self):
+        self.codex()
+        week, five = ({"used_percent": used, "window_minutes": minutes, "resets_at": time.time() + 9000} for used, minutes in ((2.0, 10080), (7.4, 300)))
+        self.saved({"type": "token_count", "rate_limits": {"limit_id": "codex", "primary": five, "secondary": week}},
+                   {"type": "token_count", "rate_limits": {"limit_id": "other", "primary": week, "secondary": None}},
+                   {"type": "token_count", "rate_limits": None})
+        found = json.loads(self.run_agent("--json"))["codex_limits"]["windows"]
+        self.assertEqual([(w["name"], w["percent"]) for w in found], [("week", 2), ("5h", 7)])
+        self.assertRegex(self.run_agent("limits"), "^Codex  week .* 2%.* 5h .* 7%")
+        self.run_agent("limits", "--off")
+        self.assertEqual(json.loads(self.run_agent("--json"))["codex_limits"], {})
+
+    def test_codex_knows_its_own_session_by_its_id(self):
+        self.codex()
+        self.saved()
+        for env, mine in (({"REX_BLOCK": "b1"}, "topic 1."), ({"REX_BLOCK": "b1", "CODEX_THREAD_ID": "t1"}, "Fix the cart"),
+                          ({"REX_BLOCK": "b1", "CODEX_THREAD_ID": "t1", "CLAUDECODE": "1"}, "topic 1.")):
+            rows = json.loads(self.run_agent("--json", **env))["sessions"]
+            self.assertEqual([r["topic"] for r in rows if r["me"]], [mine])
+        self.codex(title="Another title | shop")
+        rows = json.loads(self.run_agent("--json", REX_BLOCK="b1", CODEX_THREAD_ID="t1"))["sessions"]
+        self.assertEqual([r["topic"] for r in rows if r["me"]], ["Another title"])
+        rows = json.loads(self.run_agent("--json", REX_BLOCK="b1", CODEX_THREAD_ID="t2"))["sessions"]
+        self.assertEqual([r["topic"] for r in rows if r["me"]], [])
 
     def test_topic_keeps_a_bar_of_its_own(self):
         self.codex(title="a | b")

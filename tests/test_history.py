@@ -225,5 +225,54 @@ class History(World):
         self.assertIn("aaaa1111", self.run_agent("history", "timezone"))
 
 
+CART, PART = "01a26c9b-3c4c-7131-842c-5b226700c2c9", "01a26c9b-5d5c-7192-8531-f56b9acc7ab6"
+
+
+class CodexHistory(World):
+    write = History.write
+
+    def setUp(self):
+        super().setUp()
+        for name in ("a", "b"):
+            self.write(os.path.join(self.home, ".claude", "projects", "-p", name + ".jsonl"), line("user", "Claude " + name, cwd=self.home))
+
+    def rollout(self, sid, *turns, **meta):
+        path = os.path.join(self.home, ".codex", "sessions", "2026", "12", "13", "rollout-2026-12-13T01-34-02-%s.jsonl" % sid)
+        rows = [{"type": "session_meta", "payload": dict({"id": sid, "cwd": self.home}, **meta)}]
+        rows += [{"type": "response_item", "payload": {"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]}}
+                 for role, text in turns]
+        self.write(path, "".join(json.dumps(dict(r, timestamp="2026-09-01T10:00:00.000Z")) + "\n" for r in rows))
+        return path
+
+    def codex(self):
+        self.rollout(PART, ("user", "quokka"), source={"subagent": "review"})
+        return self.rollout(CART, ("developer", "quokka"), ("user", "# AGENTS.md instructions\nquokka"), ("user", "<environment_context>quokka"),
+                            ("user", "Fix the cart"), ("assistant", "The total was rounded twice."))
+
+    def test_codex_sessions_are_searched_and_read(self):
+        self.codex()
+        self.assertIn("holds 3 sessions", self.run_agent("history", "--on"))
+        out = self.run_agent("history", "rounded")
+        self.assertIn("01a26c9b-3c4c  %s  Fix the cart  codex" % self.home, out.replace("~", self.home))
+        self.assertIn("No saved session", self.run_agent("history", "quokka"))
+        self.assertIn("CODEX 2026", self.run_agent("history", "--show", "01a26c9b-3c4c"))
+        with open(os.path.join(self.home, "rex-sessions", "INDEX.md"), encoding="utf-8") as f:
+            self.assertIn("(codex.noindex/sessions/2026/12/13/rollout-", f.read())
+
+    def test_a_deleted_codex_session_comes_back(self):
+        path = self.codex()
+        self.run_agent("history", "--sync")
+        shutil.rmtree(os.path.join(self.home, ".codex"))
+        self.run_agent("history", "--resume", "01a26c9b-3c4c", "go on")
+        pane, = self.claudes()
+        self.assertEqual(pane["command"], ["codex", "resume", CART, "--", "go on"])
+        self.assertTrue(os.path.isfile(path))
+
+    def test_codex_sessions_of_an_older_copy(self):
+        self.codex()
+        os.rename(os.path.join(self.home, ".codex"), os.path.join(self.home, "backup"))
+        self.assertIn("holds 1 sessions", self.run_agent("history", "--import", os.path.join(self.home, "backup")))
+
+
 if __name__ == "__main__":
     unittest.main()

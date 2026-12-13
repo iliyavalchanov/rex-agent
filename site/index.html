@@ -192,8 +192,8 @@
             <li><span class="mark done">✔</span>done, and you have not read it yet</li>
             <li><span class="mark work">●</span>working</li>
             <li><span class="mark idle">○</span>idle</li>
-            <li><span class="mark needs">◉</span>a background task of a Claude Code session still runs</li>
-            <li><span class="mark">🚢</span>done or idle, with a commit that is not pushed yet, in Claude Code</li>
+            <li><span class="mark needs">◉</span>a background task of the session still runs</li>
+            <li><span class="mark">🚢</span>done or idle, with a commit that is not pushed yet</li>
           </ul>
         </div>
         <div class="thumb"><img src="/assets/list.png" alt="The sessions list: eight agents, Claude Code and Codex, grouped under Needs you, Done, Working and Idle. One done session has the ship mark." loading="lazy"></div>
@@ -207,8 +207,8 @@
         <p>Claude Code runs on your Claude plan. Codex runs on your ChatGPT plan. rex-agent uses the logins you already have on your Mac.</p>
       </div>
       <div class="row">
-        <h3>It remembers every Claude Code session</h3>
-        <p>Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each one on your Mac, with an index. Ask "what did we decide about the pricing page?" or "continue the calendar work from October". A new session finds the old one and opens it again.</p>
+        <h3>It remembers every session</h3>
+        <p>Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each Claude Code and Codex session on your Mac, with an index. Ask "what did we decide about the pricing page?" or "continue the calendar work from October". A new session finds the old one and opens it again.</p>
       </div>
       <div class="row">
         <h3>One click and you are there</h3>
@@ -219,12 +219,12 @@
         <p>Every session that is not idle starts with the name of its project, and sessions of one project stand together. Press <code>g</code> in the list to add the names to the idle sessions too, and press it again to hide all names.</p>
       </div>
       <div class="row">
-        <h3>See how much of your Claude plan is left</h3>
-        <p>One line at the bottom of the list shows how much of your weekly limit is used and when it resets. A model with its own weekly limit, such as Fable, stands beside it, and so does the 5-hour limit when your plan has one.</p>
+        <h3>See how much of your plans is left</h3>
+        <p>One line at the bottom of the list shows how much of your weekly limit is used and when it resets. A model with its own weekly limit, such as Fable, stands beside it, and so does the 5-hour limit when your plan has one. While Codex runs, a second line shows your ChatGPT plan.</p>
       </div>
       <div class="row">
         <h3>See what is ready to ship</h3>
-        <p>A Claude Code session that made a commit and did not push it shows 🚢 in place of its state mark while it rests. So you see which sessions wait for your word to ship.</p>
+        <p>A session that made a commit and did not push it shows 🚢 in place of its state mark while it rests. So you see which sessions wait for your word to ship.</p>
       </div>
       <div class="row">
         <h3>Cmd+J from anywhere</h3>
@@ -268,7 +268,7 @@
       <div><dt>~/.claude/settings.json</dt><dd>One Claude Code hook after Bash commands. It notes each commit that a session makes, for the ship mark.</dd></div>
       <div><dt>~/.agents/skills/rex-agent</dt><dd>The skill for Codex.</dd></div>
       <div><dt>~/.codex/hooks.json</dt><dd>One Codex hook after shell commands, for the ship mark. Codex asks you once to trust it.</dd></div>
-      <div><dt>~/rex-sessions</dt><dd>A copy of your Claude Code sessions, for the history. It stays when you remove rex-agent. <code>rex-agent history --off</code> stops the copying.</dd></div>
+      <div><dt>~/rex-sessions</dt><dd>A copy of your Claude Code and Codex sessions, for the history. It stays when you remove rex-agent. <code>rex-agent history --off</code> stops the copying.</dd></div>
     </dl>
 
     <h3 class="sub-h">Update it</h3>
@@ -283,7 +283,7 @@
     <table>
       <tr><td>rex-agent</td><td>Open the list in the pane you are in. rex ui does the same.</td></tr>
       <tr><td>rex-agent | cat</td><td>Print every agent as a table: state, age, tab, pane and topic.</td></tr>
-      <tr><td>rex-agent limits</td><td>Print how much of your Claude plan limits is used. Add --off to hide them.</td></tr>
+      <tr><td>rex-agent limits</td><td>Print how much of your Claude and ChatGPT plan limits is used. Add --off to hide them.</td></tr>
       <tr><td>rex-agent sound</td><td>Play the sound for a session that is done or needs you. Add --off to turn it off.</td></tr>
       <tr><td>rex</td><td>Open a Claude Code or Codex session in this pane that knows every session, open and saved.</td></tr>
       <tr><td>rex-agent ask "text"</td><td>Open a new session that knows your other sessions, and go to it.</td></tr>
@@ -309,8 +309,8 @@
       <p>Claude Code and Codex. Codex must be version 0.163 or newer, because older versions do not report their state. Run <code>codex update</code> to get it.</p>
     </div>
     <div class="qa">
-      <h3>What works only with Claude Code?</h3>
-      <p>The history, the plan limits, and the 🚢, goal and background marks. Everything else works with both. In a new Claude Code session the list shows above the prompt. Codex cannot draw it, so the list pane stands above a new Codex session until your first message.</p>
+      <h3>Does everything work with Codex too?</h3>
+      <p>Yes. One thing looks different. In a new Claude Code session the list shows above the prompt. Codex cannot draw it, so the list pane stands above a new Codex session until your first message.</p>
     </div>
     <div class="qa">
       <h3>Does it work in other terminals?</h3>
