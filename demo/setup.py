@@ -85,13 +85,35 @@ def up():
     with open(DATA, "w") as f:
         reset = time.time() + 3 * 86400
         json.dump({"session_id": session, "sessions": rows, "limits": {"fetched_at": None, "windows": [
-            {"name": "week", "percent": 42, "resets_at": reset}, {"name": "Fable", "percent": 31, "resets_at": reset}]}}, f, indent=1)
+            {"name": "week", "percent": 42, "resets_at": reset}, {"name": "Fable", "percent": 31, "resets_at": reset}]},
+            "codex_limits": {"fetched_at": None, "windows": [{"name": "week", "percent": 18, "resets_at": reset + 86400}]}}, f, indent=1)
+    lists = []
     for anchor in anchors:
-        call(session, "session.new_split", {
+        made = call(session, "session.new_split", {
             "anchor_id": anchor, "direction": "vertical", "side": "before", "ratio": 0.43, "focus": False,
             "layout": {"block": {"flavor": SHELL, "label": "rex-agent", "options": {"command": [
                 "/usr/bin/env", "REX_AGENT_DEMO=" + DATA, PY, os.path.join(ROOT, "bin", "rex-agent"), "ui"]}}}})
+        lists.append(made["block_ids"][0])
+    if not alone(session, lists):
+        down()
+        sys.exit("The installed list is still in a tab of the demo. It shows real sessions, so do not record.")
     print(session)
+
+
+def alone(session, lists):
+    """An installed rex-agent opens its own list in each new tab. Close those, and wait until none comes back."""
+    quiet = time.time()
+    for _ in range(60):
+        view = json.loads(rex("session", "inspect", session, "--json"))
+        extra = [b["block_id"] for w in view["windows"] for layer in w["layers"] for b in layer["blocks"]
+                 if b.get("label") == "rex-agent" and b["block_id"] not in lists]
+        for block in extra:
+            subprocess.run([REX, "block", "close", "-s", session, block], capture_output=True)
+            quiet = time.time()
+        if time.time() - quiet > 6:
+            return True
+        time.sleep(0.3)
+    return False
 
 
 def down():
