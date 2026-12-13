@@ -39,6 +39,9 @@ if args[0] == "events":
         for event in world.get("events", []):
             print(json.dumps({"type": "session_event", "payload": {"session_id": "s1", "event": event}}), flush=True)
     time.sleep(60)
+elif args[:2] == ["do", "-s"] and "session.close_window" in args[-1]:
+    windows = [p["window"] for p in world["panes"]]
+    world["panes"] = [p for p in world["panes"] if p["label"] != "rex-agent" or windows.count(p["window"]) > 1]
 elif args[:2] == ["do", "-e"]:
     if "session.list" in args[2]:
         out = {"sessions": [{"view": view(), "info": {p["block"]: info(p) for p in world["panes"]}}]}

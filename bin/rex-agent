@@ -1604,6 +1604,30 @@ end
 """
 
 
+CLOSE_LONE_LISTS = """
+local s, label, old = "%s", "%s", "%s"
+local view = rex.call("session.view", { session_id = s })
+if view == nil then return end
+for _, w in ipairs(view.windows or {}) do
+  local count, list = 0, false
+  for _, layer in ipairs(w.layers or {}) do
+    for _, b in ipairs(layer.blocks or {}) do
+      count = count + 1
+      list = b.label == label or b.label == old
+    end
+  end
+  if count == 1 and list then
+    rex.call("session.close_window", { session_id = s, window_id = w.window_id })
+  end
+end
+"""
+
+
+def close_lone_lists(session_id):
+    """Close each tab that holds only the list. A list also closes itself, but only after the next refresh."""
+    rex("do", "-s", session_id, "-e", CLOSE_LONE_LISTS % ((session_id,) + BAR_LABELS), check=False)
+
+
 def enter_list(session_id):
     rex("do", "-s", session_id, "-e", ENTER_LIST % ((session_id,) + BAR_LABELS), check=False)
 
@@ -2364,6 +2388,8 @@ def cmd_ui(args):
                         threading.Thread(target=after_close, args=(session_id, False), daemon=True).start()
                     dirty.set()
                     break
+            if not DEMO and '"block_closed"' in line:
+                threading.Thread(target=close_lone_lists, args=(session_id,), daemon=True).start()
             if not DEMO and "window_c" in line:
                 kind, window_id = tab_event(line)
                 if kind == "window_created":
