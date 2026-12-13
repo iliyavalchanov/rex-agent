@@ -101,7 +101,9 @@ elif args[0] in ("send", "send-key"):
     world["sent"].append([args[0], after("-b"), args[-1]])
     if args[0] == "send" and args[-1] == after("-b"):
         world.setdefault("typed", []).append(sys.stdin.read())
-json.dump(world, open(path, "w"))
+with open(path + ".tmp", "w") as f:
+    json.dump(world, f)
+os.replace(path + ".tmp", path)
 print(json.dumps(out))
 ''' % sys.executable
 
@@ -167,8 +169,10 @@ class World(unittest.TestCase):
         self.put(dict({"panes": panes, "count": sessions, "new_runs": "claude", "screen": "❯ ", "sent": []}, **more))
 
     def put(self, world):
-        with open(os.path.join(self.home, "rex.json"), "w") as f:
+        path = os.path.join(self.home, "rex.json")
+        with open(path + ".new", "w") as f:
             json.dump(world, f)
+        os.replace(path + ".new", path)
 
     def get(self):
         with open(os.path.join(self.home, "rex.json")) as f:
