@@ -758,6 +758,23 @@ mv "$HOME/next" %s
         fcntl.flock(lock, fcntl.LOCK_EX)
         self.wait_for(self.open(), " Update to 99.0.0 ")
 
+    def test_a_release_shows_within_an_hour(self):
+        self.world(1)
+        self.release("v99.0.0")
+        os.makedirs(os.path.dirname(self.cache("x")), exist_ok=True)
+
+        def checked(minutes):
+            at = time.time() - minutes * 60
+            with open(self.cache("update.json"), "w") as f:
+                json.dump({"tried": at, "found": at, "tag": "v0.1.0"}, f)
+
+        checked(50)
+        self.wait_for(self.open(), "topic 1.")
+        time.sleep(1)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "curl.calls")))
+        checked(61)
+        self.wait_for(self.open(), " Update to 99.0.0 ")
+
     def test_a_failed_update_says_so_and_keeps_the_button(self):
         self.world(1)
         self.release("v99.0.0", "exit 3\n")
@@ -991,19 +1008,28 @@ mv "$HOME/next" %s
                 self.assertIn("13m", frame)
             self.assertEqual("codex" in frame, cols == 67)
 
-    BUTTONS = "\033[6;2H\033[1;7m n New agent \033[0m  \033[1;7m o Orchestrate \033[0m  \033[2mClaude Code · Tab\033[0m"
+    BUTTONS = "\033[2m│ n\033[0m New agent\033[2m │\033[0m \033[2m│ o\033[0m Orchestrate\033[2m │\033[0m  \033[2mClaude Code · Tab\033[0m"
 
-    def test_two_buttons_under_the_sessions(self):
+    def test_two_buttons_at_the_bottom(self):
         self.world(2)
         master = self.open()
         self.wait_for(master, "s shortcuts")
         self.wait_for(master, "topic 2.")
         self.wait_for(master, self.BUTTONS)
-        self.assertNotIn("╭", self.seen)
-        self.assertNotIn("you can write now", self.seen)
+        self.assertIn("\033[20;2H\033[2m╭", self.seen)
         os.write(master, b"\033[<0;30;7M")
+        time.sleep(0.5)
+        self.assertNotIn("you can write now", self.seen)
+        os.write(master, b"\033[<0;30;21M")
         self.wait_for(master, "Starting Claude Code · you can write now")
-        self.wait_for(master, "╭")
+        self.wait_for(master, "╭─ Claude Code ")
+
+    def test_a_long_list_and_a_narrow_pane_get_plain_buttons(self):
+        self.world(12)
+        self.wait_for(self.open(rows=18), "\033[16;2H\033[2mn\033[0m New agent  \033[2mo\033[0m Orchestrate")
+        self.assertIn("topic 12.", self.seen)
+        self.wait_for(self.open(cols=34), "\033[2mn\033[0m New  \033[2mo\033[0m Orchestrate")
+        self.assertNotIn("╭", self.seen)
 
     def test_new_agent_opens_a_tab_in_the_folder_of_this_tab(self):
         folder = os.path.join(self.home, "project")
@@ -1014,7 +1040,7 @@ mv "$HOME/next" %s
         self.put(world)
         master = self.open()
         self.wait_for(master, "topic 2.")
-        os.write(master, b"\033[<0;5;5M")
+        os.write(master, b"\033[<0;5;21M")
         self.wait_for(master, "Opening Claude Code…")
         self.until(lambda: len(self.claudes()) == 3 and os.path.exists(self.cache("go.json")), master=master)
         pane = self.claudes()[-1]
@@ -1286,7 +1312,7 @@ mv "$HOME/next" %s
         self.world(2)
         master = self.open(command=())
         self.wait_for(master, "topic 2.")
-        self.assertIn(" n New agent ", self.seen)
+        self.assertIn(" New agent", self.seen)
 
     def test_no_command_prints_the_table_to_a_pipe(self):
         self.world(2)
