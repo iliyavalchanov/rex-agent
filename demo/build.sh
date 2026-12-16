@@ -22,17 +22,27 @@ if [ -f $O/s0.png ]; then
   $F -i $O/phone.png -vf crop=700:1165:768:80 -frames:v 1 $A/phone-orchestrator.png
 fi
 
-# One clip: its name, the part of the picture that it shows, and the frame for the still picture.
+# One clip: its name, the part of the pictures that it shows, the frame for the still picture, and another part for the last frame.
 clip() {
-  python3 - $O $1 $2 <<'P'
-import json, sys
-folder, name, _ = sys.argv[1:]
-frames = json.load(open("%s/%s.json" % (folder, name)))
-with open("%s/%s.txt" % (folder, name), "w") as f:
-    for frame, seconds in frames:
-        f.write("file '%s/%s.png'\nduration %s\n" % (folder, frame, seconds))
-    f.write("file '%s/%s.png'\n" % (folder, frames[-1][0]))
+  python3 - $O $1 $2 ${4:-$2} <<'P'
+import json, os, subprocess, sys
+folder, name, part, last = sys.argv[1:]
+with open(os.path.join(folder, name + ".json")) as f:
+    frames = json.load(f)
+cut = os.path.join(folder, "cut")
+os.makedirs(cut, exist_ok=True)
+width, height = (int(n) for n in part.split(":")[:2])
+size = "%d:%d" % (1400, round(1400 * height / width / 2) * 2)
+with open(os.path.join(folder, name + ".txt"), "w") as f:
+    for n, (frame, seconds) in enumerate(frames):
+        path = os.path.join(cut, frame + ".png")
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", os.path.join(folder, frame + ".png"), "-vf",
+                        "crop=%s,scale=%s:flags=lanczos" % (last if n == len(frames) - 1 else part, size), "-frames:v", "1", path], check=True)
+        f.write("file '%s'\nduration %s\n" % (path, seconds))
+    f.write("file '%s'\n" % path)
 P
-  $F -f concat -safe 0 -i $O/$1.txt -vf "crop=$2,scale=1400:-2:flags=lanczos,fps=30" $WEB -crf 22 $A/$1.mp4
-  $F -i $O/$1-$3.png -vf "crop=$2,scale=1400:-2:flags=lanczos" -q:v 3 -frames:v 1 $A/$1.jpg
+  $F -f concat -safe 0 -i $O/$1.txt -vf fps=30 $WEB -crf 22 $A/$1.mp4
+  $F -i $O/cut/$1-$3.png -q:v 3 -frames:v 1 $A/$1.jpg
 }
+clip orchestrate 1526:1432:1030:0 037
+clip sessions 1526:716:1030:0 010 2130:1000:0:770
