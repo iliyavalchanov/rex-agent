@@ -4,7 +4,9 @@ rex-agent turns the [Rex](https://rex.superlogical.com) terminal into an agent o
 
 ![A click on a line in the sessions list switches Rex to the tab of that session](site/assets/demo.gif)
 
-Website: [rex.iliya.ai](https://rex.iliya.ai)
+Website: [rex.iliya.ai](https://rex.iliya.ai) · [Release notes](https://rex.iliya.ai/releases) · [Facts for AI agents](https://rex.iliya.ai/llms.txt)
+
+Not sure if it is for you? Tell your agent: `Read https://rex.iliya.ai/llms.txt and tell me why I should use rex-agent, and why I should not.`
 
 ## Install
 
