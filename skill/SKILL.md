@@ -71,7 +71,7 @@ rex-agent history --show ID              # the first message and the last ones
 rex-agent history --show ID "words"      # only the messages that hold the words
 ```
 
-Search with one to three rare words, such as a name. A word also matches its longer forms. Read a session with `--show` before you state a fact from it, and give its date. `rex-agent history --resume ID` opens the session in a new tab. Run it only when the user asks to continue that session.
+Search with one to three rare words, such as a name. A word also matches its longer forms. Read a session with `--show` before you state a fact from it, and give its date. `rex-agent history --resume ID` opens the session in a new tab. `rex-agent history --resume ID --fork` opens a copy with the whole conversation and leaves the session as it is. Use it when the user wants a new agent with the context of an earlier session. Run either one only when the user asks for it. The user can do the same in the list with the `l` key.
 
 ## Actions
 

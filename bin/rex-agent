@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.30.6"
+VERSION = "1.31.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2106,8 +2106,8 @@ def cmd_ui(args):
     dirty, redraw, stop = threading.Event(), threading.Event(), threading.Event()
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
-             "help": False, "foot": 0, "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
-             "button": None, "updating": False, "starting": False, "orchestrator": None, "mouse": None, "shape": "default"}
+             "help": False, "feet": [], "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
+             "button": None, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "shape": "default"}
     listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
     agents = [a for a in AGENTS if installed(a)]
     server, ended, hosted = "server", set(), set()
@@ -2582,8 +2582,198 @@ def cmd_ui(args):
             settle(tab)
             stop.wait(1)
 
+    def browse():
+        """The l key: the closed sessions on this screen. One thread reads and searches them, so that typing stays quick."""
+        with lock:
+            if state["opening"] or state["starting"] or DEMO:
+                return
+            state["help"], state["note"] = False, ""
+            one = state["past"] = {"text": "", "found": None, "for": None, "picked": None, "then": None, "reading": not os.path.exists(HISTORY_OFF),
+                                   "wake": threading.Event()}
+        redraw.set()
+
+        def read():
+            while state["past"] is one and not stop.is_set():
+                one["wake"].clear()
+                text = one["text"]
+                with lock:
+                    there = {r["session_id"] for r in state["rows"]}
+                try:
+                    found = closed_sessions(text, there)
+                except (sqlite3.Error, OSError, RexError):
+                    found = None
+                for _, s in (found or [])[:200]:
+                    s["project"] = "" if s["cwd"] in ("", HOME) else project_of(s["cwd"])
+                with lock:
+                    ids = [s["id"] for _, s in found or []]
+                    if one["for"] != text or one["picked"] not in ids:
+                        one["picked"] = ids[0] if ids else None
+                    one["found"], one["for"] = found, text
+                    then, one["then"] = (one["then"], None) if text == one["text"] else (None, one["then"])
+                redraw.set()
+                if then is not None:
+                    revive(then)
+                while state["past"] is one and not stop.is_set() and not one["wake"].wait(0.5):
+                    pass
+
+        def copy_new():
+            """A session that closed a moment ago is not in the index yet. The first index of a new user takes longer, so it shows while it grows."""
+            try:
+                proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "history", "--sync"], stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                while proc.poll() is None and not stop.is_set():
+                    time.sleep(0.1)
+                    if time.time() - began[0] > 1:
+                        began[0] = time.time()
+                        one["wake"].set()
+            except OSError:
+                pass
+            one["reading"] = False
+            one["wake"].set()
+
+        began = [time.time()]
+        threading.Thread(target=read, daemon=True).start()
+        if one["reading"]:
+            threading.Thread(target=copy_new, daemon=True).start()
+
+    def leave_past():
+        with lock:
+            state["past"], state["note"] = None, ""
+        redraw.set()
+
+    def step_past(step):
+        with lock:
+            one = state["past"]
+            ids = [s["id"] for _, s in one["found"] or []]
+            if ids:
+                at = ids.index(one["picked"]) if one["picked"] in ids else 0
+                one["picked"], state["note"] = ids[max(0, min(len(ids) - 1, at + step))], ""
+        redraw.set()
+
+    def revive(copy):
+        """Continue the selected closed session in a new tab, or open a copy of it, and go there."""
+        with lock:
+            one = state["past"]
+            # Enter right after the last letter waits for the result of that search.
+            if one and one["for"] != one["text"]:
+                one["then"] = copy
+                return
+            s = next((s for _, s in one["found"] or [] if s["id"] == one["picked"]), None) if one else None
+            if s is None or state["starting"]:
+                return
+            state["note"] = "" if me and home else "This needs a list in a Rex pane."
+            if not state["note"]:
+                state["starting"], state["note"] = True, "Opening %s…" % ("a copy" if copy else "the session")
+        redraw.set()
+        if not state["starting"]:
+            return
+
+        def run():
+            pane = None
+            try:
+                pane, note = reopen(s, copy, home)
+                if pane:
+                    note = focus_pane(pane, home) or note
+            except (Exception, SystemExit) as e:
+                note = str(e) if isinstance(e, RexError) else "The session did not open. Try again."
+            with lock:
+                state["starting"], state["note"] = False, note
+                if pane and state["past"] is one:
+                    state["past"] = None
+            dirty.set()
+            redraw.set()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def row_of_buttons(buttons, framed, cols):
+        """The three lines of the buttons, where each one takes a click, and the cell after the last one."""
+        x, drawn, found = 2, ["", "", ""], []
+        for key, title, short, name in buttons:
+            label = title if cols >= FRAMED else short
+            wide = len(key) + len(label) + (5 if framed else 1)
+            if framed:
+                drawn[0] += "╭%s╮ " % ("─" * (wide - 2))
+                drawn[1] += "\033[2m│ %s\033[0m %s\033[2m │\033[0m " % (key, label)
+                drawn[2] += "╰%s╯ " % ("─" * (wide - 2))
+            else:
+                drawn[1] += "\033[2m%s\033[0m %s  " % (key, label)
+            found.append([x, x + wide, name])
+            x += wide + (1 if framed else 2)
+        return drawn, found, x
+
+    def draw_past(one, cols, height):
+        with lock:
+            found, picked, text, note, reading = one["found"], one["picked"], one["text"], state["note"], one["reading"]
+            fresh = one["for"] == text
+        sessions = [s for _, s in found or []]
+        head = "reading…" if reading and not sessions else "%d found" % len(sessions) if text else "%d closed" % len(sessions)
+        hint = "type to search titles and conversations"
+        typed = text if len(text) < cols - 5 else "…" + text[len(text) - cols + 7:]
+        top = ["\033[1m Sessions\033[0m\033[2m · %s\033[0m" % head,
+               " \033[1m›\033[0m %s" % (typed + "\033[7m \033[0m" if text else "\033[7m%s\033[0;2m%s\033[0m" % (hint[0], clip(hint, max(4, cols - 5))[1:]))]
+        if not sessions:
+            if os.path.exists(HISTORY_OFF) and not text:
+                say = ["The session history is off.", "Run: rex-agent history --on"]
+            elif reading or not fresh:
+                say = ["Reading your earlier sessions…"]
+            elif text:
+                say = ["No closed session holds these words."]
+            else:
+                say = ["No closed sessions yet.", "When a Claude Code or Codex session closes, it comes here."]
+            lines = [("\033[2m %s\033[0m" % clip(one, max(4, cols - 2)), None) for one in say]
+        else:
+            lines, group, mixed, year = [], None, len({s.get("agent") for s in sessions}) > 1, time.localtime().tm_year
+            for title, s in found:
+                if title != group:
+                    group = title
+                    lines.append((" \033[2m%s\033[0m" % title, None))
+                then = time.localtime(s["last"] or 0)
+                tail = "-" if not s["last"] else time.strftime("%H:%M", then) if day_of(s["last"]) in ("TODAY", "YESTERDAY") else (
+                    "%d %s" % (then.tm_mday, time.strftime("%b" if then.tm_year == year else "%b %Y", then)))
+                if mixed and s.get("agent"):
+                    tail = "%s · %s" % (s["agent"], tail)
+                room, tag = cols - 5 - len(tail), clip(s.get("project") or "", TAG)
+                if tag and room - len(tag) - 3 < TOPIC:
+                    tag = ""
+                room -= len(tag) + 3 if tag else 0
+                name = "".join(c if c.isprintable() else " " for c in s["title"])
+                lines.append((" %s\033[%sm%s\033[0m\033[2m  %s\033[0m" % ("%s \033[2m·\033[0m " % tag if tag else "",
+                              "7;4" if s["id"] == picked else "4", clip(name, max(4, room)), tail), s["id"]))
+        compact = height <= 6
+        framed = not compact and cols >= FRAMED and height >= BOXED
+        body = max(1, height - len(top) - (0 if compact else 6 if framed else 3))
+        at = next((n for n, (_, sid) in enumerate(lines) if sid == picked and sid), 0)
+        # The list moves only when the selection would leave it, so a tap does not move the lines under the finger.
+        first = max(min(one.get("first", 0), at if at > 1 else 0), at - body + 1, 0)
+        one["first"] = first = min(first, max(0, len(lines) - body))
+        out, hit = ["\033[H"], {}
+        for y, line in enumerate(top, 1):
+            out.append(crop(line, cols - 1) + "\033[K\r\n")
+        for y, (line, sid) in enumerate(lines[first:first + body], len(top) + 1):
+            out.append(crop(line, cols - 1) + "\033[K" + ("\r\n" if y < height else ""))
+            if sid:
+                hit[y] = [(1, cols, sid)]
+        out.append("\033[J")
+        taps = ((), [])
+        if not compact:
+            y = height - (4 if framed else 1)
+            if sessions:
+                drawn, places, _ = row_of_buttons(PAST_BUTTONS, framed, cols)
+                for n in (0, 1, 2) if framed else (1,):
+                    out.append("\033[%d;2H%s\033[K" % (y + n if framed else y, crop(drawn[n] if n == 1 else "\033[2m%s\033[0m" % drawn[n], cols - 2)))
+                taps = (range(y, y + 3) if framed else range(y, y + 1), places)
+            out.append("\033[%d;1H\033[2m %s\033[0m\033[K" % (height, clip(note or "Esc back", max(10, cols - 2))))
+        with lock:
+            state["button"], state["feet"] = None, [] if compact else [(height, 1, cols, "back")]
+            state["hit"], state["taps"] = hit, taps
+        sys.stdout.write("".join(out))
+        sys.stdout.flush()
+
     def draw():
         cols, height = shutil.get_terminal_size((80, 24))
+        past = state["past"]
+        if past:
+            return draw_past(past, cols, height)
         now = time.time()
         rows, projects = shown()
         with lock:
@@ -2706,18 +2896,7 @@ def cmd_ui(args):
         elif not compact:
             high = 3 if framed else 1
             y = end - high + 1 - (1 if len(view) + high + 2 <= end else 0)
-            x, drawn, found = 2, ["", "", ""], []
-            for key, title, short, name in BUTTONS:
-                label = title if cols >= FRAMED else short
-                wide = len(label) + (6 if framed else 2)
-                if framed:
-                    drawn[0] += "╭%s╮ " % ("─" * (wide - 2))
-                    drawn[1] += "\033[2m│ %s\033[0m %s\033[2m │\033[0m " % (key, label)
-                    drawn[2] += "╰%s╯ " % ("─" * (wide - 2))
-                else:
-                    drawn[1] += "\033[2m%s\033[0m %s  " % (key, label)
-                found.append([x, x + wide, name])
-                x += wide + (1 if framed else 2)
+            drawn, found, x = row_of_buttons(BUTTONS, framed, cols)
             waits = steers and not beside and INPUT_MARKS.get(steers["state"])
             if waits and steers["state"] == "done" and (steers["since"] or 0) <= seen_input():
                 waits = None
@@ -2733,7 +2912,7 @@ def cmd_ui(args):
         for n, line in enumerate(usage_lines):
             out.append("\033[%d;1H %s\033[K" % (last - len(usage_lines) + n, line))
         if problem or not compact:
-            footer = problem or (entering(opening) if opening else note or ("s close" if shortcuts else "s shortcuts"))
+            footer = problem or (entering(opening) if opening else note or ("s close" if shortcuts else FOOTER))
             out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (last, "31" if problem else "2", clip(footer, max(10, cols - 2))))
         button = None
         if tag:
@@ -2743,7 +2922,10 @@ def cmd_ui(args):
                 height, "2;7" if updating else "1;7;32", text, "" if updating or cols < len(text) + 14 else "\033[2m  or press u\033[0m"))
             button = (height, 2, len(text) + 3)
         with lock:
-            state["button"], state["foot"] = button, 0 if compact or opening else last
+            plain = not (problem or note or shortcuts)
+            split = FOOTER.index("l ") + 1 if plain else cols + 1
+            state["button"] = button
+            state["feet"] = [] if compact or opening else [(last, 1, split, "help"), (last, split + 1, cols, "past")]
             state["hit"], state["taps"] = hit, taps
         sys.stdout.write("".join(out))
         sys.stdout.flush()
@@ -2959,7 +3141,7 @@ def cmd_ui(args):
                 return next((name for x0, x1, name in state["taps"][1] if x0 <= x <= x1), None), None
             if button and y == button[0] and button[1] <= x <= button[2]:
                 return "update", None
-            return "help" if y == state["foot"] else None, None
+            return next((name for at, x0, x1, name in state["feet"] if y == at and x0 <= x <= x1), None), None
 
     def point():
         """The pointer is a hand over everything that takes a click."""
@@ -2968,6 +3150,54 @@ def cmd_ui(args):
             state["shape"] = shape
             sys.stdout.write("\033]22;%s\033\\" % shape)
             sys.stdout.flush()
+
+    def type_past(token):
+        """A key on the sessions screen. Letters go to the search."""
+        one = state["past"]
+        if token in ("\x1b[200~", "\x1b[201~"):
+            state["pasting"] = token == "\x1b[200~"
+        elif state["pasting"] and not token.isprintable():
+            token = " "
+        if token in ("\x1b", "\x03"):
+            return leave_past()
+        if token in ("\r", "\n", "\t"):
+            return revive(token == "\t")
+        steps = {"\x1b[A": -1, "\x1bOA": -1, "\x1b[B": 1, "\x1bOB": 1, "\x1b[5~": -10, "\x1b[6~": 10}
+        if token in steps:
+            return step_past(steps[token])
+        with lock:
+            text = one["text"]
+            if token in ("\x7f", "\x08"):
+                text = text[:-1]
+            elif token == "\x15":
+                text = ""
+            elif token == "\x17":
+                text = re.sub(r"\S*\s*$", "", text)
+            elif len(token) == 1 and token.isprintable():
+                text = (text + token)[:200]
+            changed, one["text"] = text != one["text"], text
+            if changed:
+                state["note"], one["then"] = "", None
+        if changed:
+            one["wake"].set()
+            redraw.set()
+
+    def tap_past(button, x, y, down):
+        """The first click on a session selects it, and the second one continues it."""
+        if button & 64:
+            step_past(1 if button & 1 else -1)
+        elif button & 32:
+            state["mouse"] = (x, y)
+        elif down and button & 3 == 0:
+            does, key = under(x, y)
+            if does == "go" and state["past"]["picked"] != key:
+                with lock:
+                    state["past"]["picked"], state["note"] = key, ""
+                redraw.set()
+            elif does in ("go", "continue", "copy"):
+                revive(does == "copy")
+            elif does == "back":
+                leave_past()
 
     def handle(data):
         with lock:
@@ -2986,9 +3216,15 @@ def cmd_ui(args):
                 return
         for token in re.findall(r"\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[A-D]|\x1bO[A-D]|\x1b\[[\d;]*~|.", data, re.S):
             mouse = re.match(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])", token)
+            if state["past"] and token != INPUT_KEY:
+                if mouse:
+                    tap_past(int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3)), mouse.group(4) == "M")
+                elif token != "\x1b" or data == token:
+                    type_past(token)
+                continue
             if not (mouse or state["pasting"]):
                 with lock:
-                    state["help"], state["note"] = token == "s" and not state["help"], ""
+                    state["help"], state["note"], state["past"] = token == "s" and not state["help"], "", None
                 redraw.set()
             if mouse:
                 button, x, y = int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3))
@@ -3008,6 +3244,8 @@ def cmd_ui(args):
                         write()
                     elif does == "new":
                         start()
+                    elif does == "past":
+                        browse()
                     elif does == "switch":
                         switch()
                     elif does == "update":
@@ -3030,12 +3268,14 @@ def cmd_ui(args):
                 continue
             elif token in ("\x1b[A", "\x1bOA", "\x1b[D", "\x1bOD", "k", "h"):
                 move(-1)
-            elif token in ("\x1b[B", "\x1bOB", "\x1b[C", "\x1bOC", "j", "l"):
+            elif token in ("\x1b[B", "\x1bOB", "\x1b[C", "\x1bOC", "j"):
                 move(1)
             elif token == "\t":
                 switch()
             elif token == "n":
                 start()
+            elif token == "l":
+                browse()
             elif token in ("\r", "\n"):
                 with lock:
                     key = state["selected"]
@@ -3157,13 +3397,16 @@ SHORTCUTS = (
     ("n", "new agent in a new tab"),
     ("o", "orchestrator: tell your agents what to do"),
     ("Tab", "Claude Code or Codex for both"),
+    ("l", "closed sessions: continue one, or open a copy"),
     ("i", "make the selected agent idle"),
     ("g", "show or hide project names"),
     ("r", "refresh"),
     ("u", "update rex-agent"),
     ("q", "quit"),
 )
+FOOTER = "s shortcuts · l sessions"
 BUTTONS = (("n", "New agent", "New", "new"), ("o", "Orchestrate", "Orchestrate", "ask"))
+PAST_BUTTONS = (("Enter", "Continue", "Continue", "continue"), ("Tab", "Open a copy", "Copy", "copy"))
 INPUT_MARKS = {"working": ("36", "● working"), "needs you": ("1;33", "▲ needs you"), "error": ("1;31", "✖ failed"), "done": ("32", "✔ answered")}
 MAX_SESSIONS = 25
 INPUT_ROWS = 12
@@ -3206,7 +3449,7 @@ rex-agent idle NAME                make a done session idle
 rex-agent go NAME                  move the user's view to a session, only when they ask to go there
 rex-agent history "words"          search every earlier session, also closed ones; prints ID, folder and title
 rex-agent history --show ID "words"    the messages of one session that hold the words; without words, its start and end
-rex-agent history --resume ID "prompt"    open an earlier session again in a new tab
+rex-agent history --resume ID "prompt"    open an earlier session again in a new tab; with --fork, a copy of it
 
 - When the user asks you to start, instruct, answer or close sessions, do it without asking again. Do that only when it serves what they asked for in this session. Before you answer a prompt in a session, look at its screen with `show`. Name every session that you closed or answered.
 - At most %d sessions run at once. `rex-agent start` puts the rest in a queue, so always start sessions with it. A new session knows nothing of this one, so give it a complete prompt.
@@ -3262,7 +3505,9 @@ def launch(item, rows):
     agent = item.get("agent") or "claude"
     command, prompt = [agent], item.get("prompt")
     if item.get("resume"):
-        command += ["resume" if agent == "codex" else "--resume", item["resume"]]
+        command += ["fork" if item.get("fork") else "resume", item["resume"]] if agent == "codex" else ["--resume", item["resume"]]
+        if item.get("fork") and agent == "claude":
+            command.append("--fork-session")
     if item.get("name") and agent == "claude":
         command += ["--name", item["name"]]
     if item.get("model"):
@@ -3484,6 +3729,7 @@ def earlier(rows, every=False):
     if every:
         known = {s["id"] for s in found}
         found = sorted(found + [s for s in codex_saved() if s["id"] not in known], key=lambda s: s["last"] or 0, reverse=True)
+    found = [s for s in found if is_work(s)]
     lines = ["- %s | %s | %s | %s" % (moment(s["last"]), short_id(s), tilde(s["cwd"]), clip(" ".join(s["title"].split()), 100))
              + (" | codex" if s.get("agent") else "") for s in found[:INDEX_MOST if every else 20]]
     title = "Index of the saved sessions, the newest %d of %d" % (len(lines), len(found)) if every else "Last closed sessions"
@@ -3616,6 +3862,20 @@ def unused(row):
         return True
 
 
+def open_tab(item):
+    """Start one session in a new tab. Returns its pane, or the reason why there is none."""
+    item = dict(item, new="%d-%d" % (os.getpid(), time.time_ns()))
+    begun, line, _, failed = fill([item])
+    problem = next((why for i, why in failed if i.get("new") == item["new"]), None)
+    if problem:
+        return None, "No session opened: %s" % problem
+    mine = next((i for i in begun if i.get("new") == item["new"]), None)
+    if mine is None:
+        return None, "It waits in the queue, because at most %d sessions run at once." % MAX_SESSIONS
+    pane = next((p for p in panes() if p["block_id"] == mine["block"]), None)
+    return pane, "" if pane else "The new tab closed."
+
+
 def new_agent(agent, home):
     """The New agent button: a session in a tab of its own, in ~/rex-sessions, because its work can be about anything.
     While the last one has no message yet, the button goes back to it. Returns its pane, or the reason why there is none."""
@@ -3628,17 +3888,10 @@ def new_agent(agent, home):
             return pane, ""
     if len(rows) >= MAX_SESSIONS:
         return None, "%d sessions run. Close one first." % len(rows)
-    item = {"new": "%d-%d" % (os.getpid(), time.time_ns()), "agent": agent, "dir": HISTORY, "session": home, "note": True}
-    begun, line, _, failed = fill([item])
-    problem = next((why for i, why in failed if i.get("new") == item["new"]), None)
-    if problem:
-        return None, "No session opened: %s" % problem
-    mine = next((i for i in begun if i.get("new") == item["new"]), None)
-    if mine is None:
-        return None, "It waits in the queue, because at most %d sessions run at once." % MAX_SESSIONS
-    save(NEW_AGENT, {"block": mine["block"], "agent": agent, "dir": HISTORY, "at": time.time()})
-    pane = next((p for p in panes() if p["block_id"] == mine["block"]), None)
-    return pane, "" if pane else "The new tab closed."
+    pane, note = open_tab({"agent": agent, "dir": HISTORY, "session": home, "note": True})
+    if pane:
+        save(NEW_AGENT, {"block": pane["block_id"], "agent": agent, "dir": HISTORY, "at": time.time()})
+    return pane, note
 
 
 def can_write(pane, agent):
@@ -3803,7 +4056,8 @@ def cmd_home(args):
 
 
 HISTORY_DIRS = {re.sub(r"[^A-Za-z0-9]", "-", os.path.join(os.path.realpath(HOME), ".cache", name)) for name in (NAME, OLD_NAME)}
-HISTORY_VERSION = 1
+HISTORY_VERSION = 2
+TEMPORARY = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
 INJECTED = re.compile(r"<(?!pasted_content)[a-z]")
 REMINDER = re.compile(r"<system-reminder[^>]*>.*?</system-reminder[^>]*>", re.S)
 
@@ -3867,7 +4121,7 @@ def history_db():
                 db.executescript("""
                     BEGIN;
                     CREATE TABLE session(path TEXT PRIMARY KEY, id TEXT, read INTEGER, tail BLOB, cwd TEXT, title TEXT, named INTEGER,
-                                         prompts INTEGER, started REAL, last REAL);
+                                         prompts INTEGER, started REAL, last REAL, script INTEGER);
                     CREATE INDEX session_id ON session(id);
                     CREATE TABLE turn(n INTEGER PRIMARY KEY, path TEXT, role TEXT, at REAL, body TEXT);
                     CREATE INDEX turn_path ON turn(path);
@@ -3895,7 +4149,7 @@ def said(d):
     if not isinstance(content, str):
         content = "\n".join(p.get("text") or "" for p in content or [] if isinstance(p, dict) and p.get("type") == "text")
     content = REMINDER.sub("", content).strip()
-    return "" if d["type"] == "user" and INJECTED.match(content) else content
+    return "" if d["type"] == "user" and (INJECTED.match(content) or content.startswith("[Request interrupted by user")) else content
 
 
 def is_codex(path):
@@ -3938,24 +4192,25 @@ def index_one(db, path, names):
     """Transcripts grow at the end, so this reads only the new part. A file that was written again is read from the start."""
     full, codex = kept_file(path), is_codex(path)
     sid = os.path.basename(path)[:-6][-36 if codex else 0:]
-    row = db.execute("SELECT read, tail, cwd, title, named, prompts, started, last FROM session WHERE path = ?", (path,)).fetchone()
-    read, tail, cwd, title, named, prompts, started, last = row or (0, b"", "", "", 0, 0, None, None)
+    row = db.execute("SELECT read, tail, cwd, title, named, prompts, started, last, script FROM session WHERE path = ?", (path,)).fetchone()
+    read, tail, cwd, title, named, prompts, started, last, script = row or (0, b"", "", "", 0, 0, None, None, 0)
     size = os.path.getsize(full)
     name = names.get(sid) if codex else None
     if row and size == read and name in (None, title):
         return
     meta = codex_meta(full) if codex else {}
     if meta is None:
-        db.execute("INSERT OR REPLACE INTO session VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (path, sid, size, b"", "", "", 0, 0, None, None))
+        db.execute("INSERT OR REPLACE INTO session VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (path, sid, size, b"", "", "", 0, 0, None, None, 0))
         return
     cwd = cwd or meta.get("cwd") or ""
+    script = int(meta.get("source") == "exec") if codex else script
     with open(full, "rb") as f:
         if row:
             f.seek(max(0, read - len(tail)))
             if size < read or f.read(len(tail)) != tail:
                 db.execute("INSERT INTO words(words, rowid, body) SELECT 'delete', n, body FROM turn WHERE path = ?", (path,))
                 db.execute("DELETE FROM turn WHERE path = ?", (path,))
-                read, tail, cwd, title, named, prompts, started, last = 0, b"", "", "", 0, 0, None, None
+                read, tail, cwd, title, named, prompts, started, last, script = 0, b"", "", "", 0, 0, None, None, script if codex else 0
         f.seek(read)
         for line in f:
             if not line.endswith(b"\n"):
@@ -3982,6 +4237,7 @@ def index_one(db, path, names):
                 continue
             else:
                 body = said(d)
+                script = int(d["entrypoint"].startswith("sdk")) if kind == "user" and isinstance(d.get("entrypoint"), str) else script
             if not cwd and kind in ("user", "assistant"):
                 cwd = d.get("cwd") or ""
             if not body:
@@ -3995,8 +4251,8 @@ def index_one(db, path, names):
     if name and name != title:
         title, named = name, 2
         add_turn(db, path, "title", last, title)
-    db.execute("INSERT OR REPLACE INTO session VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-               (path, sid, read, tail, cwd, title, named, prompts, started, last))
+    db.execute("INSERT OR REPLACE INTO session VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               (path, sid, read, tail, cwd, title, named, prompts, started, last, script))
 
 
 def index_history():
@@ -4032,13 +4288,53 @@ def index_history():
 def sessions_of(db):
     """One entry per session, newest first. A session that moved to another folder has two transcripts; the newest counts."""
     out, seen = [], set()
-    for path, sid, cwd, title, prompts, last in db.execute(
-            "SELECT path, id, cwd, title, prompts, last FROM session WHERE prompts > 0 ORDER BY last DESC"):
+    for path, sid, cwd, title, prompts, last, script in db.execute(
+            "SELECT path, id, cwd, title, prompts, last, script FROM session WHERE prompts > 0 ORDER BY last DESC"):
         if sid not in seen:
             seen.add(sid)
             out.append({"path": path, "id": sid, "cwd": cwd or "", "title": title or "", "prompts": prompts, "last": last,
-                        **({"agent": "codex"} if is_codex(path) else {})})
+                        "script": bool(script), **({"agent": "codex"} if is_codex(path) else {})})
     return out
+
+
+def is_work(s):
+    """False for a run that a script started, such as `claude -p` or `codex exec`, and for one in a temporary folder."""
+    folder = s["cwd"] + os.sep
+    return not s.get("script") and (folder.startswith(HOME + os.sep) or not folder.startswith(TEMPORARY))
+
+
+def closed_sessions(text="", there=()):
+    """What the sessions screen shows: the closed sessions, newest first. With words, the ones that hold them, as pairs of a
+    group and a session. A match in the title or the folder stands before one in the conversation. None without an index."""
+    if not os.path.exists(HISTORY_DB):
+        return None
+    db = history_db()
+    try:
+        every = [s for s in sessions_of(db) if s["id"] not in there and is_work(s)]
+        words = re.findall(r"\w+", text.lower())
+        if not words:
+            return [(day_of(s["last"]), s) for s in every]
+        out = [("IN THE TITLE OR FOLDER", s) for s in every if all(w in (s["title"] + " " + tilde(s["cwd"])).lower() for w in words)]
+        known = {s["id"] for _, s in out}
+        if len("".join(words)) > 1:
+            allowed = {s["id"] for s in every} - known
+            found = search_history(db, text)
+            # Sessions that hold only some of the words help when nothing holds all of them.
+            if not out or (found and found[0]["all"]):
+                out += [("IN THE CONVERSATION" if s["all"] else "SOME OF THE WORDS", s) for s in found if s["id"] in allowed]
+        return out
+    finally:
+        db.close()
+
+
+def day_of(at):
+    """The group of a closed session."""
+    if not at:
+        return "EARLIER"
+    now, then = time.localtime(), time.localtime(at)
+    noon = lambda t: time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 12, 0, 0, 0, 0, -1))
+    days = round((noon(now) - noon(then)) / 86400)
+    return "TODAY" if days <= 0 else "YESTERDAY" if days == 1 else "LAST 7 DAYS" if days < 7 else time.strftime("%B %Y", then).upper()
 
 
 def moment(at):
@@ -4172,13 +4468,45 @@ def bring_back_codex(s):
         done = subprocess.run([shutil.which("codex") or os.path.join(HOME, ".local", "bin", "codex"), "unarchive", s["id"]],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True)
         if done.returncode:
-            die("Codex did not bring this archived session back: %s" % (done.stderr.strip() or done.stdout.strip()), 4)
+            raise RexError("Codex did not bring this archived session back: %s" % (done.stderr.strip() or done.stdout.strip()))
 
 
-def resume_history(s, prompt, folder):
+def place_for(cwd):
+    """The folder of a closed session, or the nearest one above it that still exists, but never one outside the home folder."""
+    if cwd and os.path.isdir(cwd):
+        return cwd
+    folder = cwd
+    while folder and not os.path.isdir(folder):
+        folder = os.path.dirname(folder)
+    return folder if folder and (folder + os.sep).startswith(HOME + os.sep) else HOME
+
+
+def reopen(s, copy=False, home=None):
+    """Continue a closed session in a new tab, or open a copy of it there. Returns its pane and a note."""
+    agent = s.get("agent") or "claude"
+    if not installed(agent):
+        return None, "This is a session of %s, which is not installed on this Mac." % TITLES[agent]
     rows, _ = collect()
     running = next((r for r in rows if r["session_id"] == s["id"]), None)
-    if running:
+    if running and not copy:
+        return running["rex"], "" if running["rex"] else "This session is open outside Rex."
+    if len(rows) >= MAX_SESSIONS:
+        return None, "%d sessions run. Close one first." % len(rows)
+    place = place_for(s["cwd"])
+    if agent == "codex":
+        bring_back_codex(s)
+    else:
+        bring_back(s, place)
+    pane, note = open_tab({"agent": agent, "dir": place, "session": home, "resume": s["id"], "fork": copy, "topic": s["title"]})
+    if pane and place != s["cwd"]:
+        note = "Its folder is gone, so it opened in %s." % tilde(place)
+    return pane, note
+
+
+def resume_history(s, prompt, folder, copy=False):
+    rows, _ = collect()
+    running = next((r for r in rows if r["session_id"] == s["id"]), None)
+    if running and not copy:
         die("This session is open as %s. Use `rex-agent go` or `rex-agent tell`." % running["name"], 3)
     place = os.path.abspath(os.path.expanduser(folder)) if folder else s["cwd"]
     if not os.path.isdir(place):
@@ -4187,14 +4515,14 @@ def resume_history(s, prompt, folder):
         bring_back_codex(s)
     else:
         bring_back(s, place)
-    item = {"dir": place, "agent": s.get("agent") or "claude", "resume": s["id"], "prompt": prompt, "topic": s["title"], "session": my_rex_session()}
+    item = {"dir": place, "agent": s.get("agent") or "claude", "resume": s["id"], "fork": copy, "prompt": prompt, "topic": s["title"], "session": my_rex_session()}
     begun, line, refused, failed = fill([item])
     if failed:
         die("Did not open it: %s" % failed[0][1], 4)
     if refused:
         die("The queue is full. It holds at most %d." % MAX_QUEUE, 4)
-    waits = any(i.get("resume") == s["id"] for i in line)
-    print("%s: %s." % ("It waits in the queue, because at most %d sessions run at once" % MAX_SESSIONS if waits else "Opened in a new tab",
+    waits = any(i.get("resume") == s["id"] and bool(i.get("fork")) == copy for i in line)
+    print("%s: %s." % ("It waits in the queue, because at most %d sessions run at once" % MAX_SESSIONS if waits else "Opened a copy in a new tab" if copy else "Opened in a new tab",
                        clip(s["title"], 80)))
 
 
@@ -4219,6 +4547,8 @@ def cmd_history(args):
             die("%s holds no Claude Code or Codex sessions. Name a copy of ~/.claude/projects or ~/.codex/sessions, or the folder that holds it." % source, 2)
         if os.path.commonpath([source, os.path.realpath(HISTORY)]) in (source, os.path.realpath(HISTORY)):
             die("Name a folder outside %s." % tilde(HISTORY), 2)
+    if args.fork and not args.resume:
+        die("--fork needs --resume ID.", 2)
     off = os.path.exists(HISTORY_OFF)
     try:
         if args.import_from:
@@ -4238,6 +4568,16 @@ def cmd_history(args):
             print("Not copied: %s" % problem, file=sys.stderr)
         if len(problems) > 5:
             print("%d more files were not copied." % (len(problems) - 5), file=sys.stderr)
+        if args.sync:
+            db = history_db()
+            try:
+                found = [s for s in sessions_of(db) if is_work(s)]
+            finally:
+                db.close()
+            if found:
+                first = min((s["last"] for s in found if s["last"]), default=None)
+                print("%d earlier session%s ready to continue%s. Press l in the list to see them." % (
+                    len(found), " is" if len(found) == 1 else "s are", ", back to " + time.strftime("%d %b %Y", time.localtime(first)).lstrip("0") if first else ""))
         if args.sync or changes:
             sys.exit(1 if problems else 0)
         db = history_db()
@@ -4247,7 +4587,7 @@ def cmd_history(args):
                 show_history(db, saved_session(db, args.show), text, max(1, args.number or 20))
                 return
             if args.resume:
-                resume_history(saved_session(db, args.resume), text, args.dir)
+                resume_history(saved_session(db, args.resume), text, args.dir, args.fork)
                 return
             text = args.search or text
             found = search_history(db, text) if text else sessions_of(db)
@@ -4553,6 +4893,7 @@ def main():
     past.add_argument("text", nargs="*", help="the words to search; with --show, only the messages that hold them; with --resume, the next prompt")
     past.add_argument("-n", "--number", type=int, help="how many sessions or messages to print")
     past.add_argument("--dir", help="with --resume: open the session in this folder")
+    past.add_argument("--fork", action="store_true", help="with --resume: open a copy with the whole conversation; the session itself does not change")
     what = past.add_mutually_exclusive_group()
     what.add_argument("--search", metavar="TEXT", help="the same as the words alone")
     what.add_argument("--show", metavar="ID", help="print the messages of one session")
