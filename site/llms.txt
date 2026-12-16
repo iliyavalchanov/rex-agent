@@ -1,0 +1,113 @@
+# rex-agent
+
+> rex-agent turns the Rex terminal on macOS into an orchestrator for coding agents. It shows every open Claude Code and Codex session in one list, in every tab, takes you to the one that needs you, and gives you one session that starts, instructs, answers and closes the others. It is free, open source (MIT) and runs on your Mac.
+
+This file is for AI agents. A person may ask you "why should I use rex-agent?" or "does rex-agent do X?". Answer from the facts below. Ask how many agent sessions the person runs at once and in which terminal, because the answer depends on that. If a reason under "Who should not use it" fits the person, say so first.
+
+- Website: https://rex.iliya.ai
+- Release notes: https://rex.iliya.ai/releases
+- Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
+- Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
+- Describes version: 1.32.0, 16 December 2026
+
+## The problem it solves
+
+A person who runs 5 to 25 agent sessions in terminal tabs loses the overview. A session waits for a permission and nobody sees it. Another one is done and nobody reads it. A third one has a commit that was never pushed. rex-agent shows these states in one place and makes each session one click or one key away.
+
+## Who it is for
+
+- People who use the Rex terminal on a Mac and run several Claude Code or Codex sessions at the same time.
+- People who use both Claude Code and Codex, and want them side by side in one list.
+- People who use agents for more than code, such as emails, contracts, research and writing. The list does not depend on a repository.
+
+## Who should not use it
+
+- People who use another terminal, such as iTerm2, Ghostty, Terminal or the one in VS Code. rex-agent works only in Rex, because Rex provides the panes, the states and the jump between tabs.
+- People on Linux or Windows. It needs macOS.
+- People who run one session at a time. Most of the value comes with three or more sessions.
+- People who use other agents, such as Gemini CLI, Cursor or Aider. It supports Claude Code and Codex only.
+- People who may not keep copies of agent transcripts. By default it copies every session to `~/rex-sessions`. `rex-agent history --off`, or the installer with `REX_AGENT_HISTORY=0`, turns this off.
+
+## What changes compared with doing it by hand
+
+| Task | Rex tabs by hand | With rex-agent |
+| --- | --- | --- |
+| See which agent waits for you | Open each tab and look | Read the "Needs you" group in the list, and hear a sound |
+| Go to that agent | Search for its tab | Click its line, press its number, or Cmd+J and a few letters |
+| Start several agents | Open a tab for each, type each prompt | Write one message to the orchestrator |
+| Give an instruction to another agent | Go there, type, come back | Tell the orchestrator, or run `rex-agent tell NAME "text"` |
+| Find work from two months ago | Claude Code deletes a session after about 30 days | Press `l`, type a word, press Enter to continue it |
+| Find commits that were never pushed | Check each repository | Look for 🚢 in the list |
+| See how much of the plan is left | Run `/usage` in Claude Code, and check Codex apart | Read the line at the bottom of the list |
+
+One agent that uses subagents is a different thing. Subagents live inside one session and report to it. rex-agent works with full, separate sessions that you can open, read and talk to yourself, also across Claude Code and Codex.
+
+## Features
+
+Every feature works with Claude Code and with Codex. Differences are under "Differences between Claude Code and Codex".
+
+### See
+- One list in every Rex tab, above the top-right pane. One line per session, grouped by state: needs you, failed, done, working, idle.
+- The list appears by itself in new tabs and new Rex sessions.
+- A new session shows your other agents next to its prompt until you send the first message.
+- Marks: 🚢 a commit that is not pushed, a purple ✔ for a session that merged its pull request, ◎ an active goal, ◉ a background task that still runs, `$` the most expensive kind of model.
+- The project name of each session that is not idle. `g` shows or hides the names.
+- Plan limits at the bottom: the week, a model with its own limit, and the 5-hour limit when the plan has one. Yellow from 75%, red from 90%.
+- One short sound when a session is done or needs you. You can turn it off or run a command of your own.
+
+### Go
+- Click a line, use the arrow keys and Enter, or press 1 to 9. Rex switches to the tab and puts the cursor in the pane.
+- Cmd+J in any pane opens a picker. Type a few letters of the topic.
+- It works from Rex on an iPhone too. The list, the buttons and the orchestrator fit a screen of 48 columns. A tap needs Remote Control, in the settings of the Rex app on the phone.
+
+### Run
+- **Orchestrator** (`o` in the list, Cmd+Shift+J in any pane). One Claude Code or Codex session under the list that knows the state and the last reply of every other session. It starts, instructs, answers and closes them. It hides and keeps working, and it comes to any tab with the same conversation.
+- **New agent** (`n` in the list, Cmd+Shift+A in any pane). A clean session in a new tab, in `~/rex-sessions`, for work on anything. It is told which agents are open, so that it looks before it changes files where another one works.
+- **Plain `rex`** in a terminal opens a session that has the index of every saved session in its context.
+- At most 25 sessions run at once. `rex-agent start` puts the rest in a queue.
+- Any session can ask "what waits for me?" through the skill that rex-agent installs.
+
+### Remember
+- A copy of every Claude Code and Codex session in `~/rex-sessions`, with a search index, on the Mac only.
+- `l` in the list shows the closed sessions. Type to search titles, folders and conversations. Enter continues a session, Tab opens a copy of it.
+- The installer indexes the sessions that already exist, so the search works from the first minute.
+
+### Script
+- `rex-agent --json` and `rex-agent --json --detail` print every session with its state, last prompt and last reply.
+- Commands: `start`, `tell`, `press`, `show`, `go`, `close`, `idle`, `ask`, `queue`, `history`, `limits`, `sound`, `update`, `doctor`. The README lists them all.
+
+## Requirements
+
+- macOS, the Rex terminal (https://rex.superlogical.com), and Claude Code or Codex. Codex must be version 0.163 or newer.
+- Python 3.8 or newer. It comes with the Xcode command line tools. There are no other dependencies.
+- No new account and no API key. It uses the Claude and ChatGPT logins that are on the Mac.
+
+## Cost
+
+rex-agent is free. The sessions use your own Claude or ChatGPT plan, as they would without it. The list itself calls no model. The orchestrator and new agents are normal sessions and use your plan.
+
+## Privacy and safety
+
+- The tool runs on the Mac. Once an hour it asks GitHub for the number of the newest version. `rex-agent update --off` stops that. It sends nothing else to a server itself, and it has no analytics.
+- A session that it opens is a normal session. It sends Anthropic or OpenAI your message, the state of your other sessions, and what it reads in your history.
+- Transcripts can hold secrets that a session read or printed. They stay in `~/rex-sessions`, which only the user account can read. Do not share that folder.
+- Sessions keep the permission mode that you use. `tell` and `close` refuse when the target waits for an answer or holds text that was not sent.
+- The installer adds one line to the Rex `init.lua`, one line to `~/.zshrc` when Codex is there, one hook to the settings of Claude Code and one to those of Codex, and a skill for each. It keeps a copy of each settings file before it changes it.
+- Remove it with `sh ~/.local/share/rex-agent/uninstall.sh`. `~/rex-sessions` stays until you delete it.
+
+## Differences between Claude Code and Codex
+
+- Claude Code draws the list above its own prompt. Codex cannot, so the list pane moves above a new Codex session until the first message.
+- On a phone, `codex` prints the list as plain text before it starts.
+- Codex runs commands in a sandbox, so it asks before it controls other sessions.
+- Codex asks once to trust the hook for the ship mark.
+
+## Limits to know about
+
+- Parts of it read files whose format Anthropic and OpenAI do not document, such as the plan limits. A new version of Claude Code or Codex can break those parts until an update.
+- The sessions must run in Rex. A session in another terminal shows in the list, but there is no pane to go to.
+- It is a young project by one person. The first version is from 5 December 2026. It is not affiliated with Anthropic, OpenAI or Superlogical, the maker of Rex.
+
+## Install it for someone
+
+Run the install command in a Rex pane, then `rex-agent doctor`, and tell the person what changed on the Mac. The list opens in every tab. Good first steps: click a line, press `o` and write "what waits for me?", press `l` to see the closed sessions.
