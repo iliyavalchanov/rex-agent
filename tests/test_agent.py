@@ -1078,8 +1078,8 @@ mv "$HOME/next" %s
         self.wait_for(self.open(cols=34), "\033[2mn\033[0m New  \033[2mo\033[0m Orchestrate")
         self.assertNotIn("╭", self.seen)
 
-    def test_new_agent_opens_a_tab_in_the_folder_of_this_tab(self):
-        folder = os.path.join(self.home, "project")
+    def test_new_agent_opens_a_tab_in_rex_sessions(self):
+        folder, history = os.path.join(self.home, "project"), os.path.join(self.home, "rex-sessions")
         os.makedirs(folder)
         self.world(2)
         world = self.get()
@@ -1091,7 +1091,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "Opening Claude Code…")
         self.until(lambda: len(self.claudes()) == 3 and os.path.exists(self.cache("go.json")), master=master)
         pane = self.claudes()[-1]
-        self.assertEqual((pane["command"][:2], pane["dir"], pane["window"]), (["claude", "--append-system-prompt-file"], folder, "w3"))
+        self.assertEqual((pane["command"][:2], pane["dir"], pane["window"]), (["claude", "--append-system-prompt-file"], history, "w3"))
         note = self.brief(pane)
         self.assertIn("New agent button", note)
         self.assertIn("| claude | idle | ~/project", note)
@@ -1108,20 +1108,28 @@ mv "$HOME/next" %s
         os.write(master, b"n")
         self.until(lambda: os.path.exists(self.cache("go.json")), master=master)
         self.assertEqual(len(self.claudes()), 3)
-        # After its first message the button opens the next one. Codex starts plain.
+        # After its first message the button opens the next one. Codex gets its own note, not the one of an earlier orchestrator.
+        with open(os.path.join(history, "AGENTS.override.md"), "w") as f:
+            f.write("You are their orchestrator")
         world = self.get()
         world["panes"][-1]["state"] = "done"
         self.put(world)
         self.ready(master)
         os.write(master, b"\tn")
         self.until(lambda: len(self.claudes()) == 4, master=master)
-        self.assertEqual((self.claudes()[-1]["command"], self.claudes()[-1]["dir"]), (["codex"], folder))
+        pane = self.claudes()[-1]
+        self.assertEqual((pane["command"][:3], pane["dir"]), (["codex", "-c", "project_doc_max_bytes=1000000"], history))
+        with open(os.path.join(history, "AGENTS.override.md")) as f:
+            note = f.read()
+        self.assertIn("New agent button", note)
+        self.assertIn("outside the sandbox", note)
+        self.assertNotIn("orchestrator", note)
 
     def test_start_here_is_the_new_agent_button_for_a_key(self):
         self.world(1)
         self.assertEqual(self.run_agent("start", "--here", "b1", REX_BLOCK=""), "")
         pane = self.claudes()[-1]
-        self.assertEqual((len(self.claudes()), pane["dir"], pane["command"][0]), (2, self.home, "claude"))
+        self.assertEqual((len(self.claudes()), pane["dir"], pane["command"][0]), (2, os.path.join(self.home, "rex-sessions"), "claude"))
         with open(self.cache("go.json")) as f:
             self.assertEqual(json.load(f)["block_id"], pane["block"])
         world = self.get()
