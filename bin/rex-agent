@@ -81,6 +81,7 @@ SETTINGS = os.path.join(CLAUDE_HOME, "settings.json")
 REX_CONFIG = os.environ.get("REX_CONFIG") or os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "rex", "init.lua")
 DEMO = os.environ.get("REX_AGENT_DEMO") or os.environ.get("REX_CLAUDE_SESSIONS_DEMO")
+DEMO_HISTORY = os.environ.get("REX_AGENT_DEMO_HISTORY")
 SHARED = os.path.join(STATE_DIR, "list-%s" % hashlib.sha1(("1 " + (os.environ.get("REX_SERVER") or "")).encode()).hexdigest()[:8])
 
 
@@ -2585,7 +2586,7 @@ def cmd_ui(args):
     def browse():
         """The l key: the closed sessions on this screen. One thread reads and searches them, so that typing stays quick."""
         with lock:
-            if state["opening"] or state["starting"] or DEMO:
+            if state["opening"] or state["starting"] or (DEMO and not DEMO_HISTORY):
                 return
             state["help"], state["note"] = False, ""
             one = state["past"] = {"text": "", "found": None, "for": None, "picked": None, "then": None, "reading": not os.path.exists(HISTORY_OFF),
@@ -2652,6 +2653,8 @@ def cmd_ui(args):
 
     def revive(copy):
         """Continue the selected closed session in a new tab, or open a copy of it, and go there."""
+        if DEMO:
+            return
         with lock:
             one = state["past"]
             # Enter right after the last letter waits for the result of that search.

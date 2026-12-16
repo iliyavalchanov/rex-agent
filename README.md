@@ -75,6 +75,10 @@ $ after the age: the session runs on Fable or Mythos in Claude Code, or on Astra
 
 ![After the click, Rex shows the tab of the session that waits for a permission](site/assets/screenshot-jump.png)
 
+![The orchestrator under the list, after it reported on three agents](site/assets/orchestrate.jpg)
+
+![The closed sessions that match a search](site/assets/sessions.jpg)
+
 ## Commands
 
 | Command | What it does |

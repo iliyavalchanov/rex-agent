@@ -22,6 +22,8 @@ Everything that rex-agent does for Claude Code, it must also do for Codex. A fea
 - `site/releases.html`: one entry for each feature release, in plain words. Small fixes go in the `fixes` line of that version.
 - `site/index.html` and `README.md`: when the feature is new or works in another way.
 
+`demo/record.py FOLDER` takes the pictures in a Rex session with made-up agents, and `demo/build.sh FOLDER` makes the files in `site/assets` from them. Look at every picture before you publish it: the Rex window also holds the names of real sessions.
+
 ## Tests
 
 `/usr/bin/python3 -m unittest discover -s tests`

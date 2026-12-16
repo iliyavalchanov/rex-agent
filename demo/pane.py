@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import base64
+import json
+import os
 import shutil
 import signal
 import sys
@@ -153,7 +155,52 @@ SCENES = {
             ("done", "Worked for 3m 05s"),
         ],
     },
+    "orchestrator": {
+        "title": "Orchestrator",
+        "state": "idle",
+        "input": True,
+        "body": [
+            ("user", "start three agents in the shop repo: gift cards, the tax rounding bug, and codex for the api docs"),
+            ("tool", "Bash(rex-agent start --batch '[{\"dir\": \"~/shop\", \"name\": \"gift-cards\", …')", ["Started 3: gift-cards, tax-rounding, api-docs."]),
+            ("say", "Three agents run now: two in Claude Code and one in Codex. Each has its own tab and its own branch."),
+            ("user", "how are they doing?"),
+            ("tool", "Bash(rex-agent --json --detail)", ["[{\"name\": \"tax-rounding\", \"state\": \"done\", \"ship\": {\"branch\": …"]),
+            ("say", "Two are done. Tax rounding: the total was rounded twice, and the fix has a test. API docs: 14 endpoints have an example now. Both have a commit that is not pushed. Gift cards still works on the refund case."),
+            ("user", "ship the two that are done"),
+            ("tool", "Bash(rex-agent tell tax-rounding \"ship\" && rex-agent tell api-docs \"ship\")", ["Typed into tax-rounding (Fix the tax rounding) and pressed Enter.", "Typed into api-docs (Examples for the API docs) and pressed Enter."]),
+            ("say", "Both push their branch and open a pull request now."),
+        ],
+    },
+    "phone": {
+        "title": "Orchestrator on the phone",
+        "state": "idle",
+        "body": [
+            ("user", "what waits for me?"),
+            ("tool", "Bash(rex-agent --json --detail)", ["[{\"name\": \"sales-7c\", \"state\": …"]),
+            ("say", "One session needs you. The follow-up to Halden Foods asks if it may save the email as a draft."),
+            ("say", "Two are done. The checkout test is fixed and has a commit to ship. The shortlist for the backend role is ready: 4 of 14 applicants fit."),
+            ("user", "yes to the draft, and ship the checkout fix"),
+            ("tool", "Bash(rex-agent press sales-7c 1)", ["Pressed 1 in sales-7c."]),
+            ("tool", "Bash(rex-agent tell shop-3f \"ship\")", ["Typed into shop-3f and pressed Enter."]),
+            ("say", "The draft is saved. The checkout fix opens its pull request now."),
+        ],
+    },
+    "resumed": {
+        "title": "Pricing page: seats or usage",
+        "state": "idle",
+        "body": [
+            ("user", "we lose small teams on the pricing page. compare a price per seat with a price per use"),
+            ("tool", "Read(research/pricing-interviews.md)", ["Read 236 lines"]),
+            ("say", "9 of the 12 teams in the interviews stopped at the minimum of 5 seats. None of them stopped at the price itself."),
+            ("user", "so what do we do"),
+            ("say", "Drop the minimum, keep the price per seat, and add a free plan for 2 people. A price per use scared 7 of the 12, because they cannot plan it."),
+            ("tool", "Write(pricing/decision.md)", ["Wrote 31 lines"]),
+            ("say", "The decision and the numbers behind it are in pricing/decision.md. The open point is the price for a whole year."),
+            ("done", "Worked for 6m 18s"),
+        ],
+    },
 }
+STAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".state", "stage.json")
 
 
 def osc(text):
@@ -234,10 +281,30 @@ def foot_lines(scene, cols):
             out.append((BLUE + " ❯ %d. %s" + RESET) % (n, option) if n == 1 else "   %d. %s" % (n, option))
         return out
     hint = "esc to interrupt" if scene["state"] == "working" else "shift+tab to cycle"
-    return [rule, "❯ ", rule, YELLOW + "  ⏵⏵ auto mode on" + RESET + DIM + " (%s)" % hint + RESET]
+    typed = wrap(scene.get("typed", ""), cols - 4, "", "")
+    prompt = ["❯ " + typed[0]] + ["  " + l for l in typed[1:]]
+    if scene.get("input"):
+        prompt[-1] += "\033[7m \033[0m"
+    return [rule, *prompt, rule, YELLOW + "  ⏵⏵ auto mode on" + RESET + DIM + " (%s)" % hint + RESET]
+
+
+def staged(scene):
+    """The scene as far as the recording has come: the first lines of its body, and the text in its prompt box."""
+    if not scene.get("input"):
+        return scene
+    try:
+        with open(STAGE) as f:
+            stage = json.load(f)
+    except (OSError, ValueError):
+        stage = {}
+    body = list(scene["body"][:stage.get("lines", 0)])
+    if stage.get("work"):
+        body.append(("work", stage["work"]))
+    return dict(scene, body=body, typed=stage.get("typed", ""), state="working" if stage.get("work") else "idle")
 
 
 def draw(scene):
+    scene = staged(scene)
     cols, rows = shutil.get_terminal_size((80, 24))
     body, foot = body_lines(scene, cols), foot_lines(scene, cols)
     room = max(1, rows - len(foot))
@@ -255,8 +322,15 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     draw(scene)
     try:
+        last = None
         while True:
-            time.sleep(3600)
+            if not scene.get("input"):
+                time.sleep(3600)
+            now = os.path.getmtime(STAGE) if os.path.exists(STAGE) else None
+            if now != last:
+                last = now
+                draw(scene)
+            time.sleep(0.04)
     except KeyboardInterrupt:
         pass
     finally:
