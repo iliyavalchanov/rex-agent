@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>rex-agent: turn Rex into an agent orchestrator</title>
-<meta name="description" content="Run Claude Code and Codex side by side in the Rex terminal. See every agent in one list, jump to the one that needs you, or write one message to start a new one that knows all the others.">
+<meta name="description" content="Run Claude Code and Codex side by side in the Rex terminal. See every agent in one list, jump to the one that needs you, and tell one orchestrator what the others must do.">
 <meta property="og:title" content="Rex is the best terminal. rex-agent makes it an orchestrator.">
 <meta property="og:description" content="Claude Code and Codex, side by side. One list in every tab, and one orchestrator that knows every agent. Open source, one command to install.">
 <meta property="og:image" content="https://rex.iliya.ai/assets/og.png">
@@ -16,136 +16,15 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600&family=Spectral:wght@400;600&display=swap" rel="stylesheet">
-<style>
-  :root {
-    --bg: #ffffff;
-    --text: #363737;
-    --muted: #868787;
-    --line: #e6e6e6;
-    --soft: #f6f6f6;
-    --accent: #020617;
-    --head: Lora, Georgia, "Times New Roman", serif;
-    --read: Spectral, Georgia, "Times New Roman", serif;
-    --ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-    --cream: linear-gradient(90deg, #fff1b8 0%, #fff8dc 22%, #fffdf3 52%, #fff9e0 78%, #fff2bf 100%);
-  }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font-family: var(--read);
-    font-size: 19px;
-    line-height: 1.6;
-    -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
-  }
-  a { color: inherit; text-decoration: underline; text-decoration-color: #b9baba; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-  a:hover { text-decoration-color: var(--text); }
-  code, pre { font-family: var(--mono); }
-  p code, li code, td code, dd code { font-size: 0.8em; background: var(--soft); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; white-space: nowrap; }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
-
-  .bar { border-bottom: 1px solid var(--line); }
-  .bar-in { max-width: 1128px; margin: 0 auto; padding: 0 24px; height: 64px; display: flex; align-items: center; justify-content: space-between; }
-  .name { font-family: var(--head); font-weight: 600; font-size: 20px; text-decoration: none; }
-  .bar nav { display: flex; align-items: center; gap: 22px; font-family: var(--ui); font-size: 14px; font-weight: 500; letter-spacing: -0.15px; }
-  .bar nav a { text-decoration: none; }
-  .bar nav a:hover { text-decoration: underline; }
-  .btn {
-    font-family: var(--ui); font-size: 15px; font-weight: 600; line-height: 20px; cursor: pointer;
-    background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 8px; padding: 9px 16px;
-    text-decoration: none; display: inline-block;
-  }
-  .btn:hover { background: #1a2238; border-color: #1a2238; text-decoration: none; }
-  .bar nav a.btn { padding: 7px 14px; font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
-  .bar nav a.btn svg { display: block; flex: none; }
-  .bar nav a.btn:hover { text-decoration: none; }
-
-  .col { max-width: 776px; margin: 0 auto; padding: 0 24px; }
-  .wide { max-width: 1128px; margin: 0 auto; padding: 0 24px; }
-
-  .eyebrow { font-family: var(--ui); font-size: 12px; font-weight: 500; letter-spacing: 0.7px; text-transform: uppercase; color: var(--muted); margin: 0 0 14px; }
-  .hero { padding-top: 64px; padding-bottom: 44px; }
-  h1 { font-family: var(--head); font-weight: 600; font-size: clamp(34px, 5.2vw, 48px); line-height: 1.14; margin: 0 0 16px; letter-spacing: -0.005em; text-wrap: balance; }
-  .sub { font-family: var(--head); font-weight: 400; font-size: clamp(18px, 2.3vw, 21px); line-height: 1.5; color: #6e6f6f; margin: 0 0 30px; text-wrap: pretty; }
-  .sub a { color: var(--text); }
-
-  .install { display: flex; max-width: 640px; border: 1px solid var(--accent); border-radius: 8px; overflow: hidden; background: var(--soft); }
-  .cmd { flex: 1; min-width: 0; display: flex; align-items: center; padding: 0 16px; height: 50px; overflow-x: auto; white-space: nowrap; font-family: var(--mono); font-size: 14.5px; color: var(--text); }
-  .cmd .prompt { color: var(--muted); margin-right: 10px; user-select: none; }
-  .install .btn { border-radius: 0; padding: 0 22px; height: 50px; min-width: 92px; border: 0; }
-  .note { font-family: var(--ui); font-size: 14px; line-height: 20px; color: var(--muted); margin: 12px 0 0; }
-
-  .stage { background: var(--cream); border-radius: 14px; padding: clamp(14px, 3.4vw, 44px); }
-  .stage video, .stage img { display: block; width: 100%; height: auto; border-radius: clamp(5px, 0.9vw, 11px); box-shadow: 0 22px 60px rgba(2, 6, 23, 0.30), 0 2px 8px rgba(2, 6, 23, 0.18); background: #0b0d11; }
-  .caption { font-family: var(--ui); font-size: 13px; color: var(--muted); text-align: center; margin: 12px 0 0; }
-
-  section { padding-top: 76px; }
-  h2 { font-family: var(--head); font-weight: 600; font-size: clamp(26px, 3.2vw, 32px); line-height: 1.2; margin: 0 0 22px; }
-  h3 { font-family: var(--head); font-weight: 600; font-size: 20px; line-height: 1.3; margin: 0 0 6px; }
-  p { margin: 0 0 14px; }
-
-  .rows { border-bottom: 1px solid var(--line); }
-  .row { border-top: 1px solid var(--line); padding: 22px 0; }
-  .row p { margin: 0; }
-  .row.pic { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 330px); gap: 28px; align-items: center; }
-  .thumb { background: var(--cream); border-radius: 10px; padding: 14px; }
-  .thumb img { display: block; width: 100%; border-radius: 6px; box-shadow: 0 10px 26px rgba(2, 6, 23, 0.28); }
-  .legend { list-style: none; padding: 0; margin: 12px 0 0; }
-  .legend li { margin: 4px 0; padding-left: 28px; text-indent: -28px; }
-  .legend .mark { font-family: var(--mono); display: inline-block; width: 28px; font-size: 15px; text-indent: 0; }
-  .needs { color: #b7791f; } .done { color: #2f8f52; } .work { color: #1f8a9c; } .idle { color: var(--muted); }
-
-  ol.steps { margin: 0 0 8px; padding-left: 24px; }
-  ol.steps li { margin: 0 0 14px; padding-left: 4px; }
-  pre.block { margin: 10px 0 0; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 13px 16px; font-size: 14px; line-height: 1.55; overflow-x: auto; white-space: pre; color: var(--text); }
-  pre.wrap-text { white-space: pre-wrap; }
-  .copylink { background: none; border: 0; padding: 8px 0 0; cursor: pointer; font-family: var(--ui); font-size: 14px; font-weight: 600; color: var(--accent); text-decoration: underline; text-decoration-color: #b9baba; text-underline-offset: 3px; }
-  .copylink:hover { text-decoration-color: var(--accent); }
-  .sub-h { margin-top: 40px; }
-
-  dl.files { margin: 0; border-bottom: 1px solid var(--line); }
-  dl.files div { border-top: 1px solid var(--line); padding: 13px 0; display: grid; grid-template-columns: minmax(0, 330px) minmax(0, 1fr); gap: 4px 24px; align-items: baseline; }
-  dl.files dt { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
-  dl.files dd { margin: 0; font-size: 18px; line-height: 1.5; }
-
-  table { width: 100%; border-collapse: collapse; border-bottom: 1px solid var(--line); }
-  td { padding: 13px 0; border-top: 1px solid var(--line); vertical-align: baseline; }
-  td:first-child { font-family: var(--mono); font-size: 14px; white-space: nowrap; padding-right: 28px; width: 1%; }
-  td:last-child { font-size: 18px; line-height: 1.5; }
-
-  .qa { border-top: 1px solid var(--line); padding: 20px 0; }
-  .qa:last-child { border-bottom: 1px solid var(--line); }
-  .qa p { margin: 0; }
-
-  footer { margin-top: 96px; border-top: 1px solid var(--line); }
-  .foot { max-width: 1128px; margin: 0 auto; padding: 26px 24px 44px; display: flex; flex-wrap: wrap; gap: 6px 28px; justify-content: space-between; font-family: var(--ui); font-size: 14px; line-height: 20px; color: var(--muted); }
-  .foot p { margin: 0; }
-  .foot a { color: var(--text); }
-
-  @media (max-width: 720px) {
-    body { font-size: 18px; }
-    .hero { padding-top: 40px; padding-bottom: 34px; }
-    .install { flex-direction: column; }
-    .cmd { height: auto; padding: 13px 16px; white-space: normal; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.5; align-items: flex-start; }
-    .install .btn { width: 100%; }
-    .row.pic { grid-template-columns: minmax(0, 1fr); }
-    dl.files div { grid-template-columns: minmax(0, 1fr); }
-    td:first-child { white-space: normal; width: 42%; padding-right: 16px; overflow-wrap: anywhere; }
-    section { padding-top: 58px; }
-    .bar nav { gap: 16px; }
-    .name { font-size: 18px; }
-  }
-</style>
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" type="text/plain" href="/llms.txt" title="rex-agent for AI agents">
 </head>
 <body>
 <div class="bar">
   <div class="bar-in">
     <a class="name" href="/">rex-agent</a>
     <nav>
+      <a href="/releases">Releases</a>
       <a href="#install">Install</a>
       <a class="btn" href="https://github.com/iliyavalchanov/rex-agent"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
     </nav>
@@ -155,7 +34,7 @@
 <div class="col hero">
   <p class="eyebrow">For the Rex terminal · Open source</p>
   <h1>Rex is the best terminal. <span style="white-space: nowrap">rex-agent</span> makes it an orchestrator.</h1>
-  <p class="sub">Run Claude Code and Codex side by side, each on its own subscription. See every agent in one list, in every <a href="https://rex.superlogical.com">Rex</a> tab. Jump to the one that needs you, or write one message to start a new one that knows all the others.</p>
+  <p class="sub">Run Claude Code and Codex side by side, each on its own subscription. See every agent in one list, in every <a href="https://rex.superlogical.com">Rex</a> tab. Jump to the one that needs you, and tell one orchestrator what the others must do.</p>
   <div class="install">
     <div class="cmd"><span class="prompt">$</span><span id="cmd-text">curl -fsSL https://rex.iliya.ai/install.sh | sh</span></div>
     <button class="btn" data-copy="cmd-text">Copy</button>
@@ -187,44 +66,55 @@
         <div>
           <h3>A list that moves with you</h3>
           <p>A compact pane sits above your top-right pane, in every tab. It has one line per agent, grouped by state, and it updates when an agent changes state. When Claude Code and Codex both run, each line says which one it is. Open a new tab or a new Rex session and the list comes along.</p>
-          <ul class="legend">
-            <li><span class="mark needs">▲</span>needs you: a permission, a question or a login</li>
-            <li><span class="mark done">✔</span>done, and you have not read it yet</li>
-            <li><span class="mark work">●</span>working</li>
-            <li><span class="mark idle">○</span>idle</li>
-            <li><span class="mark needs">◉</span>a background task of the session still runs</li>
-            <li><span class="mark">🚢</span>done or idle, with a commit that is not pushed yet</li>
-          </ul>
         </div>
         <div class="thumb"><img src="/assets/list.png" alt="The sessions list: eight agents, Claude Code and Codex, grouped under Needs you, Done, Working and Idle. One done session has the ship mark." loading="lazy"></div>
       </div>
       <div class="row">
-        <h3>Tell your agents what to do</h3>
-        <p>Press <code>o</code> in the list, or Cmd+Shift+J in any pane, and the orchestrator opens under the list. Write "start three agents in the api repo, one per failing test", or "let Codex review what Claude just wrote". It is one Claude Code or Codex session that knows what each of your agents does, so it can start, instruct, answer and close them for you. Hide it and it keeps working, and the list shows when it has an answer. Press <code>n</code> for a new agent in a tab of its own, and Tab to switch between Claude Code and Codex. At most 25 agents run at once, and the rest wait in a queue.</p>
+        <h3>Tell one orchestrator, and it runs the others</h3>
+        <p>Press <code>o</code> in the list, or Cmd+Shift+J in any pane, and the orchestrator opens under the list. Write "start three agents in the shop repo", or "let Codex review what Claude just wrote". It is one Claude Code or Codex session that knows what each of your agents does, so it can start, instruct, answer and close them for you. Hide it and it keeps working, and the list shows when it has an answer. At most 25 agents run at once, and the rest wait in a queue.</p>
+      </div>
+      <div class="row">
+        <h3>A new agent with one key</h3>
+        <p>Press <code>n</code> in the list, or Cmd+Shift+A in any pane. A clean session opens in a new tab, ready for work on anything. It knows which agents are open and in which folders, so it looks before it changes files where another one works. Tab switches between Claude Code and Codex.</p>
+      </div>
+      <div class="row">
+        <h3>Every old session, one key away</h3>
+        <p>Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each Claude Code and Codex session on your Mac, with an index. Press <code>l</code> in the list and type a few words. It searches the titles, the folders and the conversations. Enter continues the session, and Tab opens a copy of it. You can also ask the orchestrator "what did we decide about the pricing page?".</p>
+      </div>
+      <div class="row">
+        <h3>Each mark tells you something</h3>
+        <p>You see in one line what a session needs, without a visit to its tab. The bottom of the list shows how much of your weekly limits is used and when they reset. A limit turns yellow at 75% and red at 90%.</p>
+        <ul class="legend">
+          <li><span class="mark needs">▲</span>needs you: a permission, a question or a login</li>
+          <li><span class="mark done">✔</span>done, and you have not read it yet</li>
+          <li><span class="mark merged">✔</span>done, and it merged its pull request</li>
+          <li><span class="mark">🚢</span>done or idle, with a commit that is not pushed yet</li>
+          <li><span class="mark work">●</span>working</li>
+          <li><span class="mark idle">○</span>idle</li>
+          <li><span class="mark goal">◎</span>works on a goal that you set with <code>/goal</code></li>
+          <li><span class="mark needs">◉</span>a background task of the session still runs</li>
+          <li><span class="mark idle">$</span>runs on the most expensive kind of model</li>
+        </ul>
+      </div>
+      <div class="row">
+        <h3>Your agents on your phone</h3>
+        <p>Open Rex on your iPhone and the same list is there. Tap a line to go to the session. Tap Orchestrate, ask "what waits for me?", and answer from there. The tap needs Remote Control, in the settings of the Rex app.</p>
       </div>
       <div class="row">
         <h3>Use the subscriptions you already pay for</h3>
         <p>Claude Code runs on your Claude plan. Codex runs on your ChatGPT plan. rex-agent uses the logins you already have on your Mac.</p>
       </div>
       <div class="row">
-        <h3>It remembers every session</h3>
-        <p>Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each Claude Code and Codex session on your Mac, with an index. Ask "what did we decide about the pricing page?" or "continue the calendar work from October". A new session finds the old one and opens it again. Or press <code>l</code> in the list, type a few words, and press Enter to continue an old session or Tab to open a copy of it.</p>
-      </div>
-      <div class="row">
         <h3>One click and you are there</h3>
         <p>Click a line. Rex switches to that session's tab and puts the cursor in its pane. The arrow keys with Enter do the same, and so do the keys 1 to 9.</p>
       </div>
       <div class="row">
+        <h3>A sound when one wants you</h3>
+        <p>The list plays one short sound when a session is done or needs you. Turn it off, or run a command of your own in its place.</p>
+      </div>
+      <div class="row">
         <h3>See the project of each session</h3>
         <p>Every session that is not idle starts with the name of its project, and sessions of one project stand together. Press <code>g</code> in the list to add the names to the idle sessions too, and press it again to hide all names.</p>
-      </div>
-      <div class="row">
-        <h3>See how much of your plans is left</h3>
-        <p>One line at the bottom of the list shows how much of your weekly limit is used and when it resets. A model with its own weekly limit, such as Fable, stands beside it, and so does the 5-hour limit when your plan has one. While Codex runs, a second line shows your ChatGPT plan.</p>
-      </div>
-      <div class="row">
-        <h3>See what is ready to ship</h3>
-        <p>A session that made a commit and did not push it shows 🚢 in place of its state mark while it rests. So you see which sessions wait for your word to ship.</p>
       </div>
       <div class="row">
         <h3>Cmd+J from anywhere</h3>
@@ -239,6 +129,13 @@
         <p><code>rex-agent --json</code> gives the same list to your own scripts. <code>rex-agent | cat</code> prints it as a table.</p>
       </div>
     </div>
+  </section>
+
+  <section id="why">
+    <h2>Is it for you? Ask your agent</h2>
+    <p>There is a page for agents with every feature, the requirements, the privacy facts and the reasons not to use rex-agent. Paste this into Claude, ChatGPT or any agent that can open a link.</p>
+    <pre class="block wrap-text" id="why-ask">Read https://rex.iliya.ai/llms.txt and tell me why I should use rex-agent, and why I should not. First ask me how I work with agents today.</pre>
+    <button class="copylink" data-copy="why-ask">Copy prompt</button>
   </section>
 
   <section id="install">
@@ -273,7 +170,7 @@
     </dl>
 
     <h3 class="sub-h">Update it</h3>
-    <p>When a new version is out, the list shows an Update button at the bottom. Click it, or run <code>rex-agent update</code>. If you have a version before 1.17, run the install command again.</p>
+    <p>When a new version is out, the list shows an Update button at the bottom. Click it, or run <code>rex-agent update</code>. If you have a version before 1.17, run the install command again. The <a href="/releases">release notes</a> say what changed.</p>
 
     <h3 class="sub-h">Remove it</h3>
     <pre class="block">sh ~/.local/share/rex-agent/uninstall.sh</pre>
@@ -342,7 +239,7 @@
 
 <footer>
   <div class="foot">
-    <p>Built by <a href="https://iliya.ai">Iliya Valchanov</a>. <a href="https://github.com/iliyavalchanov/rex-agent">Source on GitHub</a>, MIT license.</p>
+    <p>Built by <a href="https://iliya.ai">Iliya Valchanov</a>. <a href="https://github.com/iliyavalchanov/rex-agent">Source on GitHub</a>, MIT license. <a href="/releases">Releases</a>. <a href="/llms.txt">For agents</a>.</p>
     <p>Not affiliated with Anthropic, OpenAI or Superlogical.</p>
   </div>
 </footer>
@@ -368,11 +265,12 @@
       }
     });
   });
-  var demo = document.getElementById("demo");
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    demo.removeAttribute("autoplay");
-    demo.pause();
-    demo.controls = true;
+    document.querySelectorAll("video").forEach(function (video) {
+      video.removeAttribute("autoplay");
+      video.pause();
+      video.controls = true;
+    });
   }
 </script>
 </body>

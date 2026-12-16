@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rex-agent: release notes</title>
+<meta name="description" content="What changed in each version of rex-agent, the list and the orchestrator for Claude Code and Codex in the Rex terminal.">
+<meta property="og:title" content="rex-agent: release notes">
+<meta property="og:description" content="What changed in each version, newest first.">
+<meta property="og:image" content="https://rex.iliya.ai/assets/og.png">
+<meta property="og:url" content="https://rex.iliya.ai/releases">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23020617'/%3E%3Cpath d='M8 9l4 4-4 4' fill='none' stroke='%23f2c55c' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M15 10h9M15 16h9M8 23h16' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600&family=Spectral:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/site.css">
+<link rel="alternate" type="text/plain" href="/llms.txt" title="rex-agent for AI agents">
+</head>
+<body>
+<div class="bar">
+  <div class="bar-in">
+    <a class="name" href="/">rex-agent</a>
+    <nav>
+      <a href="/releases">Releases</a>
+      <a href="/#install">Install</a>
+      <a class="btn" href="https://github.com/iliyavalchanov/rex-agent"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+    </nav>
+  </div>
+</div>
+
+<div class="col hero">
+  <p class="eyebrow">Release notes</p>
+  <h1>What changed in rex-agent</h1>
+  <p class="sub">The main changes, newest first. Small fixes stand under the version they belong to. To update, click Update in the list or run <code>rex-agent update</code>.</p>
+</div>
+
+<div class="col releases">
+    <article class="release" id="v1.32">
+      <div class="when"><b>1.32</b>16 December 2026</div>
+      <div>
+        <h2>A new agent for work on anything</h2>
+        <p>New agent now always opens in <code>~/rex-sessions</code>, not in the folder of the tab you are in. So it starts clean, whatever you did before. A new Codex agent is now told about your other agents too, as Claude Code was before.</p>
+      </div>
+    </article>
+    <article class="release" id="v1.31">
+      <div class="when"><b>1.31</b>16 December 2026</div>
+      <div>
+        <h2>Every closed session on one key</h2>
+        <p>Press <code>l</code> in the list to see the closed sessions of Claude Code and Codex, newest first. Type to search titles, folders and conversations. Enter continues a session in a new tab. Tab opens a copy, and the old session stays as it was.</p>
+        <p>The installer reads the sessions that you already have, so the search works from the first minute.</p>
+      </div>
+    </article>
+    <article class="release" id="v1.30">
+      <div class="when"><b>1.30</b>13 December 2026</div>
+      <div>
+        <h2>Two buttons: New agent and Orchestrate</h2>
+        <p>The text field at the bottom of the list is gone. New agent opens a clean session in a new tab. Orchestrate opens one lasting session under the list, which knows all the others. It keeps working when you hide it, and it comes to any tab with the same conversation.</p>
+        <p class="fixes"><b>1.30.1 to 1.30.6:</b> the orchestrator opens at once and has a tab of its own on a phone. The list checks for a new version every hour. It shows the limits of Codex when the buttons open Codex. The pointer turns into a hand over everything that takes a click.</p>
+      </div>
+    </article>
+    <article class="release" id="v1.29">
+      <div class="when"><b>1.29</b>13 December 2026</div>
+      <div>
+        <h2>Codex on a phone</h2>
+        <p>On a small screen, <code>codex</code> prints your open sessions above its prompt. Rex shows one pane at a time there, so the list pane beside Codex was not visible before.</p>
+      </div>
+    </article>
+    <article class="release" id="v1.28">
+      <div class="when"><b>1.28</b>13 December 2026</div>
+      <div>
+        <h2>The real prompt of your agent, under the list</h2>
+        <p>What you typed into the list went to a simple text field before. It became the real prompt of Claude Code or Codex, with slash commands, skills and pictures. Version 1.30 turned it into the orchestrator.</p>
+        <p class="fixes"><b>1.28.1 and 1.28.2:</b> a new tab stays a terminal, with the list beside it. On a phone, three sessions show above the prompt of Claude Code.</p>
+      </div>
+    </article>
+    <article class="release" id="v1.27">
+      <div class="when"><b>1.27</b>13 December 2026</div>
+      <div>
+        <h2>Codex gets the history, the limits and the marks</h2>
+        <p>Codex sessions are now saved and searchable too. The list shows how much of your ChatGPT plan is used, and the marks work on Codex sessions.</p>
+        <p>A tab now closes at once when only the list is left in it.</p>
+      </div>
+    </article>
+    <article class="release" id="v1.26">
+      <div class="when"><b>1.26</b>13 December 2026</div>
+      <div>
+        <h2>Codex on equal terms</h2>
+        <p>Codex got the list, the input, the skill and the ship mark. Since this version, a feature counts as finished only when it works in both agents.</p>
+        <p>The ✔ turns purple when a session merged its pull request.</p>
+      </div>
+    </article>
+    <article class="release" id="v1.24">
+      <div class="when"><b>1.24</b>12 December 2026</div>
+      <div>
+        <h2>The list is there at once</h2>
+        <p>A new tab shows the list at once. In a narrow pane, each session stays on one line.</p>
+        <p class="fixes"><b>1.24.1 and 1.25:</b> a new session finds <code>claude</code> and <code>codex</code> when they are not on the path. The shortcuts show the version. <code>~/rex-sessions</code> opens without a trust question.</p>
+      </div>
+    </article>
+    <article class="release" id="v1.23">
+      <div class="when"><b>1.23</b>12 December 2026</div>
+      <div>
+        <h2>Type rex, and ask about everything</h2>
+        <p>Plain <code>rex</code> opens a session that knows every session, open and saved. Ask "what did I work on last week?" or "continue the pricing work from October".</p>
+        <p>A <code>$</code> marks the sessions that run on the most expensive kind of model.</p>
+      </div>
+    </article>
+    <article class="release" id="v1.21">
+      <div class="when"><b>1.21</b>12 December 2026</div>
+      <div>
+        <h2>A full session from the list</h2>
+        <p>A message in the list now opens a full Claude Code session that knows the others. It replaced a small hidden chat that could only run a few commands.</p>
+      </div>
+    </article>
+    <article class="release" id="v1.20">
+      <div class="when"><b>1.20</b>12 December 2026</div>
+      <div>
+        <h2>A sound when a session wants you</h2>
+        <p>One short sound when a session is done or needs you. Turn it off with <code>rex-agent sound --off</code>, or run a command of your own.</p>
+      </div>
+    </article>
+    <article class="release" id="v1.19">
+      <div class="when"><b>1.19</b>12 December 2026</div>
+      <div>
+        <h2>Your agents inside Claude Code</h2>
+        <p>A new Claude Code session shows your other agents above its prompt until you send the first message. Press <code>s</code> in the list to see every shortcut.</p>
+      </div>
+    </article>
+    <article class="release" id="v1.17">
+      <div class="when"><b>1.17</b>12 December 2026</div>
+      <div>
+        <h2>The first public release</h2>
+        <p>The list shows an Update button when a new version is out. The release came with the features of all earlier versions.</p>
+        <p class="fixes"><b>1.17.1:</b> the list in every tab looks for a new version, not only one of them.</p>
+      </div>
+    </article>
+    <article class="release" id="before">
+      <div class="when"><b>1.0 to 1.16</b>5 to 12 December 2026</div>
+      <div>
+        <h2>Before the first public release</h2>
+        <ul class="legend plain">
+          <li><code>1.14</code> Codex runs beside Claude Code</li>
+          <li><code>1.13</code> a searchable history of every session</li>
+          <li><code>1.11</code> a chat in the list that starts agents, with a ceiling of 25</li>
+          <li><code>1.9</code> the project gets the name rex-agent. It was rex-claude-sessions before</li>
+          <li><code>1.8</code> the plan limits at the bottom of the list</li>
+          <li><code>1.6</code> done sessions go idle after a day, and a tap on an iPhone opens the session there</li>
+          <li><code>1.4</code> marks for goals and background tasks</li>
+          <li><code>1.3</code> the project name of each session</li>
+          <li><code>1.1</code> 🚢 on a session with a commit to ship</li>
+          <li><code>1.0</code> the list in every tab, the jump and Cmd+J</li>
+        </ul>
+      </div>
+    </article>
+  <p class="small">Every version with its changes in code is on <a href="https://github.com/iliyavalchanov/rex-agent/releases">GitHub</a>.</p>
+</div>
+
+<footer>
+  <div class="foot">
+    <p>Built by <a href="https://iliya.ai">Iliya Valchanov</a>. <a href="https://github.com/iliyavalchanov/rex-agent">Source on GitHub</a>, MIT license. <a href="/releases">Releases</a>. <a href="/llms.txt">For agents</a>.</p>
+    <p>Not affiliated with Anthropic, OpenAI or Superlogical.</p>
+  </div>
+</footer>
+<script>
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    document.querySelectorAll("video").forEach(function (video) {
+      video.removeAttribute("autoplay");
+      video.pause();
+      video.controls = true;
+    });
+  }
+</script>
+</body>
+</html>
