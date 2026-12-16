@@ -16,6 +16,7 @@ path = os.path.join(home, "rex.json")
 lock = open(path + ".lock", "w")
 fcntl.flock(lock, fcntl.LOCK_EX)
 world = json.load(open(path))
+loaded = json.dumps(world)
 args = sys.argv[1:]
 after = lambda flag: args[args.index(flag) + 1]
 
@@ -112,9 +113,11 @@ elif args[0] in ("send", "send-key"):
     world["sent"].append([args[0], after("-b"), args[-1]])
     if args[0] == "send" and args[-1] == after("-b"):
         world.setdefault("typed", []).append(sys.stdin.read())
-with open(path + ".tmp", "w") as f:
-    json.dump(world, f)
-os.replace(path + ".tmp", path)
+# A command that only reads must not write, or it undoes what a test changed in the meantime.
+if json.dumps(world) != loaded:
+    with open(path + ".tmp", "w") as f:
+        json.dump(world, f)
+    os.replace(path + ".tmp", path)
 print(json.dumps(out))
 ''' % sys.executable
 
