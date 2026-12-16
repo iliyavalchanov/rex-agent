@@ -282,7 +282,9 @@ esac
 
     def test_history_is_copied_and_stays(self):
         self.write(".claude/projects/-a/s1.jsonl", '{"type":"user","message":{"content":"hello"}}\n')
-        self.assertIn("history --off stops it", self.script("install.sh"))
+        out = self.script("install.sh")
+        self.assertIn("history --off stops it", out)
+        self.assertIn("1 earlier session is ready to continue. Press l in the list", out)
         self.assertIn("stays in", self.script("uninstall.sh"))
         self.assertTrue(os.path.isfile(self.path("rex-sessions/projects.noindex/-a/s1.jsonl")))
 

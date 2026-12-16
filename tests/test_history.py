@@ -198,6 +198,32 @@ class History(World):
         self.assertEqual(self.claudes()[0]["dir"], self.home)
         self.assertTrue(os.path.isfile(self.live("".join(c if c.isalnum() else "-" for c in self.home), ONE + ".jsonl")))
 
+    def test_a_copy_leaves_the_session_alone(self):
+        self.run_agent("history", "--sync")
+        shutil.rmtree(self.live("-p"))
+        self.assertIn("Opened a copy", self.run_agent("history", "--resume", "aaaa", "--fork", "go on"))
+        pane, = self.claudes()
+        self.assertEqual(pane["command"], ["claude", "--resume", ONE, "--fork-session", "--", "go on"])
+        self.assertTrue(os.path.isfile(self.one))
+        self.assertIn("--fork needs", self.run_agent("history", "--fork", code=2))
+
+    def test_the_first_copy_says_what_is_there(self):
+        self.write(self.live("-p", "script.jsonl"), line("user", "Nightly report", 3, cwd=self.home, entrypoint="sdk-cli"))
+        self.write(self.live("-p", "broken.jsonl"), line("user", "[Request interrupted by user]", 3, cwd=self.home))
+        out = self.run_agent("history", "--sync")
+        self.assertIn("2 earlier sessions are ready to continue, back to 1 Oct 2026. Press l in the list", out)
+        self.assertIn("Nightly report", self.run_agent("history"))
+        _, brief = self.home_session()
+        self.assertNotIn("Nightly report", brief)
+
+    def test_an_index_of_an_older_version_is_built_again(self):
+        self.run_agent("history", "--sync")
+        db = sqlite3.connect(os.path.join(self.home, "rex-sessions", "index.db"))
+        db.executescript("ALTER TABLE session DROP COLUMN script; PRAGMA user_version = 1;" if sqlite3.sqlite_version_info >= (3, 35)
+                         else "PRAGMA user_version = 1;")
+        db.close()
+        self.assertIn("2 earlier sessions", self.run_agent("history", "--sync"))
+
     def test_resume_waits_in_the_queue(self):
         self.world(25)
         self.assertIn("waits in the queue", self.run_agent("history", "--resume", "aaaa"))
@@ -267,6 +293,15 @@ class CodexHistory(World):
         pane, = self.claudes()
         self.assertEqual(pane["command"], ["codex", "resume", CART, "--", "go on"])
         self.assertTrue(os.path.isfile(path))
+
+    def test_a_copy_of_a_codex_session(self):
+        self.codex()
+        self.run_agent("history", "--resume", "01a26c9b-3c4c", "--fork")
+        self.assertEqual(self.claudes()[0]["command"], ["codex", "fork", CART])
+
+    def test_a_run_of_a_script_is_no_session_to_continue(self):
+        self.rollout(CART, ("user", "Nightly check"), source="exec")
+        self.assertIn("2 earlier sessions", self.run_agent("history", "--sync"))
 
     def test_codex_sessions_of_an_older_copy(self):
         self.codex()

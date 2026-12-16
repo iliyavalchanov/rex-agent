@@ -204,10 +204,11 @@ if ! off hook "${REX_AGENT_HOOK:-${REX_CLAUDE_SESSIONS_HOOK:-}}"; then
 fi
 
 HISTORY=""
+EARLIER=""
 if [ "${REX_AGENT_HISTORY:-1}" = "0" ]; then "$TARGET" history --off >/dev/null; fi
 if { [ -d "$CLAUDE_HOME/projects" ] || [ -d "$CODEX_HOME/sessions" ]; } && [ ! -e "$CACHE/history-off" ]; then
   say "Copying your saved sessions to ~/rex-sessions..."
-  "$TARGET" history --sync || say "Some sessions were not copied. Run 'rex-agent doctor' to check."
+  EARLIER="$("$TARGET" history --sync)" || say "Some sessions were not copied. Run 'rex-agent doctor' to check."
 fi
 if [ ! -e "$CACHE/history-off" ]; then HISTORY=1; fi
 
@@ -226,6 +227,7 @@ if [ -n "$CODEX" ]; then say "  skill     $CODEX, for Codex"; fi
 if [ -n "$HISTORY" ]; then
   say "  history   $HOME/rex-sessions keeps a private copy of every Claude Code and Codex session, on this Mac only"
   say "            rex-agent history --off stops it"
+  if [ -n "$EARLIER" ]; then say "            $EARLIER"; fi
 fi
 if [ -n "$HOOK" ] && [ -d "$CLAUDE_HOME" ]; then say "  hook      one entry in $CLAUDE_HOME/settings.json"; fi
 if [ -n "$HOOK" ] && [ -d "$CODEX_HOME" ]; then
