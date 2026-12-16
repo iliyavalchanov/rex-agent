@@ -1198,7 +1198,7 @@ mv "$HOME/next" %s
             os.write(master, b"r")
 
         # It works on the message and stays under the list. It is no session of the list, and no tab opens for it.
-        self.until(lambda: self.seen.rstrip().endswith("s shortcuts\033[0m\033[K"), master=master)
+        self.until(lambda: self.seen.rstrip().endswith("l sessions\033[0m\033[K"), master=master)
         orchestrator(state="working")
         deadline = time.time() + 2
         self.until(lambda: time.time() > deadline, master=master)
@@ -1220,7 +1220,7 @@ mv "$HOME/next" %s
             self.wait_for(master, "▲ needs you")
             os.write(master, b"o")
             self.until(lambda: self.get()["panes"][3]["window"] == "w0" and self.get()["focused"] == pane["block"], master=master)
-            self.until(lambda: "Starting" in self.seen and self.seen.rstrip().endswith("s shortcuts\033[0m\033[K"), master=master)
+            self.until(lambda: "Starting" in self.seen and self.seen.rstrip().endswith("l sessions\033[0m\033[K"), master=master)
         self.assertEqual(len(self.claudes()), 3)
 
     def test_tab_switches_the_agent_and_the_list_remembers_it(self):
@@ -1373,6 +1373,153 @@ mv "$HOME/next" %s
             os.write(master, back)
             self.wait_for(master, "topic 2.")
             self.wait_for(master, "s shortcuts")
+
+    def saved(self, sid, title, days, text="hello", folder=None, agent="claude"):
+        """A closed session of this many days ago."""
+        at = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - days * 86400 - 1))
+        folder = folder or self.home
+        if agent == "codex":
+            path = os.path.join(self.home, ".codex", "sessions", "2026", "12", "13", "rollout-2026-12-13T01-34-02-%s.jsonl" % sid)
+            rows = [{"type": "session_meta", "payload": {"id": sid, "cwd": folder, "source": "cli"}}] + [
+                {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": one}]}} for one in (title, text)]
+        else:
+            path = os.path.join(self.home, ".claude", "projects", "-p", sid + ".jsonl")
+            rows = [{"type": "user", "cwd": folder, "entrypoint": "cli", "message": {"role": "user", "content": text}}, {"type": "ai-title", "aiTitle": title}]
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("".join(json.dumps(dict(r, timestamp=at)) + "\n" for r in rows))
+
+    CODEX_ID = "01a26c9b-3c4c-7131-842c-5b226700c2c9"
+
+    def past(self, **size):
+        """A list with three closed sessions, on the sessions screen."""
+        os.makedirs(os.path.join(self.home, "shop"))
+        self.saved("aaaa1111", "Calendar repair", 0, "The timezone was wrong")
+        self.saved("bbbb2222", "Pricing page", 40, "We agreed on 20K", folder=os.path.join(self.home, "gone"))
+        self.saved(self.CODEX_ID, "Fix the cart", 3, "rounded twice", folder=os.path.join(self.home, "shop"), agent="codex")
+        self.world(1)
+        master = self.open(**size)
+        self.wait_for(master, "topic 1.")
+        self.wait_for(master, "s shortcuts · l sessions")
+        os.write(master, b"l")
+        self.wait_for(master, "3 closed")
+        self.settle(master)
+        return master
+
+    def settle(self, master, seconds=1.2):
+        """What is on screen after the last change."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if select.select([master], [], [], 0.1)[0]:
+                self.seen += os.read(master, 65536).decode("utf-8", "ignore")
+        return re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", self.seen[self.seen.rindex("\033[H"):])
+
+    def test_l_shows_the_closed_sessions_of_both_agents(self):
+        master = self.past()
+        shown = self.settle(master, 0.1)
+        self.assertLess(shown.index("Calendar repair"), shown.index("LAST 7 DAYS"))
+        self.assertLess(shown.index("shop · Fix the cart  codex"), shown.index("Pricing page"))
+        self.assertIn("│ Enter Continue │ │ Tab Open a copy │", shown)
+        self.assertNotIn("topic 1.", shown)
+        # Letters that are keys elsewhere go to the search: n, o, q, s, i, l.
+        os.write(master, b"nosqil")
+        self.wait_for(master, "No closed session holds these words.")
+        os.write(master, b"\x15timez")
+        self.wait_for(master, "IN THE CONVERSATION")
+        self.assertNotIn("Pricing", self.settle(master))
+        self.seen = ""
+        os.write(master, b"\x1b")
+        self.wait_for(master, "Agents")
+        self.seen = ""
+        self.wait_for_list(master)
+        self.assertEqual(len(self.claudes()), 1)
+
+    def wait_for_list(self, master):
+        os.write(master, b"r")
+        self.wait_for(master, "topic 1.")
+        self.wait_for(master, "s shortcuts · l sessions")
+
+    def opened(self, master):
+        self.until(lambda: len(self.claudes()) == 2 and os.path.exists(self.cache("go.json")), master=master)
+        pane = self.claudes()[-1]
+        with open(self.cache("go.json")) as f:
+            self.assertEqual(json.load(f)["block_id"], pane["block"])
+        return pane
+
+    def test_enter_continues_a_closed_session(self):
+        master = self.past()
+        # Enter comes in the same moment as the words.
+        os.write(master, b"cart\r")
+        pane = self.opened(master)
+        self.assertEqual((pane["command"], pane["dir"]), (["codex", "resume", self.CODEX_ID], os.path.join(self.home, "shop")))
+        self.seen = ""
+        self.wait_for_list(master)
+
+    def test_tab_opens_a_copy_of_codex(self):
+        master = self.past()
+        os.write(master, b"\x1b[B")
+        self.settle(master, 0.5)
+        os.write(master, b"\t")
+        self.assertEqual(self.opened(master)["command"], ["codex", "fork", self.CODEX_ID])
+
+    def test_tab_opens_a_copy_of_claude_code_and_a_gone_folder_is_no_problem(self):
+        master = self.past()
+        os.write(master, b"pricing\t")
+        pane = self.opened(master)
+        self.assertEqual((pane["command"], pane["dir"]), (["claude", "--resume", "bbbb2222", "--fork-session"], self.home))
+        self.wait_for(master, "Its folder is gone, so it opened in ~.")
+
+    def test_two_taps_on_a_phone_continue_a_session(self):
+        master = self.past(rows=22, cols=48)
+        shown = self.settle(master, 0.1)
+        self.assertIn("│ Tab Open a copy │", shown)
+        for line in shown.split("\r\n"):
+            self.assertLessEqual(len(line.rstrip("\r")), 48 * 5)
+        row = next(n for n, line in enumerate(shown.split("\r\n"), 1) if "Fix the cart" in line)
+        tap = b"\x1b[<0;10;%dM\x1b[<0;10;%dm" % (row, row)
+        os.write(master, tap)
+        self.settle(master, 0.6)
+        self.assertEqual(len(self.claudes()), 1)
+        os.write(master, tap)
+        self.assertEqual(self.opened(master)["command"], ["codex", "resume", self.CODEX_ID])
+
+    def test_the_buttons_and_the_last_line_take_a_tap(self):
+        master = self.past()
+        os.write(master, b"\x1b[<0;3;24M")
+        self.wait_for(master, "Agents")
+        self.seen = ""
+        self.wait_for_list(master)
+        os.write(master, b"\x1b[<0;18;24M")
+        self.wait_for(master, "3 closed")
+        self.settle(master)
+        os.write(master, b"\x1b[<0;25;21M")
+        self.assertEqual(self.opened(master)["command"], ["claude", "--resume", "aaaa1111", "--fork-session"])
+
+    def test_the_sessions_screen_of_a_new_user(self):
+        self.world(0)
+        master = self.open()
+        self.wait_for(master, "l sessions")
+        os.write(master, b"l")
+        self.wait_for(master, "No closed sessions yet.")
+        os.write(master, b"\r\t")
+        self.settle(master, 0.5)
+        self.assertEqual(self.claudes(), [])
+        self.run_agent("history", "--off")
+        os.write(master, b"\x1b")
+        self.settle(master, 0.5)
+        os.write(master, b"l")
+        self.wait_for(master, "Run: rex-agent history --on")
+
+    def test_no_closed_session_opens_above_the_ceiling(self):
+        self.saved("aaaa1111", "Calendar repair", 0)
+        self.world(25)
+        master = self.open(rows=60)
+        self.wait_for(master, "topic 25.")
+        os.write(master, b"l")
+        self.wait_for(master, "Calendar repair")
+        os.write(master, b"\r")
+        self.wait_for(master, "25 sessions run. Close one first.")
+        self.assertEqual(len(self.claudes()), 25)
 
     def test_a_jump_leaves_the_shortcuts_line(self):
         self.world(2)
