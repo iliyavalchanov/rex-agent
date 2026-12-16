@@ -193,7 +193,7 @@ def up():
     # The orchestrator stands under the list, above the top-right pane.
     window, left = tab(session, "Shop", pane("react"))
     right = split(session, left, "horizontal", "after", 0.4, SCENES["applicants"]["title"], pane("applicants"))
-    top = split(session, right, "vertical", "before", 0.42, "rex-agent", lister(DATA))
+    top = split(session, right, "vertical", "before", 0.82, "rex-agent", lister(DATA))
     under = split(session, top, "vertical", "after", 0.5, "Orchestrator", pane("orchestrator"))
     places["orchestrator"], places["orchestrator-list"] = [window, under], [window, top]
     lists.append(top)

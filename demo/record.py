@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Take the pictures of the demo workspace from the Rex window: `record.py FOLDER`. It waits until nobody uses the Mac,
+"""Take the pictures of the demo workspace from the Rex window: `record.py FOLDER`, or `record.py FOLDER clips` for the two clips alone. It waits until nobody uses the Mac,
 and it stops when somebody does. The frames of a clip come with the seconds that each one stays, in FOLDER/NAME.json."""
 import json
 import os
@@ -11,6 +11,7 @@ import time
 import setup
 
 GO = os.path.expanduser("~/.cache/rex-agent/go.json")
+SIDEBAR = 468
 WINDOW = """import CoreGraphics
 let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
 for w in all where (w["kCGWindowOwnerName"] as? String) == "Rex" && (w["kCGWindowLayer"] as? Int) == 0 { print(w["kCGWindowNumber"]!) }
@@ -51,7 +52,15 @@ class Recorder:
     def shot(self, name):
         if idle() < 1:
             raise KeyboardInterrupt
-        subprocess.run(["screencapture", "-x", "-o", "-l", self.window, os.path.join(self.folder, name + ".png")], check=True)
+        # The sidebar of Rex names the real sessions, so no picture keeps it.
+        whole = os.path.join(self.folder, "whole.png")
+        try:
+            subprocess.run(["screencapture", "-x", "-o", "-l", self.window, whole], check=True)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", whole, "-vf", "crop=iw-%d:ih:%d:0" % (SIDEBAR, SIDEBAR),
+                            "-frames:v", "1", os.path.join(self.folder, name + ".png")], check=True)
+        finally:
+            if os.path.exists(whole):
+                os.remove(whole)
 
     def frame(self, clip, seconds, wait=0.35):
         time.sleep(wait)
@@ -166,7 +175,7 @@ def main():
         rec = Recorder(folder, out(tool).split()[0])
         for key in ("followup", "investor", "orchestrator", "resumed", "phone"):
             rec.go(key, 2.5)
-        for name, key in (("s0", "flaky"), ("s_api", "followup"), ("s_docs", "investor"), ("phone", "phone")):
+        for name, key in () if "clips" in sys.argv else (("s0", "flaky"), ("s_api", "followup"), ("s_docs", "investor"), ("phone", "phone")):
             rec.go(key)
             rec.shot(name)
         rec.go("orchestrator")
