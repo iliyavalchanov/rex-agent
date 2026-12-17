@@ -122,7 +122,7 @@ $ after the age: the session runs on Fable or Mythos in Claude Code, or on Astra
 | `~/.local/bin/rex-agent` | The command. |
 | `~/.local/bin/sessions` | A second name for the command. The installer leaves a `sessions` of yours alone. |
 | `~/.local/bin/rex` | A small wrapper. Plain `rex` opens a Claude Code or Codex session and `rex ui` opens the list. Every other command goes to Rex. The installer leaves a `rex` of yours alone. |
-| `~/.config/rex/init.lua` | One line at the end. It loads `rex/rex-agent.lua`, which defines the picker, the jump and the Cmd+J key. |
+| `~/.config/rex/init.lua` | One line at the end. It loads `rex/rex-agent.lua`, which defines the picker, the jump and the keys: Cmd+J, Cmd+Shift+J, Cmd+Shift+A and Cmd+R. |
 | `~/.claude/skills/rex-agent` | The skill, and the files that draw the list of agents above the prompt of Claude Code. |
 | `~/.claude/settings.json` | One hook after Bash commands. It notes each commit that a session makes, for the ship mark. |
 | `~/.claude.json` | One value, the first time that plain `rex` or a button of the list opens Claude Code: the folder `~/rex-sessions` is trusted. No other folder changes. |
@@ -138,6 +138,7 @@ The installer keeps a copy of your `init.lua`, of your `settings.json`, of your 
 
 - **Another key for the picker.** Put `REX_AGENT_KEY = "cmd+shift+j"` in your `init.lua`, above the rex-agent line. Use `false` for no key.
 - **Another key for the orchestrator.** Put `REX_AGENT_INPUT_KEY = "cmd+shift+k"` in your `init.lua`, above the rex-agent line. Use `false` for no key.
+- **Another key for the list.** Cmd+R in any pane goes to the list of its tab, and again back to that pane. Put `REX_AGENT_FOCUS_KEY = "cmd+shift+l"` in your `init.lua`, above the rex-agent line. Use `false` for no key.
 - **Another key for a new agent.** Put `REX_AGENT_NEW_KEY = "cmd+shift+e"` in your `init.lua`, above the rex-agent line. Use `false` for no key.
 - **No session on plain `rex`, and no `rex ui`.** Run the installer with `REX_AGENT_WRAPPER=0`. `rex-agent home` and `rex-agent ui` still work. An update keeps this choice and the choices below. The value `1` turns a part on again.
 - **No skill.** Run the installer with `REX_AGENT_SKILL=0`.

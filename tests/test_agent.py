@@ -1136,7 +1136,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 2.")
         self.wait_for(master, self.BUTTONS)
         hand, arrow = "\033]22;pointer\033\\", "\033]22;default\033\\"
-        for x, y in ((5, 3), (5, 21), (30, 20), (45, 21), (5, 24)):
+        for x, y in ((5, 3), (5, 21), (30, 20), (45, 21), (30, 24)):
             self.seen = ""
             os.write(master, b"\033[<35;%d;%dM" % (x, y))
             self.wait_for(master, hand)
@@ -1300,7 +1300,7 @@ mv "$HOME/next" %s
             os.write(master, b"r")
 
         # It works on the message and stays under the list. It is no session of the list, and no tab opens for it.
-        self.until(lambda: self.seen.rstrip().endswith("l sessions\033[0m\033[K"), master=master)
+        self.until(lambda: self.seen.rstrip().endswith("s shortcuts\033[0m\033[K"), master=master)
         orchestrator(state="working")
         deadline = time.time() + 2
         self.until(lambda: time.time() > deadline, master=master)
@@ -1322,7 +1322,7 @@ mv "$HOME/next" %s
             self.wait_for(master, "▲ needs you")
             os.write(master, b"o")
             self.until(lambda: self.get()["panes"][3]["window"] == "w0" and self.get()["focused"] == pane["block"], master=master)
-            self.until(lambda: "Starting" in self.seen and self.seen.rstrip().endswith("l sessions\033[0m\033[K"), master=master)
+            self.until(lambda: "Starting" in self.seen and self.seen.rstrip().endswith("s shortcuts\033[0m\033[K"), master=master)
         self.assertEqual(len(self.claudes()), 3)
 
     def test_tab_switches_the_agent_and_the_list_remembers_it(self):
@@ -1464,7 +1464,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 2.")
         self.wait_for(master, "s shortcuts")
         self.assertNotIn("q quit", self.seen)
-        for press, back in ((b"s", b"s"), (b"s", b"\x1b"), (b"\x1b[<0;5;24M", b"\x1b[<0;5;24M")):
+        for press, back in ((b"s", b"s"), (b"s", b"\x1b"), (b"\x1b[<0;30;24M", b"\x1b[<0;30;24M")):
             self.seen = ""
             os.write(master, press)
             self.wait_for(master, "make the selected agent idle")
@@ -1475,6 +1475,11 @@ mv "$HOME/next" %s
             os.write(master, back)
             self.wait_for(master, "topic 2.")
             self.wait_for(master, "s shortcuts")
+        # The key at the start of the line is no button.
+        self.seen = ""
+        os.write(master, b"\x1b[<0;5;24M")
+        time.sleep(0.5)
+        self.assertNotIn("make the selected agent idle", self.seen)
 
     def saved(self, sid, title, days, text="hello", folder=None, agent="claude"):
         """A closed session of this many days ago."""
@@ -1502,7 +1507,7 @@ mv "$HOME/next" %s
         self.world(1)
         master = self.open(**size)
         self.wait_for(master, "topic 1.")
-        self.wait_for(master, "s shortcuts · l sessions")
+        self.wait_for(master, "l sessions · s shortcuts")
         os.write(master, b"l")
         self.wait_for(master, "3 closed")
         self.settle(master)
@@ -1539,7 +1544,7 @@ mv "$HOME/next" %s
     def wait_for_list(self, master):
         os.write(master, b"r")
         self.wait_for(master, "topic 1.")
-        self.wait_for(master, "s shortcuts · l sessions")
+        self.wait_for(master, "l sessions · s shortcuts")
 
     def opened(self, master):
         self.until(lambda: len(self.claudes()) == 2 and os.path.exists(self.cache("go.json")), master=master)

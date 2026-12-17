@@ -58,6 +58,7 @@ Every feature works with Claude Code and with Codex. Differences are under "Diff
 ### Go
 - Click a line, use the arrow keys and Enter, or press 1 to 9. Rex switches to the tab and puts the cursor in the pane.
 - Cmd+J in any pane opens a picker. Type a few letters of the topic.
+- Cmd+R in any pane goes to the list of its tab, and again back to that pane.
 - It works from Rex on an iPhone too. The list, the buttons and the orchestrator fit a screen of 48 columns. A tap needs Remote Control, in the settings of the Rex app on the phone.
 
 ### Run

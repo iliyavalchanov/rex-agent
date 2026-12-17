@@ -120,7 +120,7 @@ The other sessions hold the user's work and act with the user's authority.
 - **`rex ui`** opens the same list in the pane where the user runs it. It needs a terminal, so do not run it yourself.
 - **Plain `rex`** opens a Claude Code session, or Codex when only that is installed, in the pane where the user types it, in `~/rex-sessions`. It gets the state of all open sessions and the index of every saved one. `rex-agent home` does the same. It needs a terminal, so do not run it yourself.
 - **The two buttons of the list**, at its bottom. "New agent" (`n` in the list, Cmd+Shift+A in any pane) opens a normal Claude Code or Codex session in a new tab, in `~/rex-sessions`, for work on anything. "Orchestrate" (`o` in the list, Cmd+Shift+J in any pane) brings the orchestrator under the list: one Claude Code or Codex session that stays open, gets the state of all the other sessions, and hides when the user leaves it. It is not a line in the list. Tab in the list switches both buttons between Claude Code and Codex, and the list remembers the choice. An instruction in this session can come from the orchestrator. `rex-agent ask "text"` opens a session of its own with the same knowledge from a terminal, and it moves the user's view to the new tab.
-- **Cmd+J in Rex** opens a picker with every agent, its state and its tab.
+- **Cmd+J in Rex** opens a picker with every agent, its state and its tab. **Cmd+R** goes to the list of the tab, and again back.
 
 ## When something is off
 

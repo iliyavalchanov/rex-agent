@@ -3027,7 +3027,8 @@ def cmd_ui(args):
         for n, line in enumerate(usage_lines):
             out.append("\033[%d;1H %s\033[K" % (last - len(usage_lines) + n, line))
         if problem or not compact:
-            footer = problem or (entering(opening) if opening else note or ("s close" if shortcuts else FOOTER))
+            words = FOOTER if len(FOOTER) + 2 <= cols else NARROW_FOOTER
+            footer = problem or (entering(opening) if opening else note or ("s close" if shortcuts else words))
             out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (last, "31" if problem else "2", clip(footer, max(10, cols - 2))))
         button = None
         if tag:
@@ -3038,9 +3039,13 @@ def cmd_ui(args):
             button = (height, 2, len(text) + 3)
         with lock:
             plain = not (problem or note or shortcuts)
-            split = FOOTER.index("l ") + 1 if plain else cols + 1
             state["button"] = button
-            state["feet"] = [] if compact or opening else [(last, 1, split, "help"), (last, split + 1, cols, "past")]
+            spots = [(last, 1, cols, "help")]
+            if plain:
+                words = FOOTER if len(FOOTER) + 2 <= cols else NARROW_FOOTER
+                spots = [(last, words.index(text) + 2, words.index(text) + 1 + len(text), name)
+                         for text, name in (("l sessions", "past"), ("s shortcuts", "help"))]
+            state["feet"] = [] if compact or opening else spots
             state["hit"], state["taps"] = hit, taps
         sys.stdout.write("".join(out))
         sys.stdout.flush()
@@ -3510,6 +3515,7 @@ def cmd_ui(args):
 
 
 SHORTCUTS = (
+    ("⌘R", "go to the list, and back to your pane"),
     ("↑ ↓", "select an agent"),
     ("Enter", "go to the selected agent"),
     ("1-9", "go to the agent with that number"),
@@ -3525,7 +3531,9 @@ SHORTCUTS = (
     ("q", "quit"),
 )
 SIDE = "side"
-FOOTER = "s shortcuts · l sessions"
+FOOTER = "⌘R focus · l sessions · s shortcuts"
+# A narrow pane, such as one on a phone, has no Cmd key and room for the start of the line only.
+NARROW_FOOTER = "s shortcuts · l sessions"
 BUTTONS = (("n", "New agent", "New", "new"), ("o", "Orchestrate", "Orchestrate", "ask"))
 PAST_BUTTONS = (("Enter", "Continue", "Continue", "continue"), ("Tab", "Open a copy", "Copy", "copy"))
 INPUT_MARKS = {"working": ("36", "● working"), "needs you": ("1;33", "▲ needs you"), "error": ("1;31", "✖ failed"), "done": ("32", "✔ answered")}
