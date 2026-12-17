@@ -1962,12 +1962,12 @@ def top_right(tiled):
     return min(tiled, key=lambda p: (-round(p["rect"][0] + p["rect"][2], 3), p["rect"][1]))
 
 
-def dock(only=None):
+def dock(only=None, above=False):
     with locked(DOCK_LOCK):
-        return dock_now(only)
+        return dock_now(only, above)
 
 
-def dock_now(only):
+def dock_now(only, above=False):
     """The number of new lists, or None when Rex does not show the asked tabs yet.
     The layout stays out of LAST, because the refresh of a list can replace that at the same time."""
     found = gather()
@@ -1992,9 +1992,9 @@ def dock_now(only):
             continue
         seen = True
         anchor, room = top_right(tiled), cells.get(w["session_id"], CELLS)
-        if count is None and narrow(anchor["rect"], room):
+        if count is None and (above or narrow(anchor["rect"], room)):
             count = len(collect()[0])
-        split = list_split(anchor["rect"], room, count or 0)
+        split = list_split(anchor["rect"], room, count or 0, above)
         split.update({
             "anchor_id": anchor["block_id"], "focus": False,
             "layout": {"block": {"flavor": TERMINAL + ".shell", "label": BAR_LABEL,
@@ -2046,7 +2046,11 @@ def lift_lists(rows, lifted, least=1.5):
             again = True
             continue
         lifted[block] = bar["window_id"]
-        put_list(bar, len(rows), block)
+        # The list of a session that rex-agent opened stands there from the start.
+        pane = next((p for p in LAST["panes"] if p["block_id"] == block), None)
+        is_above = pane and pane.get("rect") and bar.get("rect") and bar["rect"][0] == pane["rect"][0] and bar["rect"][1] < pane["rect"][1]
+        if not is_above:
+            put_list(bar, len(rows), block)
     return again
 
 
@@ -2056,6 +2060,22 @@ def pane_of(block):
     if here is None:
         die("No pane %s." % block, 2)
     return here
+
+
+def started_clean(window_id):
+    """The agent and the pane of a tab that rex-agent opened a moment ago for a session without a message, or None."""
+    # A start holds this lock until it noted its pane.
+    with locked(START_LOCK):
+        recent = {s["block"]: s["clean"] for s in load(STARTED, []) if s.get("clean") and time.time() - s["at"] < 30}
+    if not recent or os.path.exists(ROW_OFF):
+        return None
+    everything, _ = layout_of()
+    return next(((recent[p["block_id"]], p["block_id"]) for p in everything if p["window_id"] == window_id and p["block_id"] in recent), None)
+
+
+def shows_list(block):
+    """The file that says that the session in this pane shows the list itself."""
+    return os.path.join(tempfile.gettempdir(), "sessions-bar", "in_" + block.replace(":", "_"))
 
 
 def closes_with(pane):
@@ -2097,6 +2117,11 @@ def cmd_undock(args):
         if bars and len(bars) == len(every):
             print("Kept the sessions list, because it is the only one that is open.")
             return
+        try:
+            os.makedirs(os.path.dirname(shows_list(args.tab)), exist_ok=True)
+            open(shows_list(args.tab), "w").close()
+        except OSError:
+            pass
     else:
         panes()
         bars = [p for p in LAST["panes"] if p["pane_label"] in BAR_LABELS]
@@ -2250,9 +2275,20 @@ def cmd_ui(args):
             os.close(os.open(os.path.join(folder, window_id.replace(":", "_")), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
         except OSError:
             return
+        try:
+            agent, block = started_clean(window_id) or (None, None)
+        except Exception:
+            agent, block = None, None
+        # Claude Code shows the list itself before the first message, so a pane would open only to close again.
+        # When Claude Code does not report that in time, for example while it asks for a login, the pane opens.
+        until = time.time() + (8 if agent == "claude" else 0)
+        while time.time() < until and not stop.is_set():
+            if os.path.exists(shows_list(block)):
+                return
+            time.sleep(0.1)
         for _ in range(10):
             try:
-                if dock({window_id}) is not None:
+                if dock({window_id}, above=agent == "codex") is not None:
                     return
             except Exception:
                 pass
@@ -3628,7 +3664,8 @@ def fill(new=()):
         for item in line[:free]:
             try:
                 item["block"] = launch(item, rows)
-                started.append({"block": item["block"], "at": time.time()})
+                clean = not any(item.get(key) for key in ("prompt", "resume", "beside", "images"))
+                started.append({"block": item["block"], "at": time.time(), "clean": clean and (item.get("agent") or "claude")})
                 begun.append(item)
             except (RexError, OSError) as e:
                 failed.append((item, str(e)))

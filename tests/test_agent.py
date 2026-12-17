@@ -342,6 +342,14 @@ class AboveCodex(unittest.TestCase):
         self.assertEqual(lifted, {})
         self.assertEqual([(m["direction"], m["side"]) for m in self.moves[1:]], [("horizontal", "after")])
 
+    def test_a_list_that_opened_above_does_not_move_until_the_first_message(self):
+        self.agent.LAST["panes"] = [self.pane("b1", "shell", [0, 0.4, 1, 0.6]), self.pane("bar", "rex-agent", [0, 0, 1, 0.4])]
+        lifted = {}
+        self.agent.lift_lists([self.row()], lifted)
+        self.assertEqual((lifted, self.moves), ({"b1": "w1"}, []))
+        self.agent.lift_lists([self.row(state="working", topic="Fix it")], lifted)
+        self.assertEqual([(m["direction"], m["side"]) for m in self.moves], [("horizontal", "after")])
+
     def test_the_height_comes_from_the_tab_itself(self):
         asked = []
         self.agent.window_cells = lambda panes: asked.extend(panes) or {"s1": (200, 60)}
@@ -952,6 +960,47 @@ mv "$HOME/next" %s
         time.sleep(1)
         self.assertEqual((len(lists()), self.get()["sent"]), (1, []))
 
+    def new_tab(self, agent, clean=True):
+        """A tab that rex-agent opened for this agent a moment ago, as the open list hears of it."""
+        self.env["TMPDIR"] = os.path.join(self.home, "tmp")
+        os.makedirs(self.env["TMPDIR"], exist_ok=True)
+        self.world(1, active="w5", events=[{"type": "window_created", "payload": {"window_id": "w5"}}])
+        world = self.get()
+        world["panes"].append({"block": "b5", "window": "w5", "label": "shell", "pid": 5, "runs": agent, "dir": self.home, "title": "", "state": "idle"})
+        self.put(world)
+        os.makedirs(os.path.dirname(self.cache("started.json")), exist_ok=True)
+        with open(self.cache("started.json"), "w") as f:
+            json.dump([{"block": "b5", "at": time.time(), "clean": clean and agent}], f)
+
+    def lists_of_new_tab(self, seconds):
+        deadline, lists = time.time() + seconds, []
+        while time.time() < deadline and not lists:
+            time.sleep(0.2)
+            lists = [p["split"] for p in self.get()["panes"] if p["window"] == "w5" and p["label"] == "rex-agent"]
+        return lists
+
+    def test_a_new_claude_code_session_that_shows_the_list_gets_no_pane(self):
+        self.new_tab("claude")
+        self.assertIn("Closed 0", self.run_agent("undock", "--tab", "b5"))
+        self.wait_for(self.open(), "topic 1.")
+        self.assertEqual(self.lists_of_new_tab(10), [])
+
+    def test_a_new_claude_code_session_that_does_not_show_the_list_gets_the_pane_later(self):
+        self.new_tab("claude")
+        self.wait_for(self.open(), "topic 1.")
+        self.assertEqual(self.lists_of_new_tab(4), [])
+        self.assertEqual(self.lists_of_new_tab(15), [["horizontal", "after", False]])
+
+    def test_a_started_session_with_a_message_gets_the_pane_at_once(self):
+        self.new_tab("claude", clean=False)
+        self.wait_for(self.open(), "topic 1.")
+        self.assertEqual(self.lists_of_new_tab(5), [["horizontal", "after", False]])
+
+    def test_the_list_of_a_new_codex_session_opens_above_it(self):
+        self.new_tab("codex")
+        self.wait_for(self.open(), "topic 1.")
+        self.assertEqual(self.lists_of_new_tab(5), [["vertical", "before", False]])
+
     def test_a_list_reads_the_rows_of_an_older_list(self):
         import fcntl
         import hashlib
@@ -1141,6 +1190,13 @@ mv "$HOME/next" %s
         self.assertIn("New agent button", note)
         self.assertIn("outside the sandbox", note)
         self.assertNotIn("orchestrator", note)
+
+    def test_a_start_notes_if_the_session_has_a_message(self):
+        self.world(1)
+        for prompt, clean in (([], "claude"), (["fix it"], False)):
+            self.run_agent("start", "--dir", self.home, *prompt)
+            with open(self.cache("started.json")) as f:
+                self.assertEqual(json.load(f)[-1]["clean"], clean)
 
     def test_start_here_is_the_new_agent_button_for_a_key(self):
         self.world(1)
