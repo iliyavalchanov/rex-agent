@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.32.0"
+VERSION = "1.33.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -54,6 +54,7 @@ ALERT_DIR = os.path.join(STATE_DIR, "alerts")
 QUEUE = os.path.join(STATE_DIR, "queue.json")
 STARTED = os.path.join(STATE_DIR, "started.json")
 NAMES = os.path.join(STATE_DIR, "names.json")
+ASIDE = os.path.join(STATE_DIR, "aside.json")
 START_LOCK = os.path.join(STATE_DIR, "start.lock")
 DOCK_LOCK = os.path.join(STATE_DIR, "dock.lock")
 BRIEFS = os.path.join(STATE_DIR, "briefs")
@@ -1778,7 +1779,7 @@ end
 
 
 CLOSE_LONE_LISTS = """
-local s, label, old = "%s", "%s", "%s"
+local s, label, old, input = "%s", "%s", "%s", "%s"
 local view = rex.call("session.view", { session_id = s })
 if view == nil then return end
 for _, w in ipairs(view.windows or {}) do
@@ -1789,7 +1790,7 @@ for _, w in ipairs(view.windows or {}) do
       list = b.label == label or b.label == old
     end
   end
-  if count == 1 and list then
+  if count == 1 and list and w.label ~= input then
     rex.call("session.close_window", { session_id = s, window_id = w.window_id })
   end
 end
@@ -1797,8 +1798,9 @@ end
 
 
 def close_lone_lists(session_id):
-    """Close each tab that holds only the list. A list also closes itself, but only after the next refresh."""
-    rex("do", "-s", session_id, "-e", CLOSE_LONE_LISTS % ((session_id,) + BAR_LABELS), check=False)
+    """Close each tab that holds only the list. A list also closes itself, but only after the next refresh.
+    The tab of the orchestrator starts with a short-lived pane that has the label of a list, so it stays."""
+    rex("do", "-s", session_id, "-e", CLOSE_LONE_LISTS % ((session_id,) + BAR_LABELS + (INPUT_LABEL,)), check=False)
 
 
 def enter_list(session_id):
@@ -1961,12 +1963,12 @@ def top_right(tiled):
     return min(tiled, key=lambda p: (-round(p["rect"][0] + p["rect"][2], 3), p["rect"][1]))
 
 
-def dock(only=None):
+def dock(only=None, above=False):
     with locked(DOCK_LOCK):
-        return dock_now(only)
+        return dock_now(only, above)
 
 
-def dock_now(only):
+def dock_now(only, above=False):
     """The number of new lists, or None when Rex does not show the asked tabs yet.
     The layout stays out of LAST, because the refresh of a list can replace that at the same time."""
     found = gather()
@@ -1991,9 +1993,9 @@ def dock_now(only):
             continue
         seen = True
         anchor, room = top_right(tiled), cells.get(w["session_id"], CELLS)
-        if count is None and narrow(anchor["rect"], room):
+        if count is None and (above or narrow(anchor["rect"], room)):
             count = len(collect()[0])
-        split = list_split(anchor["rect"], room, count or 0)
+        split = list_split(anchor["rect"], room, count or 0, above)
         split.update({
             "anchor_id": anchor["block_id"], "focus": False,
             "layout": {"block": {"flavor": TERMINAL + ".shell", "label": BAR_LABEL,
@@ -2021,6 +2023,26 @@ def put_list(bar, count, above=None):
         json.dumps(dict(split, block_id=bar["block_id"], anchor_block_id=anchor["block_id"])))
 
 
+def is_above(bar, block):
+    """True when the list stands above this pane, and not at its side."""
+    rect = next((p.get("rect") for p in LAST["panes"] if p["block_id"] == block), None)
+    return bool(rect and bar.get("rect") and bar["rect"][0] == rect[0] and bar["rect"][1] < rect[1])
+
+
+def move_aside(block, aside, count=0):
+    """The button of the list above a new Codex session: the list goes to the side, or back above the session."""
+    panes()
+    here = next((p for p in LAST["panes"] if p["block_id"] == block), None)
+    bar = next((p for p in LAST["panes"] if here and p["window_id"] == here["window_id"] and p["pane_label"] in BAR_LABELS), None)
+    if not bar:
+        return
+    # The leading list reads this, so that it does not move the list back.
+    kept = [b for b in load(ASIDE, []) if b != block]
+    save(ASIDE, (kept + [block] if aside else kept)[-50:])
+    if is_above(bar, block) == aside:
+        put_list(bar, count, None if aside else block)
+
+
 def lift_lists(rows, lifted, least=1.5):
     """Codex cannot draw the list itself. So before the first message the list stands above Codex, and then it moves back.
     Returns True when a session is too new to tell, because one with a prompt of its own rests for a moment too."""
@@ -2032,20 +2054,23 @@ def lift_lists(rows, lifted, least=1.5):
             there.setdefault(r["rex"]["window_id"], []).append(r)
     new = {here[0]["rex"]["block_id"]: here[0] for here in there.values() if len(here) == 1 and fresh(here[0])}
     waits = {r["rex"]["block_id"] for r in rows if r["rex"] and fresh(r)}
+    aside = set(load(ASIDE, []))
     off = os.path.exists(ROW_OFF)
-    for block in [b for b in lifted if b not in waits or off]:
+    for block in [b for b in lifted if b not in waits or off or b in aside]:
         bar = bars.get(lifted.pop(block))
-        if bar:
+        if bar and (block not in aside or is_above(bar, block)):
             put_list(bar, len(rows))
     for block, r in new.items():
         bar = bars.get(r["rex"]["window_id"])
-        if off or block in lifted or not bar:
+        if off or block in lifted or block in aside or not bar:
             continue
         if now - (r["since"] or 0) < least:
             again = True
             continue
         lifted[block] = bar["window_id"]
-        put_list(bar, len(rows), block)
+        # The list of a session that rex-agent opened stands there from the start.
+        if not is_above(bar, block):
+            put_list(bar, len(rows), block)
     return again
 
 
@@ -2057,9 +2082,38 @@ def pane_of(block):
     return here
 
 
+def started_clean(window_id):
+    """The agent and the pane of a tab that rex-agent opened a moment ago for a session without a message, or None."""
+    # A start holds this lock until it noted its pane.
+    with locked(START_LOCK):
+        recent = {s["block"]: s["clean"] for s in load(STARTED, []) if s.get("clean") and time.time() - s["at"] < 30}
+    if not recent or os.path.exists(ROW_OFF):
+        return None
+    everything, _ = layout_of()
+    return next(((recent[p["block_id"]], p["block_id"]) for p in everything if p["window_id"] == window_id and p["block_id"] in recent), None)
+
+
+def shows_list(block):
+    """The file that says that the session in this pane shows the list itself."""
+    return os.path.join(tempfile.gettempdir(), "sessions-bar", "in_" + block.replace(":", "_"))
+
+
+def closes_with(pane):
+    """True when the agent is the program of its pane and no other pane is in the tab, so the tab closes when the agent ends."""
+    if any(p["window_id"] == pane["window_id"] and p["block_id"] != pane["block_id"] for p in LAST["panes"]):
+        return False
+    process = block_call(pane, "process")
+    child = (process.get("child") or {}).get("pid")
+    return child is not None and child == (process.get("foreground") or {}).get("pid")
+
+
 def cmd_dock(args):
     if args.tab:
-        made = dock({pane_of(args.tab)["window_id"]})
+        here = pane_of(args.tab)
+        if args.ending and closes_with(here):
+            print("Added no sessions list, because this tab closes now.")
+            return
+        made = dock({here["window_id"]})
         print("Added the sessions list to this tab." if made else "This tab already has the sessions list.")
         return
     made = dock()
@@ -2083,6 +2137,11 @@ def cmd_undock(args):
         if bars and len(bars) == len(every):
             print("Kept the sessions list, because it is the only one that is open.")
             return
+        try:
+            os.makedirs(os.path.dirname(shows_list(args.tab)), exist_ok=True)
+            open(shows_list(args.tab), "w").close()
+        except OSError:
+            pass
     else:
         panes()
         bars = [p for p in LAST["panes"] if p["pane_label"] in BAR_LABELS]
@@ -2108,7 +2167,7 @@ def cmd_ui(args):
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
              "help": False, "feet": [], "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
-             "button": None, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "shape": "default"}
+             "button": None, "codex": None, "aside": False, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "shape": "default"}
     listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
     agents = [a for a in AGENTS if installed(a)]
     server, ended, hosted = "server", set(), set()
@@ -2186,6 +2245,9 @@ def cmd_ui(args):
         elif current not in here:
             current = here[0] if here else None
         state["beside"] = tab["input"]
+        alone = [r for r in rows if r["rex"] and r["rex"]["window_id"] == tab["window_id"]]
+        state["codex"] = here[0] if docked and len(alone) == 1 and fresh(alone[0]) and not os.path.exists(ROW_OFF) else None
+        state["aside"] = state["codex"] in load(ASIDE, [])
         place = (tab["active"], current)
         state["window"], state["current"] = tab["window_id"], current
         if place != state["place"]:
@@ -2236,9 +2298,20 @@ def cmd_ui(args):
             os.close(os.open(os.path.join(folder, window_id.replace(":", "_")), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
         except OSError:
             return
+        try:
+            agent, block = started_clean(window_id) or (None, None)
+        except Exception:
+            agent, block = None, None
+        # Claude Code shows the list itself before the first message, so a pane would open only to close again.
+        # When Claude Code does not report that in time, for example while it asks for a login, the pane opens.
+        until = time.time() + (8 if agent == "claude" else 0)
+        while time.time() < until and not stop.is_set():
+            if os.path.exists(shows_list(block)):
+                return
+            time.sleep(0.1)
         for _ in range(10):
             try:
-                if dock({window_id}) is not None:
+                if dock({window_id}, above=agent == "codex") is not None:
                     return
             except Exception:
                 pass
@@ -2264,6 +2337,15 @@ def cmd_ui(args):
         view = rex_json("session", "inspect", session_id, "--json", check=False)
         tabs[session_id] = {"shown": view.get("active_window_id"), "before": None, "since": 0,
                             "open": {w.get("window_id") for w in view.get("windows") or []}}
+        moved = threading.Event()
+
+        def tidy():
+            while session_id in listeners:
+                moved.wait()
+                moved.clear()
+                close_lone_lists(session_id)
+
+        threading.Thread(target=tidy, daemon=True).start()
         for line in proc.stdout:
             if '"client_connected"' in line or '"client_disconnected"' in line or '"client_connection_changed"' in line:
                 continue
@@ -2280,8 +2362,9 @@ def cmd_ui(args):
                         threading.Thread(target=after_close, args=(session_id, False), daemon=True).start()
                     dirty.set()
                     break
-            if not DEMO and '"block_closed"' in line:
-                threading.Thread(target=close_lone_lists, args=(session_id,), daemon=True).start()
+            # The Rex app can undo a close. So it first takes the pane out of its tab, and block_closed comes much later.
+            if not DEMO and ('"session_view_changed"' in line or '"block_closed"' in line):
+                moved.set()
             if not DEMO and "window_c" in line:
                 kind, window_id = tab_event(line)
                 if kind == "window_created":
@@ -2302,6 +2385,7 @@ def cmd_ui(args):
             dirty.set()
         listeners.pop(session_id, None)
         tabs.pop(session_id, None)
+        moved.set()
 
     def hear(session_id):
         with lock:
@@ -2772,6 +2856,30 @@ def cmd_ui(args):
         sys.stdout.write("".join(out))
         sys.stdout.flush()
 
+    def side_button(cols):
+        """Before the first message of a Codex session the list can stand above it or at its side. A narrow tab has no side."""
+        if not state["codex"] or (not state["aside"] and narrow([0, 0, 1, 1], (cols, 0))):
+            return ""
+        return "[↑ above]" if state["aside"] else "[→ side]"
+
+    def change_side():
+        block, aside = state["codex"], not state["aside"]
+        if not side_button(shutil.get_terminal_size((80, 24))[0]):
+            return
+        state["aside"] = aside
+
+        def run():
+            try:
+                move_aside(block, aside, len(state["rows"]))
+            except (RexError, OSError) as e:
+                with lock:
+                    state["aside"], state["note"] = not aside, str(e)
+            dirty.set()
+            redraw.set()
+
+        threading.Thread(target=run, daemon=True).start()
+        redraw.set()
+
     def draw():
         cols, height = shutil.get_terminal_size((80, 24))
         past = state["past"]
@@ -2816,6 +2924,10 @@ def cmd_ui(args):
             waits = sum(1 for r in rows if to_ship(r))
             head = " · %d open%s" % (len(rows), " · %d to ship" % waits if waits else "")
             lines = [("\033[1m Agents\033[0m\033[2m%s\033[0m" % head, [])]
+            side = side_button(cols)
+            if side and cols > 8 + len(head) + len(side):
+                x = cols - len(side)
+                lines = [("\033[1m Agents\033[0m\033[2m%s%s%s\033[0m" % (head, " " * (x - 8 - len(head)), side), [(x, cols - 1, SIDE)])]
             if not loaded:
                 lines.append(("\033[2m loading…\033[0m", []))
             group, mixed, wide = None, len({r["agent"] for r in rows}) > 1, 1 if waits else 0
@@ -2915,7 +3027,8 @@ def cmd_ui(args):
         for n, line in enumerate(usage_lines):
             out.append("\033[%d;1H %s\033[K" % (last - len(usage_lines) + n, line))
         if problem or not compact:
-            footer = problem or (entering(opening) if opening else note or ("s close" if shortcuts else FOOTER))
+            words = FOOTER if len(FOOTER) + 2 <= cols else NARROW_FOOTER
+            footer = problem or (entering(opening) if opening else note or ("s close" if shortcuts else words))
             out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (last, "31" if problem else "2", clip(footer, max(10, cols - 2))))
         button = None
         if tag:
@@ -2926,9 +3039,13 @@ def cmd_ui(args):
             button = (height, 2, len(text) + 3)
         with lock:
             plain = not (problem or note or shortcuts)
-            split = FOOTER.index("l ") + 1 if plain else cols + 1
             state["button"] = button
-            state["feet"] = [] if compact or opening else [(last, 1, split, "help"), (last, split + 1, cols, "past")]
+            spots = [(last, 1, cols, "help")]
+            if plain:
+                words = FOOTER if len(FOOTER) + 2 <= cols else NARROW_FOOTER
+                spots = [(last, words.index(text) + 2, words.index(text) + 1 + len(text), name)
+                         for text, name in (("l sessions", "past"), ("s shortcuts", "help"))]
+            state["feet"] = [] if compact or opening else spots
             state["hit"], state["taps"] = hit, taps
         sys.stdout.write("".join(out))
         sys.stdout.flush()
@@ -3139,7 +3256,7 @@ def cmd_ui(args):
                 return None, None
             key = next((k for x0, x1, k in state["hit"].get(y, []) if x0 <= x <= x1), None)
             if key:
-                return "go", key
+                return ("side", None) if key == SIDE else ("go", key)
             if y in state["taps"][0]:
                 return next((name for x0, x1, name in state["taps"][1] if x0 <= x <= x1), None), None
             if button and y == button[0] and button[1] <= x <= button[2]:
@@ -3253,6 +3370,8 @@ def cmd_ui(args):
                         switch()
                     elif does == "update":
                         update()
+                    elif does == "side":
+                        change_side()
                     elif does == "go":
                         go(key)
             elif token in (INPUT_KEY, "/", "o") and not state["pasting"]:
@@ -3303,6 +3422,8 @@ def cmd_ui(args):
                 dirty.set()
             elif token == "u":
                 update()
+            elif token == "p":
+                change_side()
             elif token == "g":
                 view = (project_view() + 1) % 3
                 try:
@@ -3394,6 +3515,7 @@ def cmd_ui(args):
 
 
 SHORTCUTS = (
+    ("⌘R", "go to the list, and back to your pane"),
     ("↑ ↓", "select an agent"),
     ("Enter", "go to the selected agent"),
     ("1-9", "go to the agent with that number"),
@@ -3403,11 +3525,15 @@ SHORTCUTS = (
     ("l", "closed sessions: continue one, or open a copy"),
     ("i", "make the selected agent idle"),
     ("g", "show or hide project names"),
+    ("p", "above a new Codex session: move this list to the side"),
     ("r", "refresh"),
     ("u", "update rex-agent"),
     ("q", "quit"),
 )
-FOOTER = "s shortcuts · l sessions"
+SIDE = "side"
+FOOTER = "⌘R focus · l sessions · s shortcuts"
+# A narrow pane, such as one on a phone, has no Cmd key and room for the start of the line only.
+NARROW_FOOTER = "s shortcuts · l sessions"
 BUTTONS = (("n", "New agent", "New", "new"), ("o", "Orchestrate", "Orchestrate", "ask"))
 PAST_BUTTONS = (("Enter", "Continue", "Continue", "continue"), ("Tab", "Open a copy", "Copy", "copy"))
 INPUT_MARKS = {"working": ("36", "● working"), "needs you": ("1;33", "▲ needs you"), "error": ("1;31", "✖ failed"), "done": ("32", "✔ answered")}
@@ -3603,7 +3729,8 @@ def fill(new=()):
         for item in line[:free]:
             try:
                 item["block"] = launch(item, rows)
-                started.append({"block": item["block"], "at": time.time()})
+                clean = not any(item.get(key) for key in ("prompt", "resume", "beside", "images"))
+                started.append({"block": item["block"], "at": time.time(), "clean": clean and (item.get("agent") or "claude")})
                 begun.append(item)
             except (RexError, OSError) as e:
                 failed.append((item, str(e)))
@@ -4888,6 +5015,7 @@ def main():
     ui.set_defaults(func=cmd_ui)
     put = sub.add_parser("dock", help="put the compact sessions list in every tab")
     put.add_argument("--tab", metavar="BLOCK", help="only in the tab that holds this pane")
+    put.add_argument("--ending", action="store_true", help=argparse.SUPPRESS)
     put.set_defaults(func=cmd_dock)
     take = sub.add_parser("undock", help="close the sessions list in every tab")
     take.add_argument("--tab", metavar="BLOCK", help="only in the tab that holds this pane, and only when no other agent is in that tab")

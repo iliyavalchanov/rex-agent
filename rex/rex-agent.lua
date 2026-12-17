@@ -109,6 +109,50 @@ rex.action{
   end,
 }
 
+local back = {}
+
+-- The list of this tab takes the keys, and the same key goes back to the pane that had them.
+rex.action{
+  name     = "rex_agent_focus",
+  title    = "Rex Agent: Focus List",
+  category = "Rex Agent",
+  keywords = "claude codex sessions agents list pane focus back",
+  run      = function(ctx)
+    local function locate()
+      local view, err = rex.call("session.view", { session_id = ctx.session_id })
+      if view == nil then error(err, 0) end
+      for _, w in ipairs(view.windows or {}) do
+        local list, here = nil, false
+        for _, layer in ipairs(w.layers or {}) do
+          for _, b in ipairs(layer.blocks or {}) do
+            if b.label == "rex-agent" or b.label == "Sessions" then list = b.block_id end
+            if b.block_id == ctx.block_id then here = true end
+          end
+        end
+        if here then return w.window_id, list end
+      end
+    end
+
+    local window_id, list = locate()
+    if window_id == nil then return end
+    local target = list
+    if list ~= nil and list == ctx.block_id then
+      target = back[window_id]
+    elseif list == nil then
+      local r, err = rex.exec({ agent, "dock", "--tab", ctx.block_id }, { timeout = 30 })
+      if r == nil or not r.ok then
+        error("rex-agent dock failed: " .. (err or (r and r.stderr) or "unknown"), 0)
+      end
+      window_id, list = locate()
+      target = list
+    end
+    if target == nil then return end
+    if target == list then back[window_id] = ctx.block_id end
+    local _, err = rex.call("session.focus_block", { session_id = ctx.session_id, block_id = target })
+    if err ~= nil then error(err, 0) end
+  end,
+}
+
 local key = rawget(_G, "REX_AGENT_KEY")
 if key == nil then key = rawget(_G, "CLAUDE_SESSIONS_KEY") end
 if key == nil then key = "cmd+j" end
@@ -122,3 +166,7 @@ if input_key then rex.bind(input_key, "rex_agent_ask") end
 local new_key = rawget(_G, "REX_AGENT_NEW_KEY")
 if new_key == nil and key ~= "cmd+shift+a" and input_key ~= "cmd+shift+a" then new_key = "cmd+shift+a" end
 if new_key then rex.bind(new_key, "rex_agent_new") end
+
+local focus_key = rawget(_G, "REX_AGENT_FOCUS_KEY")
+if focus_key == nil and "cmd+r" ~= key and "cmd+r" ~= input_key and "cmd+r" ~= new_key then focus_key = "cmd+r" end
+if focus_key then rex.bind(focus_key, "rex_agent_focus") end
