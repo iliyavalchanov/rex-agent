@@ -613,6 +613,14 @@ class Tab(World):
         self.assertEqual(out.stdout.strip(), "None 1 0", out.stderr)
         self.assertEqual(len(self.lists("w1")), 1)
 
+    def test_dock_adds_no_list_to_a_tab_that_closes_with_its_agent(self):
+        self.world(1)
+        self.assertIn("this tab closes now", self.run_agent("dock", "--tab", "b1", "--ending"))
+        world = self.get()
+        world["panes"][-1]["child"] = 7
+        self.put(world)
+        self.assertIn("Added the sessions list to this tab.", self.run_agent("dock", "--tab", "b1", "--ending"))
+
     def test_undock_closes_the_list_of_one_tab(self):
         self.world(2)
         self.run_agent("dock")
@@ -811,12 +819,12 @@ mv "$HOME/next" %s
         time.sleep(1)
         self.assertFalse(os.path.exists(os.path.join(self.home, "curl.calls")))
 
-    def test_a_tab_that_holds_only_the_list_closes_with_its_last_pane(self):
+    def left_after(self, event):
         self.world(2)
         world = self.get()
         world["panes"].append(dict(world["panes"][0], block="b8", window="w1"))
         world["panes"].append(dict(world["panes"][0], block="b9", window="w9"))
-        world["events"] = [{"type": "block_closed", "payload": {"block_id": "b7", "reason": "request"}}]
+        world["events"] = [event]
         self.put(world)
         self.wait_for(self.open(), "topic 1.")
         for _ in range(50):
@@ -824,6 +832,15 @@ mv "$HOME/next" %s
             if "b9" not in left:
                 break
             time.sleep(0.1)
+        return left
+
+    def test_a_tab_that_holds_only_the_list_closes_with_its_last_pane(self):
+        left = self.left_after({"type": "block_closed", "payload": {"block_id": "b7", "reason": "request"}})
+        self.assertNotIn("b9", left)
+        self.assertIn("b8", left)
+
+    def test_a_tab_closes_when_the_app_takes_its_last_pane_out(self):
+        left = self.left_after({"type": "session_view_changed", "payload": {"revision": 8}})
         self.assertNotIn("b9", left)
         self.assertIn("b8", left)
 

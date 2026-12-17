@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.32.0"
+VERSION = "1.32.1"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -1778,7 +1778,7 @@ end
 
 
 CLOSE_LONE_LISTS = """
-local s, label, old = "%s", "%s", "%s"
+local s, label, old, input = "%s", "%s", "%s", "%s"
 local view = rex.call("session.view", { session_id = s })
 if view == nil then return end
 for _, w in ipairs(view.windows or {}) do
@@ -1789,7 +1789,7 @@ for _, w in ipairs(view.windows or {}) do
       list = b.label == label or b.label == old
     end
   end
-  if count == 1 and list then
+  if count == 1 and list and w.label ~= input then
     rex.call("session.close_window", { session_id = s, window_id = w.window_id })
   end
 end
@@ -1797,8 +1797,9 @@ end
 
 
 def close_lone_lists(session_id):
-    """Close each tab that holds only the list. A list also closes itself, but only after the next refresh."""
-    rex("do", "-s", session_id, "-e", CLOSE_LONE_LISTS % ((session_id,) + BAR_LABELS), check=False)
+    """Close each tab that holds only the list. A list also closes itself, but only after the next refresh.
+    The tab of the orchestrator starts with a short-lived pane that has the label of a list, so it stays."""
+    rex("do", "-s", session_id, "-e", CLOSE_LONE_LISTS % ((session_id,) + BAR_LABELS + (INPUT_LABEL,)), check=False)
 
 
 def enter_list(session_id):
@@ -2057,9 +2058,22 @@ def pane_of(block):
     return here
 
 
+def closes_with(pane):
+    """True when the agent is the program of its pane and no other pane is in the tab, so the tab closes when the agent ends."""
+    if any(p["window_id"] == pane["window_id"] and p["block_id"] != pane["block_id"] for p in LAST["panes"]):
+        return False
+    process = block_call(pane, "process")
+    child = (process.get("child") or {}).get("pid")
+    return child is not None and child == (process.get("foreground") or {}).get("pid")
+
+
 def cmd_dock(args):
     if args.tab:
-        made = dock({pane_of(args.tab)["window_id"]})
+        here = pane_of(args.tab)
+        if args.ending and closes_with(here):
+            print("Added no sessions list, because this tab closes now.")
+            return
+        made = dock({here["window_id"]})
         print("Added the sessions list to this tab." if made else "This tab already has the sessions list.")
         return
     made = dock()
@@ -2264,6 +2278,15 @@ def cmd_ui(args):
         view = rex_json("session", "inspect", session_id, "--json", check=False)
         tabs[session_id] = {"shown": view.get("active_window_id"), "before": None, "since": 0,
                             "open": {w.get("window_id") for w in view.get("windows") or []}}
+        moved = threading.Event()
+
+        def tidy():
+            while session_id in listeners:
+                moved.wait()
+                moved.clear()
+                close_lone_lists(session_id)
+
+        threading.Thread(target=tidy, daemon=True).start()
         for line in proc.stdout:
             if '"client_connected"' in line or '"client_disconnected"' in line or '"client_connection_changed"' in line:
                 continue
@@ -2280,8 +2303,9 @@ def cmd_ui(args):
                         threading.Thread(target=after_close, args=(session_id, False), daemon=True).start()
                     dirty.set()
                     break
-            if not DEMO and '"block_closed"' in line:
-                threading.Thread(target=close_lone_lists, args=(session_id,), daemon=True).start()
+            # The Rex app can undo a close. So it first takes the pane out of its tab, and block_closed comes much later.
+            if not DEMO and ('"session_view_changed"' in line or '"block_closed"' in line):
+                moved.set()
             if not DEMO and "window_c" in line:
                 kind, window_id = tab_event(line)
                 if kind == "window_created":
@@ -2302,6 +2326,7 @@ def cmd_ui(args):
             dirty.set()
         listeners.pop(session_id, None)
         tabs.pop(session_id, None)
+        moved.set()
 
     def hear(session_id):
         with lock:
@@ -4888,6 +4913,7 @@ def main():
     ui.set_defaults(func=cmd_ui)
     put = sub.add_parser("dock", help="put the compact sessions list in every tab")
     put.add_argument("--tab", metavar="BLOCK", help="only in the tab that holds this pane")
+    put.add_argument("--ending", action="store_true", help=argparse.SUPPRESS)
     put.set_defaults(func=cmd_dock)
     take = sub.add_parser("undock", help="close the sessions list in every tab")
     take.add_argument("--tab", metavar="BLOCK", help="only in the tab that holds this pane, and only when no other agent is in that tab")

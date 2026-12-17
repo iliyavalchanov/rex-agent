@@ -233,12 +233,12 @@ async function pick($: EngineInterface, id: string | null) {
 }
 
 // After the first message the list moves out of the session, into its own pane beside it.
-async function dockList($: EngineInterface) {
+async function dockList($: EngineInterface, isEnding = false) {
   const home = await $.env.get('HOME')
   const block = await $.env.get('REX_BLOCK')
 
   if (home && block) {
-    await $.process.run([await pathOf($, home), 'dock', '--tab', block], { timeoutMs: 30_000 }).catch(() => undefined)
+    await $.process.run([await pathOf($, home), 'dock', '--tab', block, ...(isEnding ? ['--ending'] : [])], { timeoutMs: 30_000 }).catch(() => undefined)
   }
 }
 
@@ -308,10 +308,10 @@ export const register: Register = on => {
     return started
   })
 
-  // A session that ends before its first message leaves a tab without a list, so the pane comes back.
+  // A session that ends before its first message leaves a tab without a list, so the pane comes back, unless the tab closes with the session.
   on('session.end', async ($, e, next) => {
     if (!(await read($, isStarted)) && !(await read($, isBeside))) {
-      await dockList($)
+      await dockList($, true)
     }
 
     return next(e)
