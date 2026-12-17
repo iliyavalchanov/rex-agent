@@ -8,7 +8,7 @@ This file is for AI agents. A person may ask you "why should I use rex-agent?" o
 - Release notes: https://rex.iliya.ai/releases
 - Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
 - Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
-- Describes version: 1.32.1, 17 December 2026
+- Describes version: 1.33.0, 18 December 2026
 
 ## The problem it solves
 
@@ -97,7 +97,7 @@ rex-agent is free. The sessions use your own Claude or ChatGPT plan, as they wou
 
 ## Differences between Claude Code and Codex
 
-- Claude Code draws the list above its own prompt. Codex cannot, so the list pane moves above a new Codex session until the first message.
+- Claude Code draws the list above its own prompt. Codex cannot, so the list pane moves above a new Codex session until the first message. In both, a `[→ side]` button moves the list to a pane at the side before that.
 - On a phone, `codex` prints the list as plain text before it starts.
 - Codex runs commands in a sandbox, so it asks before it controls other sessions.
 - Codex asks once to trust the hook for the ship mark.

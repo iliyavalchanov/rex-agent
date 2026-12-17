@@ -11,6 +11,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
 import unittest
@@ -320,6 +321,9 @@ class AboveCodex(unittest.TestCase):
         sys.dont_write_bytecode = True
         loader.exec_module(self.agent)
         self.agent.ROW_OFF = "/no/such/file"
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.agent.STATE_DIR, self.agent.ASIDE = folder.name, os.path.join(folder.name, "aside.json")
         self.moves = []
         self.agent.rex = lambda *args, **more: self.moves.append(json.loads(args[-1]))
         self.agent.window_cells = lambda sessions: {"s1": (200, 60)}
@@ -349,6 +353,23 @@ class AboveCodex(unittest.TestCase):
         self.assertEqual((lifted, self.moves), ({"b1": "w1"}, []))
         self.agent.lift_lists([self.row(state="working", topic="Fix it")], lifted)
         self.assertEqual([(m["direction"], m["side"]) for m in self.moves], [("horizontal", "after")])
+
+    def test_the_button_moves_the_list_to_the_side_and_it_stays_there(self):
+        above = [self.pane("b1", "shell", [0, 0.4, 1, 0.6]), self.pane("bar", "rex-agent", [0, 0, 1, 0.4])]
+        beside = self.agent.LAST["panes"]
+        self.agent.panes = lambda: None
+        self.agent.LAST["panes"], lifted = above, {"b1": "w1"}
+        self.agent.move_aside("b1", True)
+        self.agent.LAST["panes"] = beside
+        for _ in range(2):
+            self.agent.lift_lists([self.row()], lifted)
+        self.assertEqual(lifted, {})
+        self.assertEqual([(m["direction"], m["side"]) for m in self.moves], [("horizontal", "after")])
+        self.agent.move_aside("b1", False)
+        self.agent.LAST["panes"] = above
+        self.agent.lift_lists([self.row()], lifted)
+        self.assertEqual(lifted, {"b1": "w1"})
+        self.assertEqual([(m["direction"], m["side"]) for m in self.moves[1:]], [("vertical", "before")])
 
     def test_the_height_comes_from_the_tab_itself(self):
         asked = []

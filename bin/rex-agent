@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.32.1"
+VERSION = "1.33.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -54,6 +54,7 @@ ALERT_DIR = os.path.join(STATE_DIR, "alerts")
 QUEUE = os.path.join(STATE_DIR, "queue.json")
 STARTED = os.path.join(STATE_DIR, "started.json")
 NAMES = os.path.join(STATE_DIR, "names.json")
+ASIDE = os.path.join(STATE_DIR, "aside.json")
 START_LOCK = os.path.join(STATE_DIR, "start.lock")
 DOCK_LOCK = os.path.join(STATE_DIR, "dock.lock")
 BRIEFS = os.path.join(STATE_DIR, "briefs")
@@ -2022,6 +2023,26 @@ def put_list(bar, count, above=None):
         json.dumps(dict(split, block_id=bar["block_id"], anchor_block_id=anchor["block_id"])))
 
 
+def is_above(bar, block):
+    """True when the list stands above this pane, and not at its side."""
+    rect = next((p.get("rect") for p in LAST["panes"] if p["block_id"] == block), None)
+    return bool(rect and bar.get("rect") and bar["rect"][0] == rect[0] and bar["rect"][1] < rect[1])
+
+
+def move_aside(block, aside, count=0):
+    """The button of the list above a new Codex session: the list goes to the side, or back above the session."""
+    panes()
+    here = next((p for p in LAST["panes"] if p["block_id"] == block), None)
+    bar = next((p for p in LAST["panes"] if here and p["window_id"] == here["window_id"] and p["pane_label"] in BAR_LABELS), None)
+    if not bar:
+        return
+    # The leading list reads this, so that it does not move the list back.
+    kept = [b for b in load(ASIDE, []) if b != block]
+    save(ASIDE, (kept + [block] if aside else kept)[-50:])
+    if is_above(bar, block) == aside:
+        put_list(bar, count, None if aside else block)
+
+
 def lift_lists(rows, lifted, least=1.5):
     """Codex cannot draw the list itself. So before the first message the list stands above Codex, and then it moves back.
     Returns True when a session is too new to tell, because one with a prompt of its own rests for a moment too."""
@@ -2033,23 +2054,22 @@ def lift_lists(rows, lifted, least=1.5):
             there.setdefault(r["rex"]["window_id"], []).append(r)
     new = {here[0]["rex"]["block_id"]: here[0] for here in there.values() if len(here) == 1 and fresh(here[0])}
     waits = {r["rex"]["block_id"] for r in rows if r["rex"] and fresh(r)}
+    aside = set(load(ASIDE, []))
     off = os.path.exists(ROW_OFF)
-    for block in [b for b in lifted if b not in waits or off]:
+    for block in [b for b in lifted if b not in waits or off or b in aside]:
         bar = bars.get(lifted.pop(block))
-        if bar:
+        if bar and (block not in aside or is_above(bar, block)):
             put_list(bar, len(rows))
     for block, r in new.items():
         bar = bars.get(r["rex"]["window_id"])
-        if off or block in lifted or not bar:
+        if off or block in lifted or block in aside or not bar:
             continue
         if now - (r["since"] or 0) < least:
             again = True
             continue
         lifted[block] = bar["window_id"]
         # The list of a session that rex-agent opened stands there from the start.
-        pane = next((p for p in LAST["panes"] if p["block_id"] == block), None)
-        is_above = pane and pane.get("rect") and bar.get("rect") and bar["rect"][0] == pane["rect"][0] and bar["rect"][1] < pane["rect"][1]
-        if not is_above:
+        if not is_above(bar, block):
             put_list(bar, len(rows), block)
     return again
 
@@ -2147,7 +2167,7 @@ def cmd_ui(args):
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
              "help": False, "feet": [], "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
-             "button": None, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "shape": "default"}
+             "button": None, "codex": None, "aside": False, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "shape": "default"}
     listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
     agents = [a for a in AGENTS if installed(a)]
     server, ended, hosted = "server", set(), set()
@@ -2225,6 +2245,9 @@ def cmd_ui(args):
         elif current not in here:
             current = here[0] if here else None
         state["beside"] = tab["input"]
+        alone = [r for r in rows if r["rex"] and r["rex"]["window_id"] == tab["window_id"]]
+        state["codex"] = here[0] if docked and len(alone) == 1 and fresh(alone[0]) and not os.path.exists(ROW_OFF) else None
+        state["aside"] = state["codex"] in load(ASIDE, [])
         place = (tab["active"], current)
         state["window"], state["current"] = tab["window_id"], current
         if place != state["place"]:
@@ -2833,6 +2856,30 @@ def cmd_ui(args):
         sys.stdout.write("".join(out))
         sys.stdout.flush()
 
+    def side_button(cols):
+        """Before the first message of a Codex session the list can stand above it or at its side. A narrow tab has no side."""
+        if not state["codex"] or (not state["aside"] and narrow([0, 0, 1, 1], (cols, 0))):
+            return ""
+        return "[↑ above]" if state["aside"] else "[→ side]"
+
+    def change_side():
+        block, aside = state["codex"], not state["aside"]
+        if not side_button(shutil.get_terminal_size((80, 24))[0]):
+            return
+        state["aside"] = aside
+
+        def run():
+            try:
+                move_aside(block, aside, len(state["rows"]))
+            except (RexError, OSError) as e:
+                with lock:
+                    state["aside"], state["note"] = not aside, str(e)
+            dirty.set()
+            redraw.set()
+
+        threading.Thread(target=run, daemon=True).start()
+        redraw.set()
+
     def draw():
         cols, height = shutil.get_terminal_size((80, 24))
         past = state["past"]
@@ -2877,6 +2924,10 @@ def cmd_ui(args):
             waits = sum(1 for r in rows if to_ship(r))
             head = " · %d open%s" % (len(rows), " · %d to ship" % waits if waits else "")
             lines = [("\033[1m Agents\033[0m\033[2m%s\033[0m" % head, [])]
+            side = side_button(cols)
+            if side and cols > 8 + len(head) + len(side):
+                x = cols - len(side)
+                lines = [("\033[1m Agents\033[0m\033[2m%s%s%s\033[0m" % (head, " " * (x - 8 - len(head)), side), [(x, cols - 1, SIDE)])]
             if not loaded:
                 lines.append(("\033[2m loading…\033[0m", []))
             group, mixed, wide = None, len({r["agent"] for r in rows}) > 1, 1 if waits else 0
@@ -3200,7 +3251,7 @@ def cmd_ui(args):
                 return None, None
             key = next((k for x0, x1, k in state["hit"].get(y, []) if x0 <= x <= x1), None)
             if key:
-                return "go", key
+                return ("side", None) if key == SIDE else ("go", key)
             if y in state["taps"][0]:
                 return next((name for x0, x1, name in state["taps"][1] if x0 <= x <= x1), None), None
             if button and y == button[0] and button[1] <= x <= button[2]:
@@ -3314,6 +3365,8 @@ def cmd_ui(args):
                         switch()
                     elif does == "update":
                         update()
+                    elif does == "side":
+                        change_side()
                     elif does == "go":
                         go(key)
             elif token in (INPUT_KEY, "/", "o") and not state["pasting"]:
@@ -3364,6 +3417,8 @@ def cmd_ui(args):
                 dirty.set()
             elif token == "u":
                 update()
+            elif token == "p":
+                change_side()
             elif token == "g":
                 view = (project_view() + 1) % 3
                 try:
@@ -3464,10 +3519,12 @@ SHORTCUTS = (
     ("l", "closed sessions: continue one, or open a copy"),
     ("i", "make the selected agent idle"),
     ("g", "show or hide project names"),
+    ("p", "above a new Codex session: move this list to the side"),
     ("r", "refresh"),
     ("u", "update rex-agent"),
     ("q", "quit"),
 )
+SIDE = "side"
 FOOTER = "s shortcuts · l sessions"
 BUTTONS = (("n", "New agent", "New", "new"), ("o", "Orchestrate", "Orchestrate", "ask"))
 PAST_BUTTONS = (("Enter", "Continue", "Continue", "continue"), ("Tab", "Open a copy", "Copy", "copy"))

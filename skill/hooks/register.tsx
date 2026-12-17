@@ -21,10 +21,15 @@ type Row = {
   rex: { block_id: string } | null
 }
 
+type Pane = { block_id: string; window_id: string; pane_label: string }
+
 const board = atom({ plugin: 'rex-agent', key: 'board' } as const, null)
 const isStarted = atom({ plugin: 'rex-agent', key: 'isStarted' } as const, false)
 const picked = atom({ plugin: 'rex-agent', key: 'picked' } as const, null)
 const isBeside = atom({ plugin: 'rex-agent', key: 'isBeside' } as const, false)
+
+// The user moved the list to a pane at the side, so here it is one line.
+const isAside = atom({ plugin: 'rex-agent', key: 'isAside' } as const, false)
 
 const EVERY_MS = 2000
 const STALE_MS = 30_000
@@ -54,6 +59,9 @@ let drawn = ''
 let timer: Timer | null = null
 let band = ''
 let isInput = false
+// If this tab has a list pane, as the lists last said, and if the pane at the side was there since it opened.
+let hasPane: boolean | undefined
+let wasAside = false
 let isBusy = false
 
 const clip = (text: string, width: number) => (text.length > width ? `${text.slice(0, Math.max(1, width - 1))}…` : text)
@@ -129,7 +137,12 @@ async function rowsNow($: EngineInterface, dir: string, home: string, now: numbe
 
     seen = newest.mtimeMs
 
-    return (JSON.parse(await $.fs.read(`${dir}/${newest.name}`)) as { rows?: Row[] }).rows
+    const found = JSON.parse(await $.fs.read(`${dir}/${newest.name}`)) as { rows?: Row[]; panes?: Pane[] }
+    const block = await $.env.get('REX_BLOCK')
+    const tab = found.panes?.find(p => p.block_id === block)?.window_id
+    hasPane = tab ? found.panes?.some(p => p.window_id === tab && p.pane_label === 'rex-agent') : undefined
+
+    return found.rows
   }
 
   if (now - asked < ASK_MS) {
@@ -144,6 +157,18 @@ async function rowsNow($: EngineInterface, dir: string, home: string, now: numbe
 
 let last: Row[] = []
 
+// When the user closes the pane at the side, the list comes back here.
+async function followPane($: EngineInterface) {
+  if (!(await read($, isAside))) {
+    wasAside = false
+  } else if (hasPane) {
+    wasAside = true
+  } else if (wasAside && hasPane === false) {
+    wasAside = false
+    await update($, isAside, () => false)
+  }
+}
+
 async function refresh($: EngineInterface) {
   const home = await $.env.get('HOME')
 
@@ -154,6 +179,7 @@ async function refresh($: EngineInterface) {
   const dir = `${home}/.cache/rex-agent`
   const now = await $.clock.now()
   last = (await rowsNow($, dir, home, now).catch(() => undefined)) ?? last
+  await followPane($)
   const chosen = await $.fs.read(`${dir}/project-view`).catch(() => '')
   const view = chosen.trim() === 'off' ? 0 : chosen.trim() === 'all' ? 2 : 1
   const next = toBoard(last, await $.env.get('REX_BLOCK'), view)
@@ -211,7 +237,7 @@ async function nextView($: EngineInterface, view: number) {
 async function walkable($: EngineInterface): Promise<Agent[]> {
   const now = await read($, board)
 
-  if (now === null || (await read($, isStarted)) || (await read($, isBeside)) || (await $.prompt.read()).text !== '') {
+  if (now === null || (await read($, isStarted)) || (await read($, isBeside)) || (await read($, isAside)) || (await $.prompt.read()).text !== '') {
     return []
   }
 
@@ -242,6 +268,48 @@ async function dockList($: EngineInterface, isEnding = false) {
   }
 }
 
+// The button beside the [-] of Claude Code: the list goes to a pane at the side, and one line stays here.
+async function openAside($: EngineInterface) {
+  const home = await $.env.get('HOME')
+  const block = await $.env.get('REX_BLOCK')
+
+  if (!home || !block || (await read($, isAside))) {
+    return
+  }
+
+  wasAside = false
+  await update($, isAside, () => true)
+  const { exitCode, stderr } = await $.process
+    .run([await pathOf($, home), 'dock', '--tab', block], { timeoutMs: 30_000 })
+    .catch(() => ({ exitCode: 1, stderr: '' }))
+
+  if (exitCode !== 0) {
+    await update($, isAside, () => false)
+    $.ui.toast(clip(stderr.trim() || 'Could not open the list at the side.', 120))
+  }
+}
+
+async function closeAside($: EngineInterface) {
+  const home = await $.env.get('HOME')
+  const block = await $.env.get('REX_BLOCK')
+
+  if (!home || !block) {
+    return
+  }
+
+  const { exitCode, stdout, stderr } = await $.process
+    .run([await pathOf($, home), 'undock', '--tab', block], { timeoutMs: 30_000 })
+    .catch(() => ({ exitCode: 1, stdout: '', stderr: '' }))
+
+  if (exitCode !== 0 || stdout.startsWith('Kept')) {
+    $.ui.toast(clip((stderr || stdout).trim() || 'Could not close the list at the side.', 120))
+
+    return
+  }
+
+  await update($, isAside, () => false)
+}
+
 // Esc at the empty prompt of the orchestrator hides it. It keeps running, and the list shows its state.
 async function leaveInput($: EngineInterface) {
   const home = await $.env.get('HOME')
@@ -258,7 +326,7 @@ async function clearTab($: EngineInterface) {
   const home = await $.env.get('HOME')
   const block = await $.env.get('REX_BLOCK')
 
-  if (!home || !block || (await read($, isStarted)) || (await read($, isBeside))) {
+  if (!home || !block || (await read($, isStarted)) || (await read($, isBeside)) || (await read($, isAside))) {
     return
   }
 
@@ -298,6 +366,7 @@ export const register: Register = on => {
 
     await update($, isStarted, () => false)
     await update($, isBeside, () => false)
+    await update($, isAside, () => false)
     await refresh($)
     timer = $.clock.every(EVERY_MS, () => void refresh($))
 
@@ -310,7 +379,7 @@ export const register: Register = on => {
 
   // A session that ends before its first message leaves a tab without a list, so the pane comes back, unless the tab closes with the session.
   on('session.end', async ($, e, next) => {
-    if (!(await read($, isStarted)) && !(await read($, isBeside))) {
+    if (!(await read($, isStarted)) && !(await read($, isBeside)) && !(await read($, isAside))) {
       await dockList($, true)
     }
 
@@ -417,6 +486,17 @@ export const register: Register = on => {
     return {}
   })
 
+  on('ui.key', { component: 'Prompt', key: 'p' }, async ($, e, next) => {
+    if (!(await pickedAgent($))) {
+      return next(e)
+    }
+
+    await pick($, null)
+    void openAside($)
+
+    return {}
+  })
+
   // Text in the prompt leaves the list.
   on('prompt.edit', async ($, e, next) => {
     if ((await read($, picked)) !== null) {
@@ -446,13 +526,25 @@ export const register: Register = on => {
     const groups = new Set(now.agents.map(a => a.state)).size
     const isTight = e.props.scroll.bodyRows < TIGHT && now.agents.length + groups + 1 > e.props.maxRows
     const count = ` · ${now.agents.length} open${ships ? ` · ${ships} to ship` : ''}`
-    const keys = id === null ? ' · ↓ to choose' : ' · ↑↓ · enter go · i idle · g projects · esc'
+    const keys = id === null ? ' · ↓ to choose' : ' · ↑↓ · enter go · i idle · g projects · p side · esc'
+    const isMoved = await read($, isAside)
     const rows = [
-      <Text wrap="truncate-end">
-        <Text bold>Agents</Text>
-        <Text dimColor>{`${count}${keys}`}</Text>
-      </Text>,
+      <Box justifyContent="space-between" width={columns}>
+        <Text wrap="truncate-end">
+          <Text bold>Agents</Text>
+          <Text dimColor>{`${count}${isMoved ? ' · in the pane at the side' : keys}`}</Text>
+        </Text>
+        <Box flexShrink={0}>
+          <Button key="side" plain onPress={() => (isMoved ? closeAside($) : openAside($))}>
+            <Text dimColor>{isMoved ? ' [← here]' : ' [→ side]'}</Text>
+          </Button>
+        </Box>
+      </Box>,
     ]
+
+    if (isMoved) {
+      return <Box flexDirection="column">{rows}</Box>
+    }
 
     if (isTight && e.props.scroll.bodyRows < 4) {
       rows.pop()
