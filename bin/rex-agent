@@ -3515,7 +3515,7 @@ def cmd_ui(args):
 
 
 SHORTCUTS = (
-    ("⌘R", "go to the list, and back to your pane"),
+    ("Cmd+R", "go to the list, and back to your pane"),
     ("↑ ↓", "select an agent"),
     ("Enter", "go to the selected agent"),
     ("1-9", "go to the agent with that number"),
@@ -3531,7 +3531,7 @@ SHORTCUTS = (
     ("q", "quit"),
 )
 SIDE = "side"
-FOOTER = "⌘R focus · l sessions · s shortcuts"
+FOOTER = "Cmd+R focus · l sessions · s shortcuts"
 # A narrow pane, such as one on a phone, has no Cmd key and room for the start of the line only.
 NARROW_FOOTER = "s shortcuts · l sessions"
 BUTTONS = (("n", "New agent", "New", "new"), ("o", "Orchestrate", "Orchestrate", "ask"))
