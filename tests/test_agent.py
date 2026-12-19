@@ -1427,10 +1427,15 @@ mv "$HOME/next" %s
         self.until(lambda: len(self.claudes()) == 25, master=master)
         for agent in ("claude", "codex"):
             os.remove(os.path.join(self.home, "tools", agent))
+        # The list ignores the buttons until it has noted that the orchestrator ended, a moment after its pane closed.
         for key in (b"n", b"o"):
             self.seen = ""
-            os.write(master, key)
-            self.wait_for(master, "This needs Claude Code or Codex.")
+            deadline = time.time() + 20
+            while "This needs Claude Code or Codex." not in self.seen:
+                self.assertLess(time.time(), deadline, self.seen[-3000:])
+                os.write(master, key)
+                pressed = time.time()
+                self.until(lambda: "This needs" in self.seen or time.time() - pressed > 1, master=master)
 
     def test_on_a_phone_the_orchestrator_has_a_tab_of_its_own(self):
         self.world(1, phone=True, screen="starting")
