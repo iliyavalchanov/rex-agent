@@ -193,6 +193,8 @@ if [ "${REX_AGENT_LIMITS:-${REX_CLAUDE_SESSIONS_LIMITS:-1}}" = "0" ]; then "$TAR
 
 if [ "${REX_AGENT_SOUND:-1}" = "0" ]; then "$TARGET" sound --off >/dev/null; fi
 
+if [ "${REX_AGENT_SPARE:-1}" = "0" ]; then "$TARGET" spare --off >/dev/null; fi
+
 HOOK=""
 if ! off hook "${REX_AGENT_HOOK:-${REX_CLAUDE_SESSIONS_HOOK:-}}"; then
   if HOOK="$("$TARGET" hook --install 2>&1)"; then

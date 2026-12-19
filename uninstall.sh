@@ -21,6 +21,7 @@ for command in "$TARGET" "$ALIAS"; do
   if ours "$command"; then
     "$command" hook --remove >/dev/null 2>&1 || true
     "$command" undock 2>/dev/null || true
+    "$command" spare --off >/dev/null 2>&1 || true
     break
   fi
 done
