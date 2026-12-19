@@ -1726,5 +1726,133 @@ mv "$HOME/next" %s
         self.assertEqual(len(self.claudes()), 25)
 
 
+class Reminders(World):
+    open, wait_for, until = List.open, List.wait_for, List.until
+
+    @classmethod
+    def setUpClass(cls):
+        loader = importlib.machinery.SourceFileLoader("rex_agent_reminders", AGENT)
+        cls.agent = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(cls.agent)
+
+    def rows(self, **env):
+        return json.loads(self.run_agent("--json", **env))["sessions"]
+
+    def items(self):
+        with open(self.cache("reminders.json")) as f:
+            return json.load(f)
+
+    def due(self, name, note="look again", **more):
+        """A reminder that came due a minute ago."""
+        os.makedirs(self.cache(""), exist_ok=True)
+        with open(self.cache("reminders.json"), "w") as f:
+            json.dump([dict({"id": "r1", "session_id": None, "name": name, "topic": "", "agent": "claude", "cwd": self.home,
+                             "at": int(time.time()) - 60, "note": note, "status": "set", "made": 0}, **more)], f)
+
+    def test_times(self):
+        from datetime import datetime
+        now = datetime(2026, 12, 19, 22, 30).timestamp()
+        shown = {text: datetime.fromtimestamp(self.agent.parse_when(text, now)).strftime("%a %d %H:%M")
+                 for text in ("2d", "30m", "tomorrow", "tomorrow 14:00", "monday", "mon 8:15", "next week", "21 dec",
+                              "2026-12-21", "17:30", "9am", "fri", "day after tomorrow")}
+        self.assertEqual(shown, {"2d": "Mon 21 22:30", "30m": "Sat 19 23:00", "tomorrow": "Sun 20 09:00", "tomorrow 14:00": "Sun 20 14:00",
+                                 "monday": "Mon 21 09:00", "mon 8:15": "Mon 21 08:15", "next week": "Mon 21 09:00", "21 dec": "Mon 21 09:00",
+                                 "2026-12-21": "Mon 21 09:00", "17:30": "Sun 20 17:30", "9am": "Sun 20 09:00", "fri": "Fri 25 09:00",
+                                 "day after tomorrow": "Mon 21 09:00"})
+        for text in ("", "soon", "tonight", "31 feb", "2026-13-01"):
+            self.assertIsNone(self.agent.parse_when(text, now), text)
+        self.assertEqual(self.agent.when_text(datetime(2026, 12, 21, 9).timestamp(), now), "Mon 09:00")
+
+    def test_the_user_sets_a_reminder_and_it_waits(self):
+        self.world(2)
+        out = self.run_agent("remind", "2d", "retry", "the", "password", "--session", "claude-900001")
+        self.assertIn("Reminder set: claude-900001", out)
+        row = next(r for r in self.rows() if r["name"] == "claude-900001")
+        self.assertEqual((row["state"], row["reminder"]["note"], row["reminder"]["due"]), ("idle", "retry the password", False))
+        self.assertIn("retry the password", self.run_agent("remind", "--list"))
+        self.run_agent("remind", "--cancel", "claude-900001")
+        self.assertEqual(self.items(), [])
+
+    def test_an_agent_only_proposes(self):
+        self.world(2)
+        out = self.run_agent("remind", "tomorrow", "check CI", REX_BLOCK="b1", CLAUDECODE="1")
+        self.assertIn("Proposed a reminder: claude-900001", out)
+        self.assertEqual([x["status"] for x in self.items()], ["proposed"])
+        self.assertIsNone(next(r for r in self.rows() if r["name"] == "claude-900001")["reminder"])
+        self.run_agent("remind", "soon", code=2)
+
+    def test_a_due_reminder_comes_first_and_going_there_ends_it(self):
+        self.world(2)
+        world = self.get()
+        world["panes"][2]["state"] = "blocked"
+        self.put(world)
+        self.due("claude-900001")
+        rows = self.rows()
+        self.assertEqual([(r["name"], r["state"]) for r in rows][:2], [("claude-900001", "reminder"), ("claude-900002", "needs you")])
+        self.assertIn("[reminder today", self.run_agent())
+        self.run_agent("go", "claude-900001")
+        self.assertEqual(self.items(), [])
+
+    def test_a_due_reminder_ends_when_the_user_opens_the_pane(self):
+        self.world(2, focused="b2")
+        self.due("claude-900001")
+        self.rows()
+        self.assertTrue(self.items()[0]["away"])
+        self.change_focus("b1")
+        self.assertEqual(self.rows()[0]["state"], "idle")
+        self.assertEqual(self.items(), [])
+
+    def change_focus(self, block):
+        world = self.get()
+        world["focused"] = block
+        world["panes"][block == "b1" and 1 or 2]["window"] = "w0"
+        self.put(world)
+
+    def test_a_closed_session_comes_back_as_a_row(self):
+        self.world(1)
+        self.due("gone-session", agent="codex", topic="Fix the cart", session_id="t9")
+        row = self.rows()[0]
+        self.assertEqual((row["name"], row["state"], row["closed"], row["agent"], row["rex"]), ("gone-session", "reminder", True, "codex", None))
+
+    def test_codex_proposes_too(self):
+        self.world(2)
+        world = self.get()
+        world["panes"][2].update(runs="codex", title="Fix the cart | shop", dir=self.home + "/shop")
+        self.put(world)
+        self.run_agent("remind", "3h", "--session", "codex-900002", CODEX_THREAD_ID="t1")
+        self.assertEqual([(x["status"], x["agent"]) for x in self.items()], [("proposed", "codex")])
+
+    def test_the_list_asks_about_a_proposal(self):
+        self.world(1)
+        self.run_agent("remind", "tomorrow", "check CI", "--session", "claude-900001", CLAUDECODE="1")
+        master = self.open()
+        self.wait_for(master, "proposes a reminder")
+        self.wait_for(master, "check CI")
+        os.write(master, b"y")
+        self.wait_for(master, "Reminder set")
+        self.assertEqual([x["status"] for x in self.items()], ["set"])
+
+    def test_m_sets_a_reminder_from_the_list(self):
+        self.world(1)
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+        os.write(master, b"\x1b[B")
+        time.sleep(0.3)
+        os.write(master, b"m")
+        self.wait_for(master, "Remind me")
+        os.write(master, b"2")
+        self.wait_for(master, "A note for then")
+        os.write(master, b"ship it\r")
+        self.until(lambda: os.path.exists(self.cache("reminders.json")), master=master)
+        self.assertEqual([(x["status"], x["note"], x["name"]) for x in self.items()], [("set", "ship it", "claude-900001")])
+
+    def test_a_due_reminder_is_on_top_of_the_list(self):
+        self.world(1)
+        self.due("claude-900001", note="retry the password")
+        master = self.open()
+        self.wait_for(master, "REMINDERS")
+        self.wait_for(master, "retry the password")
+
+
 if __name__ == "__main__":
     unittest.main()
