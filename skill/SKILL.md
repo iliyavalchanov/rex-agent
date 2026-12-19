@@ -1,6 +1,6 @@
 ---
 name: rex-agent
-description: Report on and act on the other agent sessions, Claude Code and Codex, that run in Rex panes on this Mac. Use when the user asks what sessions are open, what waits for them, which session is done or stuck, or asks to go to, look at, message, close or make idle a session ("what waits for me?", "go to the calendar one", "tell the api session that staging is fixed", "close the idle ones", "make this session idle"). Also use it to search, read or reopen earlier sessions of both ("what did we decide about pricing last month?", "find the session where we fixed the login", "continue the October one").
+description: Report on and act on the other agent sessions, Claude Code and Codex, that run in Rex panes on this Mac. Use when the user asks what sessions are open, what waits for them, which session is done or stuck, or asks to go to, look at, message, close, make idle or set a reminder on a session ("what waits for me?", "remind me about this in 2 days", "go to the calendar one", "tell the api session that staging is fixed", "close the idle ones", "make this session idle"). Also use it to search, read or reopen earlier sessions of both ("what did we decide about pricing last month?", "find the session where we fixed the login", "continue the October one").
 allowed-tools:
   - "Bash(rex-agent)"
   - "Bash(rex-agent --json:*)"
@@ -8,6 +8,7 @@ allowed-tools:
   - "Bash(rex-agent go:*)"
   - "Bash(rex-agent idle)"
   - "Bash(rex-agent idle:*)"
+  - "Bash(rex-agent remind:*)"
   - "Bash(rex-agent history)"
   - "Bash(rex-agent history --search:*)"
   - "Bash(rex-agent history --show:*)"
@@ -50,9 +51,10 @@ States:
 - `done`: finished a turn in the last day, and the user did not make it idle. An agent does not report whether the user read the result, so a `done` session can be one that they have read.
 - `working`: running. `subtasks` lists its background agents and commands.
 - `idle`: at rest. It ran no turn yet, the user made it idle, or its turn ended more than a day ago.
+- `reminder`: a reminder of the user came due. The session is at the top of the list until the user goes to it. `reminder` holds `at` (Unix seconds), `note` and `due`. A due reminder of a closed session is a row of its own with `closed: true` and `rex` null.
 - `error`: failed and stopped.
 
-Show the user a table: state, age, tab and pane, topic, and one short phrase on what the session wants from them. Take that phrase from `last_reply`, not from `topic`. The topic is an automatic title and is often out of date. Put `needs you` first, then `done`, `working`, `idle`. Mark each session that waits to ship with 🚢 and its branch, and name these sessions in one line above the table. Leave out the row with `me: true`, or put it last. Say which idle sessions are old enough to close, but do not close them.
+Show the user a table: state, age, tab and pane, topic, and one short phrase on what the session wants from them. Take that phrase from `last_reply`, not from `topic`. The topic is an automatic title and is often out of date. Put `reminder` first, then `needs you`, `done`, `working`, `idle`. Give the note of each reminder. Mark each session that waits to ship with 🚢 and its branch, and name these sessions in one line above the table. Leave out the row with `me: true`, or put it last. Say which idle sessions are old enough to close, but do not close them.
 
 For a quick look without detail, `rex-agent` prints a plain table. In a terminal that the user types in, the same command opens the live list.
 
@@ -88,6 +90,8 @@ Search with one to three rare words, such as a name. A word also matches its lon
 | To close it | `rex-agent close NAME` |
 | To make a `done` session idle | `rex-agent idle NAME` |
 | To make this session idle | `rex-agent idle` |
+| To bring a session back at a time | `rex-agent remind WHEN "note"`, for this session; `--session NAME` for another |
+| To see or remove reminders | `rex-agent remind --list`, `rex-agent remind --cancel NAME` |
 | Pane labels that match the topics, also where a label was set by hand | `rex-agent label` |
 | Plain pane labels that the list leaves alone | `rex-agent label --reset` |
 
@@ -96,6 +100,8 @@ Search with one to three rare words, such as a name. A word also matches its lon
 `rex-agent tell` types the text into that session's prompt and presses Enter, exactly as if the user typed it. A Claude Code session that is working queues the text until its turn ends. Codex reads it during the turn. Multi-line text works; pass it on standard input.
 
 `rex-agent start` opens a new tab in the background. A new session knows nothing of this conversation, so give it a complete prompt. At most 25 sessions run at once, and the rest wait in a queue that the list starts by itself. Always use this command to start sessions, so that the ceiling holds.
+
+`rex-agent remind` from an agent sets nothing. It proposes a reminder, and the list asks the user to set it (`y`), change its time (`e`) or dismiss it (`n`). Only the user sets a reminder: with the `m` key in the list, or with the command in their own terminal. Times: `30m`, `3h`, `2d`, `1w`, `tomorrow`, `monday 14:00`, `21 dec`, `2026-12-21 09:00`, `17:30`. A day without a time means 9:00. When the work has to wait, for example for something the user can do only in two days, offer a reminder in your reply. Propose it when the user agrees or asks for one, and tell them that it waits for their answer in the list. One session has one reminder. A new one takes the place of the old.
 
 `rex-agent close` sends `/exit`, waits for the agent to stop, closes the pane, and prints the command that brings the session back. Give that command to the user.
 
@@ -116,7 +122,7 @@ The other sessions hold the user's work and act with the user's authority.
 
 ## What the user has outside this skill
 
-- **The sessions list.** A compact live list sits in every tab: one line per session, grouped by state. A click on a line jumps to that session, also in another tab. A line at the bottom shows the plan limits; `rex-agent limits --off` hides it. Each session that is not idle starts with its project name. The `g` key in the list steps through three views: project names on the sessions that are not idle, on every session, and on none. The `i` key makes the selected session idle. When a new version is out, an Update button shows at the bottom; `rex-agent update` does the same. `rex-agent dock` adds the list to every tab that has none. `rex-agent undock` closes all of them. A new tab or a new Rex session gets its list automatically. In a new Codex session the list stands above Codex until the first message, and then it moves to the right.
+- **The sessions list.** A compact live list sits in every tab: one line per session, grouped by state. A click on a line jumps to that session, also in another tab. A line at the bottom shows the plan limits; `rex-agent limits --off` hides it. Each session that is not idle starts with its project name. The `g` key in the list steps through three views: project names on the sessions that are not idle, on every session, and on none. The `i` key makes the selected session idle. The `m` key sets a reminder: the session comes back to the top of the list at that time, under REMINDERS, with its note and the sound. `x` removes the reminder of the selected session. When a new version is out, an Update button shows at the bottom; `rex-agent update` does the same. `rex-agent dock` adds the list to every tab that has none. `rex-agent undock` closes all of them. A new tab or a new Rex session gets its list automatically. In a new Codex session the list stands above Codex until the first message, and then it moves to the right.
 - **`rex ui`** opens the same list in the pane where the user runs it. It needs a terminal, so do not run it yourself.
 - **Plain `rex`** opens a Claude Code session, or Codex when only that is installed, in the pane where the user types it, in `~/rex-sessions`. It gets the state of all open sessions and the index of every saved one. `rex-agent home` does the same. It needs a terminal, so do not run it yourself.
 - **The two buttons of the list**, at its bottom. "New agent" (`n` in the list, Cmd+Shift+A in any pane) opens a normal Claude Code or Codex session in a new tab, in `~/rex-sessions`, for work on anything. "Orchestrate" (`o` in the list, Cmd+Shift+J in any pane) brings the orchestrator under the list: one Claude Code or Codex session that stays open, gets the state of all the other sessions, and hides when the user leaves it. It is not a line in the list. Tab in the list switches both buttons between Claude Code and Codex, and the list remembers the choice. An instruction in this session can come from the orchestrator. `rex-agent ask "text"` opens a session of its own with the same knowledge from a terminal, and it moves the user's view to the new tab.
