@@ -91,6 +91,7 @@ Search with one to three rare words, such as a name. A word also matches its lon
 | To make a `done` session idle | `rex-agent idle NAME` |
 | To make this session idle | `rex-agent idle` |
 | To bring a session back at a time | `rex-agent remind WHEN "note"`, for this session; `--session NAME` for another |
+| To bring a closed session back at a time | `rex-agent remind WHEN "note" --session ID`, with the ID from `rex-agent history` |
 | To see or remove reminders | `rex-agent remind --list`, `rex-agent remind --cancel NAME` |
 | Pane labels that match the topics, also where a label was set by hand | `rex-agent label` |
 | Plain pane labels that the list leaves alone | `rex-agent label --reset` |

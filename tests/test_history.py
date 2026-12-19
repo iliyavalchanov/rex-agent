@@ -38,6 +38,19 @@ class History(World):
         self.write(self.two, line("user", "Цена за Айнхел", 2, cwd=self.home) + line("assistant", "We agreed on 20K for the calendar.", 2))
         self.write(self.live("-p", ONE, "subagents", "a.jsonl"), "{}\n")
 
+    def test_a_reminder_on_a_closed_session(self):
+        self.run_agent("history")
+        self.assertIn("Reminder set: Calendar repair", self.run_agent("remind", "2d", "check the sync", "--session", "aaaa1111"))
+        path = self.cache("reminders.json")
+        with open(path) as f:
+            items = json.load(f)
+        self.assertEqual([(x["session_id"], x["topic"], x["status"]) for x in items], [(ONE, "Calendar repair", "set")])
+        items[0]["at"] = int(time.time()) - 60
+        with open(path, "w") as f:
+            json.dump(items, f)
+        row = json.loads(self.run_agent("--json"))["sessions"][0]
+        self.assertEqual((row["state"], row["closed"], row["topic"], row["reminder"]["note"]), ("reminder", True, "Calendar repair", "check the sync"))
+
     def test_copies_and_lists_newest_first(self):
         out = self.run_agent("history").splitlines()
         self.assertIn("Цена за Айнхел", out[0])

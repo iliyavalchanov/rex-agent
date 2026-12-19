@@ -17,6 +17,7 @@ type Row = {
   costly?: boolean
   merged?: boolean
   subtasks?: string[]
+  reminder?: { at: number; note: string; due: boolean } | null
   pid: number
   rex: { block_id: string } | null
 }
@@ -41,11 +42,12 @@ const TOPIC = 12
 // A phone with its keyboard open leaves about four rows, so a list this short spends them on sessions.
 const TIGHT = 8
 const AT_REST = ['done', 'idle']
-const ACTIVE = ['needs you', 'error', 'done', 'working']
-const ORDER = ['needs you', 'error', 'done', 'working', 'idle', 'unknown']
-const MARK: Record<string, string> = { 'needs you': '▲', error: '✖', done: '✔', working: '●', idle: '○' }
-const COLOR: Record<string, string> = { 'needs you': 'warning', error: 'error', done: 'success', working: 'cyan' }
+const ACTIVE = ['reminder', 'needs you', 'error', 'done', 'working']
+const ORDER = ['reminder', 'needs you', 'error', 'done', 'working', 'idle', 'unknown']
+const MARK: Record<string, string> = { reminder: '◷', 'needs you': '▲', error: '✖', done: '✔', working: '●', idle: '○' }
+const COLOR: Record<string, string> = { reminder: 'magenta', 'needs you': 'warning', error: 'error', done: 'success', working: 'cyan' }
 const GROUP: Record<string, string> = {
+  reminder: 'REMINDERS',
   'needs you': 'NEEDS YOU',
   error: 'FAILED',
   done: 'DONE, NOT READ YET',
@@ -69,11 +71,11 @@ const rank = (state: string) => (ORDER.includes(state) ? ORDER.indexOf(state) : 
 const isTagged = (state: string, view: number) => view === 2 || (view === 1 && ACTIVE.includes(state))
 const isShip = (r: Row) => Boolean(r.ship) && AT_REST.includes(r.state)
 
-// The marks after the state mark, as the list draws them: a background task that still runs, a goal.
+// The marks after the state mark, as the list draws them: a background task that still runs, a goal, a reminder that waits.
 const marksOf = (r: Row) => {
   const isWaiting = AT_REST.includes(r.state) && (r.subtasks ?? []).length > 0
 
-  return [isWaiting ? '◉' : '', r.goal ? '◎' : ''].filter(Boolean).join(' ')
+  return [isWaiting ? '◉' : '', r.goal ? '◎' : '', r.reminder && !r.reminder.due ? '◷' : ''].filter(Boolean).join(' ')
 }
 
 // The order of the list: by urgency, and the sessions of one project together where the list names projects.

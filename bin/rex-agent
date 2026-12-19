@@ -453,6 +453,11 @@ def mark_of(row, pad=0):
 STILL_RUNNING = re.compile(r"^\d+ shells? still running$")
 
 
+def waits_reminder(row):
+    """A reminder is set and not due yet: the session comes back by itself later."""
+    return bool(row.get("reminder")) and not row["reminder"]["due"]
+
+
 def backgrounded(row):
     """Its turn ended while a background task of its own still runs: the session comes back by itself.
     Claude Code reports some of these as working, with the count of its shells as the activity."""
@@ -1464,7 +1469,7 @@ def cmd_above(args):
     print("\033[1m Agents\033[0m\033[2m · %d open\033[0m" % len(rows))
     for r in shown:
         marks = (" " + WAIT if backgrounded(r) else "") + (" " + GOAL if r["goal"] else "")
-        tail = r["age"] + (COST if costly(r) else "")
+        tail = r["age"] + (COST if costly(r) else "") + (" · " + MARK["reminder"] if waits_reminder(r) else "")
         used = 7 + (WAIT_CELLS if backgrounded(r) else 0) + (GOAL_CELLS if r["goal"] else 0) + len(tail)
         print(" %s%s %s\033[2m  %s\033[0m" % (mark_of(r, 1), marks, clip(r["topic"] or r["name"], max(4, cols - used)), tail))
     if len(shown) < len(rows):
@@ -1773,6 +1778,12 @@ def cmd_go(args):
     print("Focused %s (%s) in tab %s." % (row["name"], row["topic"], where(row)))
 
 
+def closed_row(s):
+    """A saved session, as a reminder needs it."""
+    return {"name": s.get("title") or s["id"][:8], "session_id": s["id"], "agent": s.get("agent") or "claude",
+            "topic": s.get("title") or "", "cwd": s.get("cwd") or "", "closed": True}
+
+
 def in_agent():
     """A command that an agent runs has the environment of Claude Code or Codex."""
     return bool(os.environ.get("CLAUDECODE") or os.environ.get("CODEX_THREAD_ID"))
@@ -1812,7 +1823,15 @@ def cmd_remind(args):
         die("Could not read the time '%s'. Times: 30m, 3h, 2d, 1w, tomorrow, monday 14:00, 21 dec, 17:30." % args.when, 2)
     rows, _ = collect()
     if args.session:
-        row = find(rows, args.session)
+        ref = args.session.lower()
+        opened = [r for r in rows if ref in r["name"].lower() or ref in r["topic"].lower() or (r.get("session_id") or "").startswith(ref)]
+        if opened or not re.fullmatch(r"[0-9a-f-]{6,}", ref):
+            row = find(rows, args.session)
+        else:
+            try:
+                row = closed_row(saved_session(history_db(), ref))
+            except (sqlite3.Error, OSError):
+                die("No session matches '%s'." % args.session, 2)
     else:
         row = next((r for r in rows if r["me"]), None)
         if row is None:
@@ -3177,10 +3196,10 @@ def cmd_ui(args):
     def draw():
         cols, height = shutil.get_terminal_size((80, 24))
         past, picker = state["past"], state["picker"]
-        if past:
-            return draw_past(past, cols, height)
         if picker:
             return draw_picker(picker, cols, height)
+        if past:
+            return draw_past(past, cols, height)
         now = time.time()
         rows, projects = shown()
         with lock:
@@ -3204,7 +3223,7 @@ def cmd_ui(args):
             for start in range(0, len(rows), per_line):
                 text, spans, x = "", [], 1
                 for r in rows[start:start + per_line]:
-                    key, tail = row_key(r), age(r) + (COST if costly(r) else "")
+                    key, tail = row_key(r), age(r) + (COST if costly(r) else "") + (" · " + MARK["reminder"] if waits_reminder(r) else "")
                     ship = 1 if to_ship(r) else 0
                     goal = GOAL_CELLS if r["goal"] else 0
                     wait = WAIT_CELLS if backgrounded(r) else 0
@@ -3622,7 +3641,7 @@ def cmd_ui(args):
         if row is None and proposal is None:
             return
         with lock:
-            if state["opening"] or state["past"] or DEMO and not row:
+            if state["opening"]:
                 return
             state["help"], state["note"] = False, ""
             name = proposal["topic"] or proposal["name"] if proposal else row["topic"] or row["name"]
@@ -3651,7 +3670,7 @@ def cmd_ui(args):
                 item = accept_reminder(one["proposal"]["id"], at, note)
                 done = "Reminder set for %s" % when_text(at) if item else "That proposal is gone."
             else:
-                if one["row"].get("closed"):
+                if one["row"].get("closed") and one["row"].get("reminder"):
                     drop_reminders(lambda x: x.get("id") == one["row"]["reminder"]["id"])
                 new_reminder(one["row"], at, note, False)
                 done = "%s %s · back %s" % (MARK["reminder"], one["name"], when_text(at))
@@ -3832,6 +3851,12 @@ def cmd_ui(args):
             return leave_past()
         if token in ("\r", "\n", "\t"):
             return revive(token == "\t")
+        if token == "\x12":
+            with lock:
+                s = next((s for _, s in one["found"] or [] if s["id"] == one["picked"]), None)
+            if s:
+                pick(row=closed_row(s))
+            return
         steps = {"\x1b[A": -1, "\x1bOA": -1, "\x1b[B": 1, "\x1bOB": 1, "\x1b[5~": -10, "\x1b[6~": 10}
         if token in steps:
             return step_past(steps[token])
@@ -3866,6 +3891,11 @@ def cmd_ui(args):
                 redraw.set()
             elif does in ("go", "continue", "copy"):
                 revive(does == "copy")
+            elif does == "remind":
+                with lock:
+                    s = next((s for _, s in state["past"]["found"] or [] if s["id"] == state["past"]["picked"]), None)
+                if s:
+                    pick(row=closed_row(s))
             elif does == "back":
                 leave_past()
 
@@ -4114,7 +4144,7 @@ FOOTER = "Cmd+R focus · l sessions · s shortcuts"
 # A narrow pane, such as one on a phone, has no Cmd key and room for the start of the line only.
 NARROW_FOOTER = "s shortcuts · l sessions"
 BUTTONS = (("n", "New agent", "New", "new"), ("o", "Orchestrate", "Orchestrate", "ask"))
-PAST_BUTTONS = (("Enter", "Continue", "Continue", "continue"), ("Tab", "Open a copy", "Copy", "copy"))
+PAST_BUTTONS = (("Enter", "Continue", "Continue", "continue"), ("Tab", "Open a copy", "Copy", "copy"), ("^R", "Remind me", "Remind", "remind"))
 INPUT_MARKS = {"working": ("36", "● working"), "needs you": ("1;33", "▲ needs you"), "error": ("1;31", "✖ failed"), "done": ("32", "✔ answered")}
 MAX_SESSIONS = 25
 INPUT_ROWS = 12
