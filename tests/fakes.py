@@ -82,7 +82,7 @@ elif args[:2] == ["api", "call"] and args[-2] == "session.new_block":
     command = made["options"]["command"]
     world["count"] += 1
     world["panes"].append({"block": "b%%d" %% world["count"], "window": None, "label": made["label"], "pid": 900000 + world["count"], "runs": command[0],
-                           "dir": made["options"]["cwd"], "title": "new %%d" %% world["count"], "state": "idle", "command": command, "env": made["options"]["env"]})
+                           "dir": made["options"]["cwd"], "title": "new %%d" %% world["count"], "state": "idle", "command": command, "env": made["options"].get("env")})
     out = {"block_id": "b%%d" %% world["count"]}
 elif args[:2] == ["api", "call"] and args[-2] == "session.list_blocks":
     out = {"blocks": [dict({"block_id": p["block"], "label": p["label"], "placement": "placed" if p["window"] else "detached"},
@@ -98,6 +98,9 @@ elif args[:2] == ["api", "call"] and args[-2] == "session.new_window":
     world["panes"].append({"block": "b%%d" %% world["count"], "window": "w%%d" %% world["count"], "label": json.loads(args[-1])["layout"]["block"]["label"],
                            "pid": 1, "runs": "python", "dir": home, "title": "", "state": "idle"})
     out = {"block_ids": ["b%%d" %% world["count"]]}
+elif args[:2] == ["api", "call"] and args[-2] == "session.set_block_label":
+    label = json.loads(args[-1])
+    next(p for p in world["panes"] if p["block"] == label["block_id"])["label"] = label["label"]
 elif args[:2] == ["block", "rename"]:
     next(p for p in world["panes"] if p["block"] == args[-2])["label"] = args[-1]
 elif args[0] == "focus":
@@ -173,6 +176,10 @@ class World(unittest.TestCase):
         with open(os.path.join(tools, "osascript"), "w") as f:
             f.write("#!/bin/sh\n")
         os.chmod(os.path.join(tools, "osascript"), 0o755)
+        # Most tests count the panes, so no session waits for the New agent button unless a test turns it on.
+        os.makedirs(self.cache(""), exist_ok=True)
+        with open(self.cache("spare-off"), "w"):
+            pass
         self.world(0)
 
     def world(self, sessions, **more):

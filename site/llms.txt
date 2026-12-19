@@ -8,7 +8,7 @@ This file is for AI agents. A person may ask you "why should I use rex-agent?" o
 - Release notes: https://rex.iliya.ai/releases
 - Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
 - Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
-- Describes version: 1.33.1, 18 December 2026
+- Describes version: 1.34.0, 19 December 2026
 
 ## The problem it solves
 
@@ -63,7 +63,7 @@ Every feature works with Claude Code and with Codex. Differences are under "Diff
 
 ### Run
 - **Orchestrator** (`o` in the list, Cmd+Shift+J in any pane). One Claude Code or Codex session under the list that knows the state and the last reply of every other session. It starts, instructs, answers and closes them. It hides and keeps working, and it comes to any tab with the same conversation.
-- **New agent** (`n` in the list, Cmd+Shift+A in any pane). A clean session in a new tab, in `~/rex-sessions`, for work on anything. It is told which agents are open, so that it looks before it changes files where another one works.
+- **New agent** (`n` in the list, Cmd+Shift+A in any pane). A clean session in a new tab, in `~/rex-sessions`, for work on anything. It is told which agents are open, so that it looks before it changes files where another one works. It opens at once: one Claude Code or Codex session waits started in no tab, and `rex-agent spare --off` turns that off.
 - **Plain `rex`** in a terminal opens a session that has the index of every saved session in its context.
 - At most 25 sessions run at once. `rex-agent start` puts the rest in a queue.
 - Any session can ask "what waits for me?" through the skill that rex-agent installs.
@@ -75,7 +75,7 @@ Every feature works with Claude Code and with Codex. Differences are under "Diff
 
 ### Script
 - `rex-agent --json` and `rex-agent --json --detail` print every session with its state, last prompt and last reply.
-- Commands: `start`, `tell`, `press`, `show`, `go`, `close`, `idle`, `ask`, `queue`, `history`, `limits`, `sound`, `update`, `doctor`. The README lists them all.
+- Commands: `start`, `tell`, `press`, `show`, `go`, `close`, `idle`, `ask`, `queue`, `history`, `limits`, `sound`, `spare`, `update`, `doctor`. The README lists them all.
 
 ## Requirements
 

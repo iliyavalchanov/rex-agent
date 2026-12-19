@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.33.1"
+VERSION = "1.34.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -62,6 +62,10 @@ INPUT_AGENT = os.path.join(STATE_DIR, "input-agent")
 INPUT_SEEN = os.path.join(STATE_DIR, "orchestrator-seen")
 INPUT_FROM = os.path.join(STATE_DIR, "orchestrator-from.json")
 NEW_AGENT = os.path.join(STATE_DIR, "new-agent.json")
+SPARE_OFF = os.path.join(STATE_DIR, "spare-off")
+SPARE_LOCK = os.path.join(STATE_DIR, "spare.lock")
+SPARE_LABEL = "rex-agent spare"
+SPARE_AGE = 1800
 ROW_OFF = os.path.join(STATE_DIR, "row-off")
 BRIEF_AGE = 30 * 86400
 TITLES = {"claude": "Claude Code", "codex": "Codex"}
@@ -1272,6 +1276,24 @@ def cmd_limits(args):
     refresh_limits(60)
     print("\n".join(limits_lines(shutil.get_terminal_size((120, 24)).columns, sys.stdout.isatty()))
           or "No plan limits. They exist only for a claude.ai or ChatGPT subscription, and Codex reports them after its first reply.")
+
+
+def cmd_spare(args):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    if args.off:
+        with open(SPARE_OFF, "w"):
+            pass
+        close_spares()
+        print("No session waits for the New agent button now. `rex-agent spare --on` turns this on again.")
+        return
+    if args.on and os.path.exists(SPARE_OFF):
+        os.remove(SPARE_OFF)
+    if os.path.exists(SPARE_OFF):
+        print("No session waits for the New agent button. `rex-agent spare --on` turns this on.")
+        return
+    agent = input_agent()
+    keep_spare(my_rex_session(), agent)
+    print("A %s session waits in no tab, so the New agent button shows it at once. `rex-agent spare --off` turns this off." % TITLES[agent])
 
 
 def version_of(text):
@@ -3065,7 +3087,21 @@ def cmd_ui(args):
             save(INPUT_AGENT, state["agent"])
         except OSError:
             pass
+        spare()
         redraw.set()
+
+    def spare():
+        """A session of the chosen agent waits in no tab, so that the New agent button shows it at once."""
+        if not (me and home) or DEMO:
+            return
+
+        def run():
+            try:
+                keep_spare(home, state["agent"])
+            except (Exception, SystemExit):
+                pass
+
+        threading.Thread(target=run, daemon=True).start()
 
     def start():
         """The New agent button: a session in a tab of its own, in ~/rex-sessions."""
@@ -3093,6 +3129,7 @@ def cmd_ui(args):
                 state["starting"], state["note"] = False, note
             dirty.set()
             redraw.set()
+            spare()
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -3467,6 +3504,7 @@ def cmd_ui(args):
             if time.time() - looked > 60:
                 looked = time.time()
                 look_for_release()
+                spare()
             projects, chosen = project_view(), load(INPUT_AGENT, None)
             with lock:
                 if chosen in agents and chosen != state["agent"] and not state["opening"]:
@@ -3642,8 +3680,7 @@ def launch(item, rows):
     if item.get("model"):
         command += ["--model", item["model"]]
     if item.get("note"):
-        lines = ["- %s | %s | %s | %s" % (r["name"], r["agent"], r["state"], tilde(r["cwd"])) for r in rows]
-        command = home_command(agent, text=NOTE % (time.strftime("%d %b %Y %H:%M"), "\n".join(lines) or "none") + (BRIEF_SANDBOX if agent == "codex" else ""))
+        command = note_command(agent, rows)
     if item.get("ask"):
         if agent == "codex" and own_instructions():
             prompt = "%s\n\n(%s)" % (prompt, BRIEF_FILE % brief(agent=agent))
@@ -3672,6 +3709,12 @@ def launch(item, rows):
     if item.get("name") and agent == "codex":
         save(NAMES, dict(load(NAMES, {}), **{block: item["name"]}))
     return block
+
+
+def note_command(agent, rows):
+    """The command of a session for the New agent button."""
+    lines = ["- %s | %s | %s | %s" % (r["name"], r["agent"], r["state"], tilde(r["cwd"])) for r in rows]
+    return home_command(agent, text=NOTE % (time.strftime("%d %b %Y %H:%M"), "\n".join(lines) or "none") + (BRIEF_SANDBOX if agent == "codex" else ""))
 
 
 def own_instructions():
@@ -3746,12 +3789,14 @@ def cmd_start(args):
         agent = args.agent or input_agent()
         if not installed(agent):
             die("%s is not installed on this Mac. Nothing was started." % TITLES[agent], 2)
-        pane, note = new_agent(agent, next((p["session_id"] for p in panes() if p["block_id"] == args.here), None))
+        home = next((p["session_id"] for p in panes() if p["block_id"] == args.here), None)
+        pane, note = new_agent(agent, home)
         if pane is None:
             die(note, 4)
         note = focus_pane(pane)
         if note:
             print(note)
+        keep_spare(home, agent)
         return
     if args.batch is not None:
         try:
@@ -3920,17 +3965,83 @@ def new_input(session_id, agent):
     return made["block_id"]
 
 
-def own_tab(session_id, block):
-    """Give the orchestrator a tab that holds nothing else. Rex moves a pane only beside another one, so a short-lived pane makes the tab."""
-    made = json.loads(rex("api", "call", "-s", session_id, "session.new_window", json.dumps({"focus": False, "window_label": INPUT_LABEL, "layout": {
-        "block": {"flavor": TERMINAL + ".shell", "label": BAR_LABEL, "options": {"command": ["/bin/sleep", "60"]}}}})))
+def into_tab(session_id, block, label=None):
+    """Put a pane that is in no tab into a tab that holds nothing else. Rex moves a pane only beside another one, so a short-lived pane makes the tab."""
+    made = json.loads(rex("api", "call", "-s", session_id, "session.new_window", json.dumps(dict({"focus": False, "layout": {
+        "block": {"flavor": TERMINAL + ".shell", "label": BAR_LABEL, "options": {"command": ["/bin/sleep", "60"]}}}}, **({"window_label": label} if label else {})))))
     first = made["block_ids"][0]
     try:
         rex("api", "call", "-s", session_id, "session.move_block", json.dumps({
             "block_id": block, "anchor_block_id": first, "direction": "vertical", "side": "after"}))
     finally:
         rex("block", "close", "-s", session_id, first, check=False)
+
+
+def own_tab(session_id, block):
+    """Give the orchestrator a tab that holds nothing else."""
+    into_tab(session_id, block, INPUT_LABEL)
     return find_input(session_id)["window_id"]
+
+
+def spares(session_id):
+    """The sessions that wait in no tab for the New agent button. The label holds the agent and the time it started."""
+    try:
+        blocks = json.loads(rex("api", "call", "-s", session_id, "session.list_blocks", "{}")).get("blocks") or []
+    except (RexError, ValueError, AttributeError):
+        return []
+    out = []
+    for b in blocks:
+        found = re.fullmatch(re.escape(SPARE_LABEL) + r" (\w+) (\d+)", b.get("label") or "")
+        if found and not b.get("window_id"):
+            out.append({"block": b["block_id"], "agent": found.group(1), "at": int(found.group(2))})
+    return out
+
+
+def fresh_spare(one, agent):
+    return one["agent"] == agent and 0 <= time.time() - one["at"] < SPARE_AGE
+
+
+def keep_spare(session_id, agent):
+    """Keep one session of the chosen agent ready in no tab, so that the New agent button shows it at once. It starts
+    again after SPARE_AGE, so that its note of the other sessions and its version of the agent do not get old."""
+    if not (session_id and installed(agent)) or DEMO or os.path.exists(SPARE_OFF):
+        return
+    found = spares(session_id)
+    if len(found) == 1 and fresh_spare(found[0], agent):
+        return
+    rows, _ = collect()
+    with locked(SPARE_LOCK, wait=False) as mine:
+        if not mine:
+            return
+        kept = None
+        for one in spares(session_id):
+            if kept is None and fresh_spare(one, agent):
+                kept = one
+            else:
+                rex("block", "close", "-s", session_id, one["block"], check=False)
+        if kept is None:
+            rex("api", "call", "-s", session_id, "session.new_block", json.dumps({
+                "flavor": TERMINAL + ".shell", "label": "%s %s %d" % (SPARE_LABEL, agent, time.time()),
+                "options": {"command": note_command(agent, rows), "cwd": HISTORY, "interactive": True}}))
+
+
+def take_spare(session_id, agent):
+    """Show the session that waits in no tab, in a tab of its own. Returns its pane, or None when none waits."""
+    if not session_id or DEMO or os.path.exists(SPARE_OFF):
+        return None
+    with locked(SPARE_LOCK):
+        one = next((s for s in spares(session_id) if fresh_spare(s, agent)), None)
+        if one is None:
+            return None
+        rex("api", "call", "-s", session_id, "session.set_block_label", json.dumps({"block_id": one["block"], "label": PLAIN_LABEL}))
+        into_tab(session_id, one["block"])
+    return next((p for p in panes() if p["block_id"] == one["block"]), None)
+
+
+def close_spares():
+    for s in rex_json("ls", "--json", check=False).get("sessions", []):
+        for one in spares(s["session_id"]):
+            rex("block", "close", "-s", s["session_id"], one["block"], check=False)
 
 
 def find_input(session_id):
@@ -4018,7 +4129,10 @@ def new_agent(agent, home):
             return pane, ""
     if len(rows) >= MAX_SESSIONS:
         return None, "%d sessions run. Close one first." % len(rows)
-    pane, note = open_tab({"agent": agent, "dir": HISTORY, "session": home, "note": True})
+    pane = take_spare(home, agent)
+    note = ""
+    if not pane:
+        pane, note = open_tab({"agent": agent, "dir": HISTORY, "session": home, "note": True})
     if pane:
         save(NEW_AGENT, {"block": pane["block_id"], "agent": agent, "dir": HISTORY, "at": time.time()})
     return pane, note
@@ -5043,6 +5157,10 @@ def main():
     plan.add_argument("--on", action="store_true", help="show the limits in the list")
     plan.add_argument("--off", action="store_true", help="hide the limits and stop loading them")
     plan.set_defaults(func=cmd_limits)
+    ready = sub.add_parser("spare", help="keep a session ready in no tab, so that the New agent button shows it at once")
+    ready.add_argument("--on", action="store_true", help="keep one session ready (the default)")
+    ready.add_argument("--off", action="store_true", help="close the ready sessions and start none")
+    ready.set_defaults(func=cmd_spare)
     sound = sub.add_parser("sound", help="play the sound for a session that is done or needs you")
     sound.add_argument("--on", action="store_true", help="play the sound when a session is done or needs you")
     sound.add_argument("--off", action="store_true", help="do not play the sound")

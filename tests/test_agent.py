@@ -1232,6 +1232,55 @@ mv "$HOME/next" %s
         self.run_agent("start", "--here", "b1", REX_BLOCK="")
         self.assertEqual(len(self.claudes()), 2)
 
+    def spares(self, agent=None):
+        return [p for p in self.get()["panes"] if p["label"].startswith("rex-agent spare " + (agent or "")) and p["window"] is None]
+
+    def test_a_session_waits_in_no_tab_so_the_new_agent_button_shows_it_at_once(self):
+        os.remove(self.cache("spare-off"))
+        self.world(1)
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+        self.until(lambda: self.spares("claude"), master=master)
+        spare = self.spares()[0]
+        self.assertEqual((spare["command"][:2], spare["dir"]), (["claude", "--append-system-prompt-file"], os.path.join(self.home, "rex-sessions")))
+        self.assertIn("New agent button", self.brief(spare))
+        self.ready(master)
+        os.write(master, b"n")
+        self.until(lambda: os.path.exists(self.cache("go.json")), master=master)
+        with open(self.cache("go.json")) as f:
+            self.assertEqual(json.load(f)["block_id"], spare["block"])
+        shown = next(p for p in self.get()["panes"] if p["block"] == spare["block"])
+        self.assertEqual(shown["label"], "shell")
+        self.assertNotIn(shown["window"], (None, "w0", "w1"))
+        self.assertEqual([p["block"] for p in self.get()["panes"] if p["window"] == shown["window"]], [spare["block"]])
+        # The next one waits already, and only one.
+        self.until(lambda: self.spares(), master=master)
+        self.assertNotEqual(self.spares()[0]["block"], spare["block"])
+        # Tab chooses Codex, and a Codex session takes the place of the Claude Code one.
+        os.write(master, b"\t")
+        self.until(lambda: self.spares("codex") and not self.spares("claude"), master=master)
+        self.assertEqual(self.spares("codex")[0]["command"][:3], ["codex", "-c", "project_doc_max_bytes=1000000"])
+        self.assertIn("rex-agent spare --on", self.run_agent("spare", "--off"))
+        self.assertEqual(self.spares(), [])
+
+    def test_a_session_that_waits_too_long_starts_again(self):
+        os.remove(self.cache("spare-off"))
+        self.world(1)
+        self.run_agent("spare")
+        old = self.spares("claude")
+        world = self.get()
+        world["panes"][-1]["label"] = "rex-agent spare claude %d" % (time.time() - 3600)
+        self.put(world)
+        self.run_agent("spare")
+        self.assertEqual(len(self.spares("claude")), 1)
+        self.assertNotEqual(self.spares("claude")[0]["block"], old[0]["block"])
+        # The key for a new agent uses it too, and starts the next one.
+        waiting = self.spares("claude")[0]["block"]
+        self.run_agent("start", "--here", "b1", REX_BLOCK="")
+        with open(self.cache("go.json")) as f:
+            self.assertEqual(json.load(f)["block_id"], waiting)
+        self.assertEqual(len(self.spares("claude")), 1)
+
     BOX = {"claude": "──────\n❯\xa0", "codex": "──────\n› Ask Codex"}
 
     def change(self, **more):
@@ -1378,10 +1427,15 @@ mv "$HOME/next" %s
         self.until(lambda: len(self.claudes()) == 25, master=master)
         for agent in ("claude", "codex"):
             os.remove(os.path.join(self.home, "tools", agent))
+        # The list ignores the buttons until it has noted that the orchestrator ended, a moment after its pane closed.
         for key in (b"n", b"o"):
             self.seen = ""
-            os.write(master, key)
-            self.wait_for(master, "This needs Claude Code or Codex.")
+            deadline = time.time() + 20
+            while "This needs Claude Code or Codex." not in self.seen:
+                self.assertLess(time.time(), deadline, self.seen[-3000:])
+                os.write(master, key)
+                pressed = time.time()
+                self.until(lambda: "This needs" in self.seen or time.time() - pressed > 1, master=master)
 
     def test_on_a_phone_the_orchestrator_has_a_tab_of_its_own(self):
         self.world(1, phone=True, screen="starting")
