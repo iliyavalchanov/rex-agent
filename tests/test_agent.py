@@ -1728,6 +1728,7 @@ mv "$HOME/next" %s
 
 class Reminders(World):
     open, wait_for, until = List.open, List.wait_for, List.until
+    saved, opened, settle = List.saved, List.opened, List.settle
 
     @classmethod
     def setUpClass(cls):
@@ -1813,6 +1814,56 @@ class Reminders(World):
         self.due("gone-session", agent="codex", topic="Fix the cart", session_id="t9")
         row = self.rows()[0]
         self.assertEqual((row["name"], row["state"], row["closed"], row["agent"], row["rex"]), ("gone-session", "reminder", True, "codex", None))
+
+    def closed(self, sessions=1):
+        """A due reminder of a closed session of Claude Code, beside sessions that run."""
+        self.saved("aaaa1111", "Calendar repair", 3)
+        self.world(sessions)
+        self.due("Calendar repair", session_id="aaaa1111", topic="Calendar repair")
+
+    def test_enter_opens_the_closed_session_of_a_due_reminder(self):
+        self.closed()
+        master = self.open()
+        self.wait_for(master, "REMINDERS")
+        self.assertIn("1 open", self.settle(master))
+        os.write(master, b"\x1b[B")
+        time.sleep(0.3)
+        os.write(master, b"\r")
+        self.assertEqual(self.opened(master)["command"], ["claude", "--resume", "aaaa1111"])
+        self.until(lambda: self.items() == [], master=master)
+
+    def test_a_click_opens_the_closed_codex_session_of_a_due_reminder(self):
+        shop = os.path.join(self.home, "shop")
+        os.makedirs(shop)
+        self.saved(List.CODEX_ID, "Fix the cart", 3, folder=shop, agent="codex")
+        self.world(1)
+        self.due("Fix the cart", session_id=List.CODEX_ID, topic="Fix the cart", agent="codex", cwd=shop)
+        master = self.open()
+        self.wait_for(master, "REMINDERS")
+        row = next(n for n, line in enumerate(self.settle(master).split("\r\n"), 1) if "Fix the cart" in line)
+        os.write(master, b"\x1b[<0;10;%dM\x1b[<0;10;%dm" % (row, row))
+        pane = self.opened(master)
+        self.assertEqual((pane["command"], pane["dir"]), (["codex", "resume", List.CODEX_ID], shop))
+        self.until(lambda: self.items() == [], master=master)
+
+    def test_go_opens_the_closed_session_of_a_due_reminder(self):
+        self.closed()
+        self.assertIn("Opened Calendar repair again in a new tab.", self.run_agent("go", "calendar"))
+        self.assertEqual(self.claudes()[-1]["command"], ["claude", "--resume", "aaaa1111"])
+        self.assertEqual(self.items(), [])
+
+    def test_a_closed_session_takes_no_place_under_the_ceiling(self):
+        self.closed(24)
+        self.assertIn("24 open", self.run_agent("above"))
+        self.run_agent("go", "reminder:r1")
+        self.assertEqual(len(self.claudes()), 25)
+        self.assertEqual(self.items(), [])
+
+    def test_a_closed_session_that_the_history_lost_does_not_open(self):
+        self.world(1)
+        self.due("gone-session", session_id="t9")
+        self.assertIn("not in the history", self.run_agent("go", "gone-session", code=4))
+        self.assertEqual((len(self.claudes()), len(self.items())), (1, 1))
 
     def test_codex_proposes_too(self):
         self.world(2)

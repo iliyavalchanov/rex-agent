@@ -1,6 +1,7 @@
 export type Agent = {
   id: string
   block: string | null
+  closed: string | null
   label: string
   project: string
   state: string

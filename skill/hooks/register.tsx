@@ -18,7 +18,8 @@ type Row = {
   merged?: boolean
   subtasks?: string[]
   reminder?: { at: number; note: string; due: boolean } | null
-  pid: number
+  closed?: boolean
+  pid: number | string
   rex: { block_id: string } | null
 }
 
@@ -107,6 +108,7 @@ const toBoard = (rows: Row[], me: string | undefined, view: number): Board => ({
   agents: inOrder(rows, view).map(r => ({
     id: r.rex ? r.rex.block_id : `pid:${r.pid}`,
     block: r.rex ? r.rex.block_id : null,
+    closed: r.closed ? String(r.pid) : null,
     label: r.topic || r.name,
     project: r.project ?? '',
     state: r.state,
@@ -193,15 +195,17 @@ async function refresh($: EngineInterface) {
   }
 }
 
+// The due reminder of a closed session has no pane. The command opens the session again, which can take longer.
 async function go($: EngineInterface, agent: Agent) {
   const home = await $.env.get('HOME')
+  const target = agent.block ?? agent.closed
 
-  if (!home || !agent.block) {
+  if (!home || !target) {
     return
   }
 
-  const { exitCode, stdout, stderr } = await $.process.run([await pathOf($, home), 'go', agent.block], {
-    timeoutMs: 15_000,
+  const { exitCode, stdout, stderr } = await $.process.run([await pathOf($, home), 'go', target], {
+    timeoutMs: agent.block ? 15_000 : 60_000,
   })
 
   if (exitCode !== 0) {
@@ -243,7 +247,7 @@ async function walkable($: EngineInterface): Promise<Agent[]> {
     return []
   }
 
-  return now.agents.filter(a => a.block && !a.isMe)
+  return now.agents.filter(a => (a.block || a.closed) && !a.isMe)
 }
 
 async function pickedAgent($: EngineInterface): Promise<Agent | undefined> {
@@ -527,7 +531,7 @@ export const register: Register = on => {
     const isMixed = new Set(now.agents.map(a => a.agent)).size > 1
     const groups = new Set(now.agents.map(a => a.state)).size
     const isTight = e.props.scroll.bodyRows < TIGHT && now.agents.length + groups + 1 > e.props.maxRows
-    const count = ` · ${now.agents.length} open${ships ? ` · ${ships} to ship` : ''}`
+    const count = ` · ${now.agents.filter(a => !a.closed).length} open${ships ? ` · ${ships} to ship` : ''}`
     const keys = id === null ? ' · ↓ to choose' : ' · ↑↓ · enter go · i idle · g projects · p side · esc'
     const isMoved = await read($, isAside)
     const rows = [
@@ -599,7 +603,7 @@ export const register: Register = on => {
         <Text dimColor>{`  ${tail}${agent.isCostly ? ' · $' : ''}`}</Text>,
       ]
 
-      if (agent.isMe || !agent.block) {
+      if (agent.isMe || !(agent.block || agent.closed)) {
         rows.push(
           <Text>
             <Text dimColor>{n < 9 ? `${n + 1}  ` : '   '}</Text>

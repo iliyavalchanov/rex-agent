@@ -50,6 +50,8 @@ class History(World):
             json.dump(items, f)
         row = json.loads(self.run_agent("--json"))["sessions"][0]
         self.assertEqual((row["state"], row["closed"], row["topic"], row["reminder"]["note"]), ("reminder", True, "Calendar repair", "check the sync"))
+        self.assertIn("Opened in a new tab", self.run_agent("history", "--resume", "aaaa1111"))
+        self.assertEqual(self.claudes()[0]["command"], ["claude", "--resume", ONE])
 
     def test_copies_and_lists_newest_first(self):
         out = self.run_agent("history").splitlines()
