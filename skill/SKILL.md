@@ -51,7 +51,7 @@ States:
 - `done`: finished a turn in the last day, and the user did not make it idle. An agent does not report whether the user read the result, so a `done` session can be one that they have read.
 - `working`: running. `subtasks` lists its background agents and commands.
 - `idle`: at rest. It ran no turn yet, the user made it idle, or its turn ended more than a day ago.
-- `reminder`: a reminder of the user came due. The session is at the top of the list until the user goes to it. `reminder` holds `at` (Unix seconds), `note` and `due`. A due reminder of a closed session is a row of its own with `closed: true` and `rex` null.
+- `reminder`: a reminder of the user came due. The session is at the top of the list until the user goes to it. `reminder` holds `at` (Unix seconds), `note` and `due`. A due reminder of a closed session is a row of its own with `closed: true` and `rex` null. That session does not run, so do not count it as open.
 - `error`: failed and stopped.
 
 Show the user a table: state, age, tab and pane, topic, and one short phrase on what the session wants from them. Take that phrase from `last_reply`, not from `topic`. The topic is an automatic title and is often out of date. Put `reminder` first, then `needs you`, `done`, `working`, `idle`. Give the note of each reminder. Mark each session that waits to ship with 🚢 and its branch, and name these sessions in one line above the table. Leave out the row with `me: true`, or put it last. Say which idle sessions are old enough to close, but do not close them.
@@ -96,7 +96,7 @@ Search with one to three rare words, such as a name. A word also matches its lon
 | Pane labels that match the topics, also where a label was set by hand | `rex-agent label` |
 | Plain pane labels that the list leaves alone | `rex-agent label --reset` |
 
-`rex-agent go` moves the user's view to that pane. Run it only when they ask to go there.
+`rex-agent go` moves the user's view to that pane. For a row with `closed: true` it opens the session again in a new tab, with its whole conversation, and ends the reminder. Run it only when they ask to go there.
 
 `rex-agent tell` types the text into that session's prompt and presses Enter, exactly as if the user typed it. A Claude Code session that is working queues the text until its turn ends. Codex reads it during the turn. Multi-line text works; pass it on standard input.
 

@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.35.0"
+VERSION = "1.35.1"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -456,6 +456,11 @@ STILL_RUNNING = re.compile(r"^\d+ shells? still running$")
 def waits_reminder(row):
     """A reminder is set and not due yet: the session comes back by itself later."""
     return bool(row.get("reminder")) and not row["reminder"]["due"]
+
+
+def open_sessions(rows):
+    """The sessions that run. The due reminder of a closed session is a row of the list, but nothing runs there."""
+    return [r for r in rows if not r.get("closed")]
 
 
 def backgrounded(row):
@@ -1466,7 +1471,7 @@ def cmd_above(args):
     cols, height = shutil.get_terminal_size((48, 22))
     most = max(3, height - CODEX_ROWS - 1)
     shown = rows if len(rows) <= most else rows[:most - 1]
-    print("\033[1m Agents\033[0m\033[2m · %d open\033[0m" % len(rows))
+    print("\033[1m Agents\033[0m\033[2m · %d open\033[0m" % len(open_sessions(rows)))
     for r in shown:
         marks = (" " + WAIT if backgrounded(r) else "") + (" " + GOAL if r["goal"] else "")
         tail = r["age"] + (COST if costly(r) else "") + (" · " + MARK["reminder"] if waits_reminder(r) else "")
@@ -1653,7 +1658,7 @@ def find(rows, ref):
     if len(exact) == 1:
         return exact[0]
     hits = [r for r in rows if ref_l in r["name"].lower() or ref_l in r["topic"].lower()
-            or (r["rex"] and r["rex"]["block_id"].endswith(ref_l))]
+            or (r["rex"] and r["rex"]["block_id"].endswith(ref_l)) or (r.get("closed") and r["pid"] == ref)]
     if len(hits) == 1:
         return hits[0]
     if not hits:
@@ -1769,6 +1774,13 @@ def focus_pane(p, home=None):
 def cmd_go(args):
     rows, _ = collect()
     row = find(rows, args.session)
+    if row.get("closed"):
+        pane, note = wake_closed(row, my_rex_session())
+        if not pane:
+            die(note or "%s is not in the history, so it cannot open again. `rex-agent remind --cancel %s` removes the reminder."
+                % (row["topic"] or row["name"], row["reminder"]["id"]), 4)
+        print("Opened %s again in a new tab.%s" % (row["topic"] or row["name"], " " + note if note else ""))
+        return
     p = need_pane(row)
     problem = focus_pane(p, my_rex_session())
     clear_due(row)
@@ -2961,7 +2973,7 @@ def cmd_ui(args):
                 except Exception:
                     pass
                 try:
-                    if len(rows) < MAX_SESSIONS and waiting() and fill()[0]:
+                    if len(open_sessions(rows)) < MAX_SESSIONS and waiting() and fill()[0]:
                         dirty.set()
                 except Exception:
                     pass
@@ -3239,7 +3251,7 @@ def cmd_ui(args):
 
         def listing():
             waits = sum(1 for r in rows if to_ship(r))
-            head = " · %d open%s" % (len(rows), " · %d to ship" % waits if waits else "")
+            head = " · %d open%s" % (len(open_sessions(rows)), " · %d to ship" % waits if waits else "")
             lines = [("\033[1m Agents\033[0m\033[2m%s\033[0m" % head, [])]
             side = side_button(cols)
             if side and cols > 8 + len(head) + len(side):
@@ -3613,16 +3625,10 @@ def cmd_ui(args):
             return
 
         def run():
-            pane = None
             try:
-                found = saved_by_id(row["session_id"]) if row["session_id"] else None
-                if found is None:
+                note = wake_closed(row, home)[1]
+                if note is None:
                     note = "This session is not in the history, so it cannot open again. Press x to remove the reminder."
-                else:
-                    pane, note = reopen(found, False, home)
-                    if pane:
-                        clear_due(row)
-                        note = focus_pane(pane, home) or note
             except (Exception, SystemExit) as e:
                 note = str(e) if isinstance(e, RexError) else "The session did not open. Try again."
             with lock:
@@ -4330,7 +4336,7 @@ def codex_version():
 def fill(new=()):
     """Every start goes through here, so the ceiling holds also when many commands start sessions at once."""
     with locked(START_LOCK):
-        rows, _ = collect()
+        rows = open_sessions(collect()[0])
         now = time.time()
         there = {r["rex"]["block_id"] for r in rows if r["rex"]}
         open_panes = {p["block_id"] for p in LAST["panes"]}
@@ -4452,12 +4458,12 @@ def board(rows):
     for r in rows:
         state = r["state"] + (" (%s)" % r["kind"] if r["kind"] else "")
         marks = [m for m, on in (("has a commit to ship", to_ship(r)), ("merged its pull request", merged(r)), ("nothing left to do", nothing_left(r)), ("has a goal", r["goal"]), ("uses %s, the most expensive kind of model" % r["model"], costly(r)), ("background task runs", backgrounded(r))) if on]
-        lines.append("- " + " | ".join([r["name"], r["agent"], state, r["age"], "tab %s" % r["rex"]["tab"] if r["rex"] else "outside Rex",
+        lines.append("- " + " | ".join([r["name"], r["agent"], state, r["age"], "tab %s" % r["rex"]["tab"] if r["rex"] else "closed" if r.get("closed") else "outside Rex",
                                         tilde(r["cwd"]), clip(r["topic"], 70)] + marks))
         for name, text in (("last prompt", clip(r.get("last_prompt") or "", 200)), ("end of the last reply", (r.get("last_reply") or "")[-500:])):
             if text.strip():
                 lines.append("  %s: %s" % (name, " ".join(text.split())))
-    return "## Open sessions, %d of %d, %d in the queue\n\n%s" % (len(rows), MAX_SESSIONS, len(waiting()), "\n".join(lines) or "none")
+    return "## Open sessions, %d of %d, %d in the queue\n\n%s" % (len(open_sessions(rows)), MAX_SESSIONS, len(waiting()), "\n".join(lines) or "none")
 
 
 def earlier(rows, every=False):
@@ -4581,7 +4587,7 @@ def keep_spare(session_id, agent):
     found = spares(session_id)
     if len(found) == 1 and fresh_spare(found[0], agent):
         return
-    rows, _ = collect()
+    rows = open_sessions(collect()[0])
     with locked(SPARE_LOCK, wait=False) as mine:
         if not mine:
             return
@@ -4692,7 +4698,7 @@ def open_tab(item):
 def new_agent(agent, home):
     """The New agent button: a session in a tab of its own, in ~/rex-sessions, because its work can be about anything.
     While the last one has no message yet, the button goes back to it. Returns its pane, or the reason why there is none."""
-    rows, _ = collect()
+    rows = open_sessions(collect()[0])
     last = load(NEW_AGENT, {})
     pane = next((p for p in LAST["panes"] if p["block_id"] == last.get("block")), None)
     if pane and (last.get("agent"), last.get("dir")) == (agent, HISTORY):
@@ -5317,7 +5323,7 @@ def reopen(s, copy=False, home=None):
     agent = s.get("agent") or "claude"
     if not installed(agent):
         return None, "This is a session of %s, which is not installed on this Mac." % TITLES[agent]
-    rows, _ = collect()
+    rows = open_sessions(collect()[0])
     running = next((r for r in rows if r["session_id"] == s["id"]), None)
     if running and not copy:
         return running["rex"], "" if running["rex"] else "This session is open outside Rex."
@@ -5334,8 +5340,21 @@ def reopen(s, copy=False, home=None):
     return pane, note
 
 
+def wake_closed(row, home=None):
+    """The due reminder of a closed session: continue the session in a new tab and go there, and the reminder is done.
+    Returns its pane and a note. The note is None when the history does not hold the session."""
+    found = saved_by_id(row["session_id"]) if row["session_id"] else None
+    if found is None:
+        return None, None
+    pane, note = reopen(found, False, home)
+    if pane:
+        clear_due(row)
+        note = focus_pane(pane, home) or note
+    return pane, note
+
+
 def resume_history(s, prompt, folder, copy=False):
-    rows, _ = collect()
+    rows = open_sessions(collect()[0])
     running = next((r for r in rows if r["session_id"] == s["id"]), None)
     if running and not copy:
         die("This session is open as %s. Use `rex-agent go` or `rex-agent tell`." % running["name"], 3)
