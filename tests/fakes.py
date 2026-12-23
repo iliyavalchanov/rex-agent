@@ -32,7 +32,7 @@ def view():
         for w, ps in windows.items()]}
 
 def info(p):
-    return {"process": {"child": {"pid": p.get("child", p["pid"])}, "foreground": {"pid": p["pid"], "name": p["runs"], "argv0": p["runs"], "cwd": p["dir"]}}, "title": {"title": p["title"]},
+    return {"process": {"child": {"pid": p.get("child", p["pid"])}, "foreground": {"pid": p["pid"], "name": p["runs"], "argv0": p.get("argv0", p["runs"]), "cwd": p["dir"]}}, "title": {"title": p["title"]},
             "program_status": {"records": [{"state": p["state"], "kind": p.get("kind"), "updated_at": p.get("at")}] if p["runs"] in ("claude", "codex") and p["state"] else []}}
 
 out = {}
@@ -91,12 +91,16 @@ elif args[:2] == ["api", "call"] and args[-2] == "session.detach_block":
     next(p for p in world["panes"] if p["block"] == json.loads(args[-1])["block_id"])["window"] = None
 elif args[:2] == ["api", "call"] and args[-2] == "session.move_block":
     move = json.loads(args[-1])
+    # Every open list closes a new tab that holds only a list, and it can do that right before this move.
+    world["panes"] = [p for p in world["panes"] if not (p.get("made") and p["label"] == "rex-agent")]
+    if world.get("no_moves"):
+        sys.exit("Error: not found")
     old = next(p for p in world["panes"] if p["block"] == move["anchor_block_id"])
     next(p for p in world["panes"] if p["block"] == move["block_id"]).update(window=old["window"], moved=[move["direction"], move["side"]])
 elif args[:2] == ["api", "call"] and args[-2] == "session.new_window":
     world["count"] += 1
     world["panes"].append({"block": "b%%d" %% world["count"], "window": "w%%d" %% world["count"], "label": json.loads(args[-1])["layout"]["block"]["label"],
-                           "pid": 1, "runs": "python", "dir": home, "title": "", "state": "idle"})
+                           "pid": 1, "runs": "python", "dir": home, "title": "", "state": "idle", "made": True})
     out = {"block_ids": ["b%%d" %% world["count"]]}
 elif args[:2] == ["api", "call"] and args[-2] == "session.set_block_label":
     label = json.loads(args[-1])
