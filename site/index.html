@@ -65,7 +65,7 @@
       <div class="row pic">
         <div>
           <h3>A list that moves with you</h3>
-          <p>A compact pane sits above your top-right pane, in every tab. It has one line per agent, grouped by state, and it updates when an agent changes state. When Claude Code and Codex both run, each line says which one it is. Open a new tab or a new Rex session and the list comes along.</p>
+          <p>A compact pane sits above your top-right pane, in every tab. It has one line per agent, grouped by state, and it updates when an agent changes state. When Claude Code and Codex both run, each line says which one it is. Open a new tab or a new Rex session and the list comes along. After a restart of Rex or the Mac, it is back in every tab.</p>
         </div>
         <div class="thumb"><img src="/assets/list.png" alt="The sessions list: eight agents, Claude Code and Codex, grouped under Needs you, Done, Working and Idle. One done session has the ship mark." loading="lazy"></div>
       </div>
@@ -82,6 +82,11 @@
         <h3>Every old session, one key away</h3>
         <p>Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each Claude Code and Codex session on your Mac, with an index. Press <code>l</code> in the list and type a few words. It searches the titles, the folders and the conversations. Enter continues the session, and Tab opens a copy of it. You can also ask the orchestrator "what did we decide about the pricing page?".</p>
         <div class="thumb clip"><video autoplay muted loop playsinline preload="metadata" poster="/assets/sessions.jpg" aria-label="The user presses l in the list and types pricing. Five old sessions match. Enter opens one of them in a new tab, with its whole conversation."><source src="/assets/sessions.mp4" type="video/mp4"></video></div>
+      </div>
+      <div class="row">
+        <h3>Reminders, like in your inbox</h3>
+        <p>Press <code>m</code> on a session and pick a time. At that time it comes back to the top of the list with your note, and a closed session opens again with Enter. An agent can propose a reminder, and you set it, change it or dismiss it with one key.</p>
+        <div class="thumb clip"><img src="/assets/reminders.png" alt="The list with a REMINDERS group at the top: a session came back with its note. Two idle sessions show a clock and the time they come back. At the bottom, an agent proposes a reminder, with y to set it, e to change the time and n to dismiss it." loading="lazy"></div>
       </div>
       <div class="row">
         <h3>Each mark tells you something</h3>
@@ -115,12 +120,7 @@
       </div>
       <div class="row">
         <h3>One click and you are there</h3>
-        <p>Click a line. Rex switches to that session's tab and puts the cursor in its pane. The arrow keys with Enter do the same, and so do the keys 1 to 9.</p>
-      </div>
-      <div class="row">
-        <h3>Reminders, like in your inbox</h3>
-        <p>Press <code>m</code> on a session and pick a time. Then it comes back to the top of the list with your note. An agent can propose a reminder, and you set it, change it or dismiss it with one key.</p>
-        <div class="thumb clip"><img src="/assets/reminders.png" alt="The list with a REMINDERS group at the top: a session came back with its note. Two idle sessions show a clock and the time they come back. At the bottom, an agent proposes a reminder, with y to set it, e to change the time and n to dismiss it." loading="lazy"></div>
+        <p>Click a line. Rex switches to that session's tab and puts the cursor in its pane. The arrow keys with Enter do the same, and so do the keys 1 to 9. Cmd+R takes you from any pane to the list of its tab, and back again.</p>
       </div>
       <div class="row">
         <h3>A sound when one wants you</h3>
@@ -201,6 +201,7 @@
       <tr><td>rex-agent ask "text"</td><td>Open a new session that knows your other sessions, and go to it.</td></tr>
       <tr><td>rex-agent start "text"</td><td>Start an agent in a new tab. Add --agent codex for Codex. At most 25 run at once, the rest wait.</td></tr>
       <tr><td>rex-agent history "words"</td><td>Search every saved session. Add --show ID to read one, or --resume ID to open it again. Add --fork for a copy. Press <code>l</code> in the list for the same on screen.</td></tr>
+      <tr><td>rex-agent remind 2d "note"</td><td>Set a reminder on the session in this pane. Add --session NAME for another one, or --list to see them all.</td></tr>
       <tr><td>rex-agent queue</td><td>Print the sessions that wait for a place.</td></tr>
       <tr><td>rex-agent dock</td><td>Add the list to every tab that has none.</td></tr>
       <tr><td>rex-agent undock</td><td>Close the list in every tab.</td></tr>
