@@ -12,7 +12,7 @@
 <meta name="theme-color" content="#1a1c19">
 <base href="/play/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23020617'/%3E%3Cpath d='M8 9l4 4-4 4' fill='none' stroke='%23f2c55c' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M15 10h9M15 16h9M8 23h16' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@500;600;700&family=Geist+Mono:wght@500;600;700&display=swap">
 <link rel="stylesheet" href="style.css">
@@ -23,6 +23,7 @@
 <body data-state="load">
 <canvas id="c" aria-label="Game view"></canvas>
 <div id="world" aria-hidden="true"></div>
+<div id="stick"><i></i></div>
 <div id="flash"></div>
 <div id="speed"></div>
 
@@ -46,7 +47,7 @@
     <h1>Rex is loose in Sofia Tech Park</h1>
     <p class="lead">Your coworkers are running from the best terminal. Catch all 11 before All Hands starts.</p>
     <div class="row"><button id="play" class="big">Break out</button><span id="tbest"></span></div>
-    <p class="help"><span class="desk"><kbd>←</kbd><kbd>→</kbd> steer <kbd>Space</kbd> pounce</span><span class="mob">Drag to steer, tap to pounce</span></p>
+    <p class="help"><span class="desk"><kbd>←</kbd><kbd>→</kbd> steer <kbd>Space</kbd> pounce</span><span class="mob">Drag one thumb to steer. Tap with the other to pounce.</span></p>
   </div>
   <div id="board1" class="board"></div>
   <p class="credit">Real map of the park © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors · Made for <a href="/">rex-agent</a></p>

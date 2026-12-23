@@ -64,13 +64,15 @@ const DETAIL = `
 float h3(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
 float n3d(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
 void surf(inout vec3 c){
+${SMALL ? `  if(vRm.y<-2.5){c*=.99;return;}if(vRm.y<-1.5){return;}
+  if(vRm.y>-.5){if(vRm.x>.74&&vRm.z<.01)c*=.82+.3*n3d(vOp*.3);return;}` : ''}
   float px=length(fwidth(vOp)),near=clamp(1.-px*7.,0.,1.);
   if(vRm.y<-2.5){float b=n3d(vOp*vec3(26.,5.,26.));c*=.62+.75*b;dH=b*.03*near;return;}
   if(vRm.y<-1.5){c*=.72+.55*n3d(vOp*9.);return;}
   if(vRm.y<-.5){
     vec3 n=normalize(vOn);vec2 d=normalize(n.xz+1e-5);float u=dot(vOp.xz,vec2(-d.y,d.x)),v=vOp.y/max(.2,sqrt(1.-min(.96,n.y*n.y)));vec2 t=vec2(u*2.1,v*1.9);t.x+=.5*mod(floor(t.y),2.);vec2 f=fract(t);
-    float k=clamp(1.-px*3.2,0.,1.),id=h3(vec3(floor(t),3.)),w=n3d(vOp*.35)*.6+n3d(vOp*1.7)*.4;
-    c*=mix(1.,.72+.5*id,k)*(.68+.56*w);c=mix(c,c*vec3(.72,.76,.72),smoothstep(.52,.78,n3d(vOp*.8+7.)));
+    float k=clamp(1.-px*3.2,0.,1.),id=h3(vec3(floor(t),3.)),w=${SMALL ? 'n3d(vOp*.35)' : 'n3d(vOp*.35)*.6+n3d(vOp*1.7)*.4'};
+    c*=mix(1.,.72+.5*id,k)*(.68+.56*w);${SMALL ? '' : 'c=mix(c,c*vec3(.72,.76,.72),smoothstep(.52,.78,n3d(vOp*.8+7.)));'}
     float cx=abs(f.x-.5)*2.;c*=1.-k*(.5*smoothstep(.72,1.,cx)+.45*smoothstep(.82,1.,f.y));dH=((1.-cx*cx)*.07+(1.-f.y)*.06)*k;return;}
   if(vRm.x>.74&&vRm.z<.01){
     float up=abs(normalize(vOn).y),big=n3d(vOp*.22)*.6+n3d(vOp*.9)*.4,run=n3d(vec3(vOp.x*2.6,vOp.y*.16,vOp.z*2.6)),g=n3d(vOp*14.);

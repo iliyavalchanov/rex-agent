@@ -195,7 +195,7 @@ const caught = () => vips.reduce((n, v) => n + (v.st === 3), 0);
 
 function reset() {
   for (const e of says.splice(0)) e.e.remove(); for (const b of bombs) scene.remove(b.m); for (const c of clones) scene.remove(c.root); bombs = []; clones = []; fans = []; cine = leap = null; cur = null; clearTimeout(giftT); $('banner').classList.remove('on'); $('place').classList.remove('on');
-  Object.assign(G, { t: 0, time: 40, score: 0, slow: 1, slowT: 0, shake: 0, combo: 0, comboT: 0, best: 0, believers: 0, over: 0, won: false, chat: 7, lastSec: 99, flat: 0, seen: {}, tip: 0, camOff: Math.PI, bigSaid: 0 });
+  Object.assign(G, { t: 0, time: coarse ? 50 : 40, score: 0, slow: 1, slowT: 0, shake: 0, combo: 0, comboT: 0, best: 0, believers: 0, over: 0, won: false, chat: 7, lastSec: 99, flat: 0, seen: {}, tip: 0, camOff: Math.PI, bigSaid: 0 });
   Object.assign(P, { x: 156, z: 62, h: -Math.PI / 2, v: 0, st: 0, kx: 0, kz: 0, y: 15, vy: 0, R: R0, b: 0, slow: 0, thin: 0, inv: 0, open: 1, look: 0, fat: 0, tip: 0, pw: null, pwT: 0, cd: 0, gR: 0 });
   rex.tail = 1; rex.bulges.length = 0; rex.root.rotation.set(0, 0, 0); rex.setHat('none');
   for (const v of vips) { v.st = 0; v.o.visible = false; dress(v.fig, false); v.el.className = 'f'; } for (const m of cultM) m.count = 0;
@@ -245,8 +245,8 @@ function simVip(dt) {
   if ((v.said -= dt) <= 0 && d < 50) { v.said = v.boss ? 5 : 99; say(v.n, v.boss ? pickOne(BOSS_LINES) : v.pre, () => (v.st === 1 ? [v.x, v.y + v.H * 1.12, v.z] : null), 3.4); }
   if (!cine && !leap && v.air <= 0 && d < P.R * .5 + v.rad + .8) bite(v);
 }
-const reach = () => P.R * .95 + 7;
-function lock() { const v = cur; if (!v || v.st !== 1 || v.air > 0) return 9; const d = v.d ?? 99; let q = Math.atan2(v.x - P.x, v.z - P.z) - P.h; q = Math.abs(Math.atan2(Math.sin(q), Math.cos(q))); return q < 1.05 ? d / reach() : 9; }
+const reach = () => (P.R * .95 + 7) * (coarse ? 1.2 : 1);
+function lock() { const v = cur; if (!v || v.st !== 1 || v.air > 0) return 9; const d = v.d ?? 99; let q = Math.atan2(v.x - P.x, v.z - P.z) - P.h; q = Math.abs(Math.atan2(Math.sin(q), Math.cos(q))); return q < (coarse ? 1.3 : 1.05) ? d / reach() : 9; }
 function doPounce() {
   if (cine || leap || intro || P.cd > 0 || P.slow > 0 || !(G.state === 'play' || G.demo)) return; const k = lock(); leap = { t: 0, T: .5, x: P.x, z: P.z, v: k <= 1 ? cur : null, miss: k > 1 && k < 1.7 }; A.dash(); A.roar(.35); rex.sqV -= 5; puff(P.x, .2, P.z, 16, DUST, P.R * 1.5, .4, .5);
   if (leap.v) { P.h = Math.atan2(cur.x - P.x, cur.z - P.z); G.slow = .45; G.slowT = .3; } G.pounced = 1;
@@ -277,7 +277,9 @@ function gift(k) {
 function win() { G.won = true; G.bonus = Math.round(G.time) * 100; G.score += G.bonus; G.time = 20; P.gR = 17; cur = null; A.win(); clearTimeout(giftT); setTimeout(() => banner('Everyone uses Rex now', '20 seconds of joy. Flatten Sofia Tech Park.', undefined, 4), 300); for (let i = 0; i < 6; i++) setTimeout(() => puff(P.x + rand(-9, 9), 12, P.z + rand(-9, 9), 40, PARTY, 13, .5), i * 260); hud(true); }
 
 // ---------- input ----------
-const keys = {}, ptr = { on: false, id: null, x: 0, sx: 0, t: 0, moved: 0 };
+const keys = {}, ptr = { on: false, id: null, x: 0, sx: 0, y: 0, t: 0, moved: 0, far: 90, full: 60 };
+// touch: the first thumb is the stick, wherever it lands; any other finger pounces
+const stick = $('stick'), stickAt = () => { stick.style.transform = `translate(${ptr.sx}px,${ptr.y}px)`; stick.firstElementChild.style.transform = `translate(${clamp(ptr.x - ptr.sx, -46, 46)}px,0)`; };
 addEventListener('keydown', (e) => {
   if (e.repeat) return; const k = e.code; if (e.metaKey || e.ctrlKey) return; keys[k] = true; const btn = e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement; if (/^(Arrow|Space)/.test(k) && !(btn && k === 'Space')) e.preventDefault();
   if (G.state === 'play') { if (k === 'Space' || k === 'KeyW' || k === 'ArrowUp') doPounce(); if (k === 'Escape' || k === 'KeyP') pause(); } else if (G.state === 'pause') { if (k === 'Escape' || k === 'KeyP') resume(); }
@@ -286,17 +288,19 @@ addEventListener('keydown', (e) => {
   if (k === 'KeyM') toggleMute();
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
-$('c').addEventListener('pointerdown', (e) => { if (G.state === 'title') { play(); return; } if (G.state !== 'play') return; e.preventDefault(); focus(); Object.assign(ptr, { on: true, id: e.pointerId, x: e.clientX, sx: e.clientX, t: performance.now(), moved: 0 }); });
-addEventListener('pointermove', (e) => { if (!ptr.on || e.pointerId !== ptr.id) return; ptr.x = e.clientX; ptr.moved = Math.max(ptr.moved, Math.abs(ptr.x - ptr.sx)); if (Math.abs(ptr.x - ptr.sx) > 90) ptr.sx = ptr.x - Math.sign(ptr.x - ptr.sx) * 90; });
-for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => { if (e.pointerId !== ptr.id || !ptr.on) return; ptr.on = false; if (t === 'pointerup' && ptr.moved < 12 && performance.now() - ptr.t < 260) doPounce(); });
+$('c').addEventListener('pointerdown', (e) => { if (G.state === 'title') { play(); return; } if (G.state !== 'play') return; e.preventDefault(); if (ptr.on && e.pointerId !== ptr.id) { doPounce(); return; } focus(); const touch = e.pointerType !== 'mouse'; Object.assign(ptr, { on: true, id: e.pointerId, x: e.clientX, sx: e.clientX, y: e.clientY, t: performance.now(), moved: 0, far: touch ? 58 : 90, full: touch ? 46 : 60 }); if (touch) { stick.className = 'on'; stickAt(); } });
+addEventListener('pointermove', (e) => { if (!ptr.on || e.pointerId !== ptr.id) return; ptr.x = e.clientX; ptr.moved = Math.max(ptr.moved, Math.abs(ptr.x - ptr.sx)); if (Math.abs(ptr.x - ptr.sx) > ptr.far) ptr.sx = ptr.x - Math.sign(ptr.x - ptr.sx) * ptr.far; stickAt(); });
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => { if (e.pointerId !== ptr.id || !ptr.on) return; ptr.on = false; stick.className = ''; if (t === 'pointerup' && ptr.moved < 12 && performance.now() - ptr.t < 260) doPounce(); });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; if (G.state === 'play' && !G.bot) pause(); }); document.addEventListener('visibilitychange', () => { if (document.hidden && G.state === 'play' && !G.bot) pause(); });
 $('c').addEventListener('contextmenu', (e) => e.preventDefault()); $('pounce').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); doPounce(); });
 let muted = store.get('mute', false); function toggleMute() { muted = !muted; store.set('mute', muted); A.setOn(!muted); $('mute').textContent = muted ? 'Muted' : 'Sound'; }
 $('mute').textContent = muted ? 'Muted' : 'Sound'; $('mute').onclick = (e) => { toggleMute(); e.currentTarget.blur(); }; $('pausebtn').onclick = (e) => { e.currentTarget.blur(); pause(); }; $('resume').onclick = resume; $('quit').onclick = () => { setState('play'); G.time = 0; }; $('play').onclick = play; $('again').onclick = play;
 function pause() { setState('pause'); A.setPlaying(false); } function resume() { setState('play'); A.setPlaying(true); }
-function setState(s) { G.state = s; document.body.dataset.state = s; if (s !== 'play') { ptr.on = false; $('mark').style.display = 'none'; } }
+function setState(s) { G.state = s; document.body.dataset.state = s; if (s !== 'play') { ptr.on = false; stick.className = ''; $('mark').style.display = 'none'; } }
 function play() { A.start(); A.setOn(!muted); A.setLevel(1); G.demo = false; reset(); setState('play'); A.setPlaying(true); document.activeElement?.blur?.(); focus(); }
-function steer() { if (G.bot || G.demo) return (G.bot || autopilot)(); let s = 0; if (keys.KeyA || keys.ArrowLeft) s--; if (keys.KeyD || keys.ArrowRight) s++; if (ptr.on) s += clamp((ptr.x - ptr.sx) / 60, -1, 1); return clamp(s, -1, 1); }
+function steer() { if (G.bot || G.demo) return (G.bot || autopilot)(); let s = 0; if (keys.KeyA || keys.ArrowLeft) s--; if (keys.KeyD || keys.ArrowRight) s++; if (ptr.on) { const v = clamp((ptr.x - ptr.sx) / ptr.full, -1, 1); s += Math.sign(v) * Math.abs(v) ** 1.35; } s = clamp(s, -1, 1); return coarse ? homing(s) : s; }
+// a thumb is less exact than a key, so on touch Rex leans towards the one he chases, and gives way as you steer
+function homing(s) { if (!cur || cur.st !== 1 || (cur.d ?? 99) > 80) return s; let q = Math.atan2(cur.x - P.x, cur.z - P.z) - P.h; q = Math.atan2(Math.sin(q), Math.cos(q)); return Math.abs(q) > 1.15 ? s : clamp(s + clamp(-q * 1.8, -1, 1) * .6 * (1 - Math.abs(s)), -1, 1); }
 // the demo behind the title plays by the same rules
 let apT = 0, apA = 0; function autopilot() { const v = cur, w = G.won ? walls.find((q) => !q.st && q.T.id !== 'tower') || { x: 0, z: 0 } : v || { x: 0, z: 0 }; if ((apT -= .016) <= 0) { apT = .12; const g = Math.atan2(w.x - P.x, w.z - P.z); apA = G.won ? g : choose(P.x, P.z, P.h, 26, P.R * .4 + 1, [[g, 2.6]], true); } let q = apA - P.h; q = Math.atan2(Math.sin(q), Math.cos(q)); const k = lock(); if (v && k < .85 && Math.random() < (G.skill ?? 1) * .12) doPounce(); return clamp(-q * 2.6, -1, 1); }
 
@@ -352,14 +356,14 @@ function present(dt, rdt) {
   for (let i = 0; i < PN; i++) { const p = parts[i]; if (p.l <= 0) { if (!p.z0) { partM.setMatrixAt(i, tmpM.makeScale(0, 0, 0)); p.z0 = 1; } continue; } p.z0 = 0; p.l -= dt * p.d; p.vy -= p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; if (p.y < .05) { p.y = .05; p.vy *= -.35; p.vx *= .7; p.vz *= .7; } partM.setMatrixAt(i, tmpM.compose(tmpP.set(p.x, p.y, p.z), tmpQ.setFromEuler(tmpE.set(p.r + G.t * 4, p.r, 0)), tmpS.setScalar(Math.max(0, p.s * Math.min(1, p.l * 2.2))))); } partM.instanceMatrix.needsUpdate = true;
   for (const r of rings) if (r.l > 0) { r.l -= dt / r.T; const t = 1 - Math.max(0, r.l); r.m.scale.setScalar(r.R * (1 - (1 - t) ** 3) + .01); r.m.material.opacity = Math.max(0, r.l) * .5; if (r.l <= 0) r.m.visible = false; }
   // camera: low, right behind him, so the park stands up in front of you
-  const tall = W2 < H2 * .9, turnK = 1 - Math.exp(-4.2 * rdt); let d = camH - P.h; d = Math.atan2(Math.sin(d), Math.cos(d)); camH = P.h + d * (1 - turnK); let D = (R * 1.55 + 5.5) * (tall ? 1.25 : 1), H = R * 1.3 + 3.8, yaw = camH, lx = Math.sin(camH) * R * 1.6, lz = Math.cos(camH) * R * 1.6, ly = R * .92, q = 1 - Math.exp(-9 * rdt);
+  const tall = W2 < H2 * .9, turnK = 1 - Math.exp(-4.2 * rdt); let d = camH - P.h; d = Math.atan2(Math.sin(d), Math.cos(d)); camH = P.h + d * (1 - turnK); let D = (R * 1.55 + 5.5) * (tall ? 1.4 : 1), H = (R * 1.3 + 3.8) * (tall ? 1.18 : 1), yaw = camH, lx = Math.sin(camH) * R * 1.6, lz = Math.cos(camH) * R * 1.6, ly = R * .92, q = 1 - Math.exp(-9 * rdt);
   if (intro || G.camOff > .001) { if (!intro) G.camOff = damp(G.camOff, 0, 3.4, rdt); if (G.camOff < .01) G.camOff = 0; yaw = camH + G.camOff; const f = clamp(G.camOff / Math.PI); H = lerp(H, 3.2, f); D = lerp(D, 26, f); lx *= 1 - f; lz *= 1 - f; if (intro) { tv.set(P.x, P.y * .5 + R * .9 + 5, P.z); tv2.set(104, 3, 74); q = camK ? 1 : 1 - Math.exp(-6 * rdt); camP.lerp(tv2, camK ? 1 : .02); look.lerp(tv, q); camK = 0; } }
   if (!intro) {
     if (cine) { yaw = P.h + Math.PI - cine.side * .75; D = (R * 1.5 + 3.5) * (P.pw === 'founder' ? 1.4 : 1); H = R * .85; lx = Math.sin(P.h) * R * .25; lz = Math.cos(P.h) * R * .25; ly = R * .72; q = 1 - Math.exp(-13 * rdt); } else if (over) { yaw = P.h + Math.PI - .5 + G.over * .12; D = R * 2.2 + 5; H = R * .9 + 2; lx = lz = 0; q = 1 - Math.exp(-3 * rdt); }
     tv.set(P.x + lx, P.y * .4 + ly, P.z + lz); tv2.set(P.x - Math.sin(yaw) * D, P.y * .3 + H, P.z - Math.cos(yaw) * D); look.lerp(tv, camK ? 1 : q); camP.lerp(tv2, camK ? 1 : G.camOff ? 1 - Math.exp(-7 * rdt) : q); camK = 0;
   }
   G.shake = Math.max(0, G.shake - rdt * 2.4); const sh = calm ? 0 : G.shake ** 2 * .28; cam.position.set(camP.x + Math.sin(G.rt * 71) * sh, Math.max(.6, camP.y + Math.sin(G.rt * 83) * sh), camP.z + Math.sin(G.rt * 67) * sh); cam.lookAt(look); cam.rotateZ((calm ? 0 : P.st * .035) + Math.sin(G.rt * 59) * sh * .02);
-  G.fv = damp(G.fv || 0, over || cine ? 0 : P.b, 6, rdt); cam.fov = (tall ? 70 : 56) + (calm ? 0 : G.fv * 13); cam.near = .3; cam.updateProjectionMatrix(); $('speed').style.opacity = over || cine || calm ? 0 : clamp(G.fv * 1.3 - .35);
+  G.fv = damp(G.fv || 0, over || cine ? 0 : P.b, 6, rdt); cam.fov = (tall ? 80 : 56) + (calm ? 0 : G.fv * 13); cam.near = .3; cam.updateProjectionMatrix(); $('speed').style.opacity = over || cine || calm ? 0 : clamp(G.fv * 1.3 - .35);
   if (G.cd) { cam.position.set(...G.cd.slice(0, 3)); cam.lookAt(...G.cd.slice(3, 6)); }
   const S = coarse ? 46 + R * 1.5 : 68 + R * 1.8, sc = sun.shadow.camera; if (Math.abs(sc.right - S) > S * .04) { sc.left = sc.bottom = -S; sc.right = sc.top = S; sc.near = 1; sc.far = S * 6; sc.updateProjectionMatrix(); sun.shadow.normalBias = S * .0016; } const tx = S * 2 / sun.shadow.mapSize.x * 4, fx = P.x + Math.sin(camH) * S * .62, fz = P.z + Math.cos(camH) * S * .62; sun.target.position.set(Math.round(fx / tx) * tx, 0, Math.round(fz / tx) * tx); sun.position.copy(sun.target.position).addScaledVector(KEY, S * 3); sky.position.copy(cam.position); fill.position.copy(cam.position); fill.target.position.set(P.x, R * .5, P.z);
   if (grass) { gc.value.set(cam.position.x + Math.sin(camH) * GS * .72, cam.position.z + Math.cos(camH) * GS * .72, 0); gt.value = G.rt; } cull(); lens.ca.value = calm ? 0 : .4 * (G.ca = Math.max(0, G.ca - rdt * .09)) + G.fv * .0004; dom(rdt); { const c = cine && !intro ? 1 : 0; lens.dof.value.z = damp(lens.dof.value.z, c * 1.1, 7, rdt); if (lens.dof.value.z < .02) lens.dof.value.z = 0; const D = Math.hypot(cam.position.x - P.x, cam.position.y - P.R * .7, cam.position.z - P.z); lens.dof.value.x = D; lens.dof.value.y = P.R * 1.1; }
