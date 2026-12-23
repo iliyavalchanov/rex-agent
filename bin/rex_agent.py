@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.35.7"
+VERSION = "1.35.8"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -3072,14 +3072,11 @@ def cmd_ui(args):
         return True
 
     def refresher():
-        seen, heard, alone, lifted, queue = None, time.time(), 0, {}, None
+        seen, heard, alone, wanted, lifted, queue = None, time.time(), 0, 0, {}, None
         if not DEMO:
             reading()
             if lead():
                 seen = shared(None)[1]
-            elif os.path.exists(SHARED + ".json"):
-                dirty.clear()
-                ask()
             try:
                 queue = select.kqueue()
                 queue.control([select.kevent(os.open(STATE_DIR, os.O_RDONLY), select.KQ_FILTER_VNODE, select.KQ_EV_ADD | select.KQ_EV_CLEAR,
@@ -3103,10 +3100,15 @@ def cmd_ui(args):
             # This list can have asked Rex itself after the other process did.
             if shot and shot.get("at", now) >= alone:
                 settle(show(shot.get("rows"), shot.get("problem") or "", shot.get("panes") or [], shot.get("windows") or [], shot.get("inputs") or []), lifted)
-            if dirty.is_set() or (now - heard > 90 and now - alone > 30):
+                if shot.get("at", now) >= wanted:
+                    wanted = 0
+            if dirty.is_set():
                 dirty.clear()
-                alone = now
+                wanted = wanted or now
                 ask()
+            # To ask Rex reads every session file and takes 200 MB, so a list does it only without an answer.
+            if (wanted and (now - wanted > 3 or not state["loaded"])) or (now - heard > 90 and now - alone > 30):
+                alone, wanted = now, 0
                 rows, problem = poll()
                 settle(show(rows, problem, LAST["panes"], LAST["windows"]), lifted)
             if queue:
