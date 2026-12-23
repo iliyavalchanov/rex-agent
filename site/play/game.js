@@ -60,7 +60,7 @@ const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(40, 1, .1, 16
 scene.fog = new THREE.Fog(HAZE, 1, 1000);
 const KEY = new V3(-.58, .5, .5).normalize(), SUN = KEY; // a clear winter morning, sun in the east
 const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, uniforms: { sun: { value: SUN }, disc: { value: 14 } }, vertexShader: 'varying vec3 d;void main(){d=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: `uniform vec3 sun;uniform float disc;varying vec3 d;
-float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
+float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
 float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<7;i++){s+=a*n(p);p=mat2(1.6,1.2,-1.2,1.6)*p+3.7;a*=.5;}return s;}
 float dens(vec2 p){float w=fbm(p*.7+9.);return smoothstep(.46,.86,fbm(p+w*.9)+.16*(w-.5));}
 void main(){vec3 q=normalize(d);float y=q.y,a=max(0.,dot(q,sun)),w=pow(max(0.,dot(normalize(vec3(q.x,0.001,q.z)),normalize(vec3(sun.x,0.,sun.z)))),2.);
@@ -83,20 +83,20 @@ function resize() { W2 = innerWidth || 1; H2 = innerHeight || 1; const pr = Math
 addEventListener('resize', resize);
 
 // ---------- the ground: painted from the real map, kept sharp by the shader ----------
-const LAWN = 'vec3 lawnC(vec2 p,float n1,float n2){float st=smoothstep(-.12,.12,sin((p.x*.42+p.y*.9)*1.05));return mix(vec3(.30,.41,.17),vec3(.44,.50,.23),n1)*(.80+.26*n2)*(.95+.1*st);}';
+const LAWN = 'vec3 lawnC(vec2 p,float n1,float n2){float st=smoothstep(-.12,.12,sin((p.x*.42+p.y*.9)*1.05));return mix(vec3(.31,.36,.18),vec3(.47,.46,.27),n1)*(.80+.26*n2)*(.95+.1*st);}';
 const lamps = lampSpots().filter((_, i) => i % 2).slice(0, 118), hash = 'float h2(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5);}float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y);}';
 const gm = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }), gu = { mA: { value: null }, mB: { value: null } };
 gm.onBeforeCompile = (s) => {
   Object.assign(s.uniforms, gu); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 wp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nwp=(modelMatrix*vec4(position,1.)).xyz;');
-  s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 wp;uniform sampler2D mA,mB;float gRough,gGlow;${hash}${LAWN}`).replace('#include <color_fragment>', `
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 wp;uniform sampler2D mA,mB;float gRough,gGlow,gH=0.;vec3 bumpG(vec3 N,vec3 sp,float h){vec3 dx=dFdx(sp),dy=dFdy(sp),r1=cross(dy,N),r2=cross(N,dx);float det=dot(dx,r1);return normalize(abs(det)*N-sign(det)*(dFdx(h)*r1+dFdy(h)*r2)+N*1e-9);}${hash}${LAWN}`).replace('#include <color_fragment>', `
   vec2 p=wp.xz;vec2 mu=vec2((p.x+${GX}.)/${GX * 2}.,(p.y-(${GZ0}.))/${GZ1 - GZ0}.);float inn=step(0.,mu.x)*step(mu.x,1.)*step(0.,mu.y)*step(mu.y,1.);vec3 a=texture2D(mA,mu).rgb*inn,b=texture2D(mB,mu).rgb*inn;float aa=fwidth(p.x)+fwidth(p.y);
   float road=smoothstep(.42,.58,a.r),pave=smoothstep(.42,.58,a.g)*(1.-road),grass=max(smoothstep(.4,.6,a.b),1.-inn)*(1.-road)*(1.-pave);float dt=clamp(1.-aa*3.,0.,1.),n1=ns(p*.35),n2=ns(p*2.3),n3=ns(p*11.);
   vec3 grav=vec3(.50,.48,.44)*(.85+.2*n1+.14*n3*dt);
   vec3 lawn=lawnC(p,n1,n2)*(1.+.3*(ns(p*vec2(26.,17.))-.5)*dt);
-  vec2 pv=p*vec2(1.25,2.5);pv.x+=.5*mod(floor(pv.y),2.);vec2 pf=abs(fract(pv)-.5);float jo=smoothstep(.46-aa,.5,max(pf.x,pf.y*1.0));vec3 stone=mix(vec3(.62,.54,.5),vec3(.72,.62,.55),h2(floor(pv)))*(.9+.14*n2);stone*=1.-.32*jo*clamp(1.-aa*2.2,0.,1.);
+  vec2 pv=p*vec2(2.2,4.4);pv.x+=.5*mod(floor(pv.y),2.);vec2 pf=abs(fract(pv)-.5);float jo=smoothstep(.46-aa,.5,max(pf.x,pf.y*1.0));vec3 stone=mix(vec3(.62,.54,.5),vec3(.72,.62,.55),h2(floor(pv)))*(.9+.14*n2);stone*=1.-.32*jo*clamp(1.-aa*3.5,0.,1.);stone*=.86+.24*ns(p*.55+3.);gH=-jo*.022*clamp(1.-aa*3.5,0.,1.);
   float pud=smoothstep(.5,.72,ns(p*.16)+.22*n2-.05);vec3 asph=vec3(.33,.33,.35)*(.85+.25*n3*dt+.12*n1);asph=mix(asph,vec3(.27,.27,.30),pud*.6);asph=mix(asph,vec3(.88,.86,.82),smoothstep(.3,.55,b.r)*.8);
   vec3 c=mix(mix(mix(grav,lawn,grass),stone,pave),asph,road);float sn=smoothstep(.86,1.05,b.b+.3*(ns(p*1.1)-.5)+.3*(ns(p*.45)-.5)+.12*(ns(p*4.7)-.5)+.1*(n3-.5)*dt)*(1.-road)*(1.-pave*.75);c=mix(c,vec3(.86,.85,.95)*(.92+.1*n3*dt),sn);
-  gRough=mix(mix(.95,.6,pave),mix(.62,.2,pud),road);gRough=mix(gRough,.85,sn);gGlow=b.g;diffuseColor.rgb=c*c*1.18;`).replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gRough;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=diffuseColor.rgb*vec3(1.,.62,.27)*gGlow*3.4;');
+  gRough=mix(mix(.95,.6,pave),mix(.62,.2,pud),road);gRough=mix(gRough,.85,sn);gH=mix(gH*pave,n3*.02*dt*(1.-pud),road);c*=1.-.3*road*dt*(1.-smoothstep(.006,.022,abs(ns(p*.32+4.)+.16*ns(p*2.6)-.6)));gGlow=b.g;diffuseColor.rgb=c*c*1.18;`).replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gRough;').replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal=bumpG(normal,-vViewPosition,gH);').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=diffuseColor.rgb*vec3(1.,.62,.27)*gGlow*3.4;');
 };
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(2600, 2600).rotateX(-Math.PI / 2), gm); ground.receiveShadow = true; scene.add(ground);
 
@@ -362,7 +362,7 @@ function present(dt, rdt) {
   G.fv = damp(G.fv || 0, over || cine ? 0 : P.b, 6, rdt); cam.fov = (tall ? 70 : 56) + (calm ? 0 : G.fv * 13); cam.near = .3; cam.updateProjectionMatrix(); $('speed').style.opacity = over || cine || calm ? 0 : clamp(G.fv * 1.3 - .35);
   if (G.cd) { cam.position.set(...G.cd.slice(0, 3)); cam.lookAt(...G.cd.slice(3, 6)); }
   const S = coarse ? 46 + R * 1.5 : 68 + R * 1.8, sc = sun.shadow.camera; if (Math.abs(sc.right - S) > S * .04) { sc.left = sc.bottom = -S; sc.right = sc.top = S; sc.near = 1; sc.far = S * 6; sc.updateProjectionMatrix(); sun.shadow.normalBias = S * .0016; } const tx = S * 2 / sun.shadow.mapSize.x * 4, fx = P.x + Math.sin(camH) * S * .62, fz = P.z + Math.cos(camH) * S * .62; sun.target.position.set(Math.round(fx / tx) * tx, 0, Math.round(fz / tx) * tx); sun.position.copy(sun.target.position).addScaledVector(KEY, S * 3); sky.position.copy(cam.position); fill.position.copy(cam.position); fill.target.position.set(P.x, R * .5, P.z);
-  if (grass) { gc.value.set(cam.position.x + Math.sin(camH) * GS * .72, cam.position.z + Math.cos(camH) * GS * .72, 0); gt.value = G.rt; } cull(); lens.ca.value = calm ? 0 : .4 * (G.ca = Math.max(0, G.ca - rdt * .09)) + G.fv * .0012; dom(rdt); { const c = cine && !intro ? 1 : 0; lens.dof.value.z = damp(lens.dof.value.z, c * 1.1, 7, rdt); if (lens.dof.value.z < .02) lens.dof.value.z = 0; const D = Math.hypot(cam.position.x - P.x, cam.position.y - P.R * .7, cam.position.z - P.z); lens.dof.value.x = D; lens.dof.value.y = P.R * 1.1; }
+  if (grass) { gc.value.set(cam.position.x + Math.sin(camH) * GS * .72, cam.position.z + Math.cos(camH) * GS * .72, 0); gt.value = G.rt; } cull(); lens.ca.value = calm ? 0 : .4 * (G.ca = Math.max(0, G.ca - rdt * .09)) + G.fv * .0004; dom(rdt); { const c = cine && !intro ? 1 : 0; lens.dof.value.z = damp(lens.dof.value.z, c * 1.1, 7, rdt); if (lens.dof.value.z < .02) lens.dof.value.z = 0; const D = Math.hypot(cam.position.x - P.x, cam.position.y - P.R * .7, cam.position.z - P.z); lens.dof.value.x = D; lens.dof.value.y = P.R * 1.1; }
 }
 function dom(dt) {
   for (let i = says.length; i--;) { const s = says[i]; s.l -= dt; const p = s.l > 0 && G.state !== 'title' && !cine ? s.at() : null; if (!p) { if (cine && s.l > 0) { s.e.style.visibility = 'hidden'; continue; } s.e.remove(); says.splice(i, 1); continue; } const [x, y, f] = project(...p), h = s.e.firstChild.offsetWidth / 2, H = s.e.firstChild.offsetHeight; s.e.style.visibility = f ? '' : 'hidden'; s.e.style.transform = `translate(${clamp(x, h + 10, W2 - h - 10) | 0}px,${clamp(y - 88, 118 + H, H2 - 150) | 0}px)`; }

@@ -34,7 +34,7 @@ export class Post {
     o+=texture2D(tB,v).rgb*glow;o*=1.-vig*smoothstep(.35,.95,length(c)*1.25);gl_FragColor=vec4(o,1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
-    vec3 g=gl_FragColor.rgb;float l=dot(g,vec3(.3,.59,.11));g=mix(vec3(l),g,1.1);g=mix(g,g*g*(3.-2.*g),.32);g+=vec3(-.012,.0,.02)*(1.-smoothstep(0.,.45,l))+vec3(.018,.006,-.014)*smoothstep(.5,1.,l);
+    vec3 g=gl_FragColor.rgb;float l=dot(g,vec3(.3,.59,.11));g=mix(vec3(l),g,1.02);g=mix(g,g*g*(3.-2.*g),.32);g+=vec3(-.012,.0,.02)*(1.-smoothstep(0.,.45,l))+vec3(.018,.006,-.014)*smoothstep(.5,1.,l);
     g+=(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5)/255.;gl_FragColor=vec4(g,1.);}`,
     { ...U({ t: this.main.texture, tA: null, tB: this.ups[0].texture, t1: this.mips[1].texture, t2: this.mips[2].texture, tD: this.main.depthTexture, px: new THREE.Vector2(), ca: 0, vig: .2, glow: .07, aoK: 1, sharp: 0, dof: new THREE.Vector4() }), nf }, { toneMapped: true });
   }
