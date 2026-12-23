@@ -249,6 +249,14 @@
       <p>Run <code>rex-agent doctor</code>. If that does not help, <a href="https://github.com/iliyavalchanov/rex-agent/issues">open an issue</a>.</p>
     </div>
   </section>
+
+  <section id="play">
+    <h2>One more thing: a game</h2>
+    <p>Not everyone at my company agrees that Rex is the best terminal. So now there is a game about it. You are Rex, you break out of our office in Sofia, and you have to catch 11 coworkers before All Hands starts.</p>
+    <a class="thumb play" href="/play"><img src="/assets/play.jpg" alt="Rex, a grinning purple dinosaur, lands in front of an office tower. Desks and chairs fly out of the building behind it." loading="lazy"></a>
+    <p class="play-go"><a class="btn" href="/play">Play the game</a></p>
+    <p class="note">It runs in the browser, on a computer or a phone. It has sound.</p>
+  </section>
 </div>
 
 <footer>
@@ -257,7 +265,33 @@
     <p>Not affiliated with Anthropic, OpenAI or Superlogical.</p>
   </div>
 </footer>
+<aside class="promo" id="promo" aria-label="The Rex game" hidden>
+  <div class="promo-pic"><button type="button" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+  <div class="promo-in">
+    <b>Rex is loose in Sofia Tech Park</b>
+    <p>A game about the best terminal. <i>Catch 11 coworkers before All Hands.</i></p>
+    <a href="/play">Play the game <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg></a>
+  </div>
+</aside>
 <script>
+  (function () {
+    var key = "rex-agent:game-card-closed", card = document.getElementById("promo");
+    var closed = false, install = document.querySelector(".install");
+    try { closed = localStorage.getItem(key) !== null; } catch (e) {}
+    var show = function () {
+      if (window.innerWidth <= 720 && install.getBoundingClientRect().bottom > 0) return;
+      window.removeEventListener("scroll", show);
+      card.hidden = false;
+    };
+    if (!closed) {
+      window.addEventListener("scroll", show, { passive: true });
+      show();
+    }
+    card.querySelector("button").addEventListener("click", function () {
+      card.hidden = true;
+      try { localStorage.setItem(key, "1"); } catch (e) {}
+    });
+  })();
   document.querySelectorAll("[data-copy]").forEach(function (button) {
     var label = button.textContent;
     button.addEventListener("click", function () {

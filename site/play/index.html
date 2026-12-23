@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8">
+<title>Rex terminal rampage</title>
+<meta name="description" content="A 3D chase game about an office feud over which terminal to use. Steer Rex through Sofia Tech Park and catch 11 coworkers before All Hands starts.">
+<meta property="og:title" content="Rex is loose in Sofia Tech Park">
+<meta property="og:description" content="My coworkers are running from the best terminal. Catch all 11 before All Hands starts.">
+<meta property="og:image" content="https://rex.iliya.ai/assets/play-og.jpg">
+<meta property="og:url" content="https://rex.iliya.ai/play">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1a1c19">
+<base href="/play/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23020617'/%3E%3Cpath d='M8 9l4 4-4 4' fill='none' stroke='%23f2c55c' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M15 10h9M15 16h9M8 23h16' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@500;600;700&family=Geist+Mono:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+</head>
+<body data-state="load">
+<canvas id="c" aria-label="Game view"></canvas>
+<div id="world" aria-hidden="true"></div>
+<div id="flash"></div>
+<div id="speed"></div>
+
+<section id="hud" aria-live="off">
+  <div class="goal"><div id="gface" class="f"></div><div><b id="goal">Get out</b><span id="goals"></span></div></div>
+  <div class="clock"><b id="time">40</b><span><i class="w" style="font-style:normal">seconds </i>to All Hands</span></div>
+  <div class="score"><b id="got">0 of 11</b><span><i id="score">0</i> points</span></div>
+  <div id="faces"></div>
+  <canvas id="map" width="340" height="340" aria-hidden="true"></canvas>
+  <div class="turbo"><span>Smash things to run faster</span><i class="bar"><u id="turbo"></u></i></div>
+  <button id="pounce"><b>Pounce</b><kbd>Space</kbd></button>
+  <div id="tools"><button id="mute" aria-label="Sound on or off">Sound</button><button id="pausebtn" aria-label="Pause">Pause</button></div>
+</section>
+<div id="place"><b></b><span></span></div>
+<div id="mark"><i></i><span id="markt"></span></div>
+<div id="banner"><div class="mug"></div><div><b></b><span></span></div></div>
+<div id="count"></div>
+
+<section id="title" class="screen">
+  <div class="wrap">
+    <h1>Rex is loose in Sofia Tech Park</h1>
+    <p class="lead">Your coworkers are running from the best terminal. Catch all 11 before All Hands starts.</p>
+    <div class="row"><button id="play" class="big">Break out</button><span id="tbest"></span></div>
+    <p class="help"><span class="desk"><kbd>←</kbd><kbd>→</kbd> steer <kbd>Space</kbd> pounce</span><span class="mob">Drag to steer, tap to pounce</span></p>
+  </div>
+  <div id="board1" class="board"></div>
+  <p class="credit">Real map of the park © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors · Made for <a href="/">rex-agent</a></p>
+</section>
+
+<section id="paused" class="screen"><h2>Paused</h2><button id="resume" class="big">Keep running</button><button id="quit" class="plain">End run</button></section>
+
+<section id="over" class="screen"><div class="wrap2">
+  <div class="sheet">
+    <h2 id="otitle"></h2>
+    <p id="oquote"></p>
+    <div id="ofaces"></div>
+    <img id="ophoto" alt="The team at the Christmas party" hidden>
+    <div class="nums"><div><b id="oscore"></b><span id="obest"></span></div><div><b id="oflat"></b><span id="oflatl"></span></div><div><b id="obel"></b><span>passers-by converted</span></div></div>
+    <div class="row"><button id="again" class="big">Run again</button><button id="copy" class="plain">Copy result</button></div>
+  </div>
+  <div id="board2" class="board"></div>
+</div></section>
+<div id="load"><b>Rex</b><span id="loadt">Opening a new window</span><i class="bar"><u id="loadb"></u></i></div>
+<script type="module" src="game.js"></script>
+</body>
+</html>

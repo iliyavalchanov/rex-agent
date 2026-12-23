@@ -219,6 +219,6 @@ The recording and the screenshots show a demo workspace with made-up sessions. `
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The names and photos of people in the game, `site/play`, are not under this license. The map data in `site/play/park.js` is from OpenStreetMap contributors, under the Open Database License.
 
 This project is not affiliated with Anthropic or Superlogical.
