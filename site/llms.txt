@@ -76,7 +76,7 @@ Every feature works with Claude Code and with Codex. Differences are under "Diff
 
 ### Script
 - `rex-agent --json` and `rex-agent --json --detail` print every session with its state, last prompt and last reply.
-- Commands: `start`, `tell`, `press`, `show`, `go`, `close`, `idle`, `ask`, `queue`, `history`, `limits`, `sound`, `spare`, `update`, `doctor`. The README lists them all.
+- Commands: `start`, `tell`, `press`, `show`, `go`, `close`, `idle`, `ask`, `queue`, `history`, `remind`, `limits`, `sound`, `spare`, `update`, `doctor`. The README lists them all.
 
 ## Requirements
 
