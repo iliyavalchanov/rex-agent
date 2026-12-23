@@ -249,8 +249,8 @@ class Install(unittest.TestCase):
         self.script("install.sh")
         self.script("install.sh")
         self.assertNotIn("block close", self.read("calls"))
-        self.write(".local/share/rex-agent/bin/rex-agent",
-                   self.read(".local/share/rex-agent/bin/rex-agent").replace("def replaced", "def older").replace("= replaced()", "= older()"))
+        self.write(".local/share/rex-agent/bin/rex_agent.py",
+                   self.read(".local/share/rex-agent/bin/rex_agent.py").replace("def replaced", "def older").replace("= replaced()", "= older()"))
         self.script("install.sh")
         self.assertIn("block close -s s1 b1", self.read("calls"))
 

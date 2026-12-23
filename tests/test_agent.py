@@ -18,7 +18,7 @@ import unicodedata
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fakes import AGENT, World
+from fakes import AGENT, CODE, World
 
 
 def batch(count, name="s"):
@@ -190,7 +190,7 @@ class Codex(World):
         self.assertEqual(json.loads(self.run_agent("--json"))["codex_limits"], {})
 
     def test_limits_follow_the_agent_of_the_buttons(self):
-        loader = importlib.machinery.SourceFileLoader("rex_agent_limits", AGENT)
+        loader = importlib.machinery.SourceFileLoader("rex_agent_limits", CODE)
         module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(module)
         window = {"name": "week", "percent": 1, "resets_at": None}
@@ -316,7 +316,7 @@ class Codex(World):
 
 class AboveCodex(unittest.TestCase):
     def setUp(self):
-        loader = importlib.machinery.SourceFileLoader("rex_agent_above", AGENT)
+        loader = importlib.machinery.SourceFileLoader("rex_agent_above", CODE)
         spec = importlib.util.spec_from_loader(loader.name, loader)
         self.agent = importlib.util.module_from_spec(spec)
         sys.dont_write_bytecode = True
@@ -391,7 +391,7 @@ class AboveCodex(unittest.TestCase):
 class NothingLeft(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        loader = importlib.machinery.SourceFileLoader("rex_agent_marks", AGENT)
+        loader = importlib.machinery.SourceFileLoader("rex_agent_marks", CODE)
         spec = importlib.util.spec_from_loader(loader.name, loader)
         cls.agent = importlib.util.module_from_spec(spec)
         loader.exec_module(cls.agent)
@@ -459,7 +459,7 @@ class Merged(World):
         return {"claude": claude, "codex": {"type": "response_item", "payload": codex}}
 
     def check(self, wanted, *events):
-        loader = importlib.machinery.SourceFileLoader("rex_agent_merged", AGENT)
+        loader = importlib.machinery.SourceFileLoader("rex_agent_merged", CODE)
         agent = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(agent)
         for name in ("claude", "codex"):
@@ -553,7 +553,7 @@ class Merged(World):
                              {"claude": "%02d" % days[0], "codex": "%02d" % days[1]})
 
     def test_the_last_message_is_found_far_from_the_end(self):
-        loader = importlib.machinery.SourceFileLoader("rex_agent_prompted", AGENT)
+        loader = importlib.machinery.SourceFileLoader("rex_agent_prompted", CODE)
         agent = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(agent)
         path = os.path.join(self.home, "long.jsonl")
@@ -573,7 +573,7 @@ class Merged(World):
 
 class Cost(World):
     def test_the_model_follows_the_transcript(self):
-        loader = importlib.machinery.SourceFileLoader("rex_agent_cost", AGENT)
+        loader = importlib.machinery.SourceFileLoader("rex_agent_cost", CODE)
         agent = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(agent)
         agent.PROJECTS = os.path.join(self.home, "projects")
@@ -693,7 +693,7 @@ class Tab(World):
         self.world(1)
         code = ("import importlib.machinery as m, importlib.util as u, sys; sys.dont_write_bytecode = True; "
                 "l = m.SourceFileLoader('agent', %r); a = u.module_from_spec(u.spec_from_loader('agent', l)); l.exec_module(a); "
-                "print(a.dock({'w9'}), a.dock({'w1'}), a.dock({'w1'}))" % AGENT)
+                "print(a.dock({'w9'}), a.dock({'w1'}), a.dock({'w1'}))" % CODE)
         out = subprocess.run([sys.executable, "-c", code], env=self.env, cwd=self.home, capture_output=True, text=True, timeout=60)
         self.assertEqual(out.stdout.strip(), "None 1 0", out.stderr)
         self.assertEqual(len(self.lists("w1")), 1)
@@ -836,6 +836,7 @@ class List(World):
         path = os.path.join(self.home, "copy", "rex-agent")
         os.makedirs(os.path.dirname(path))
         shutil.copy(AGENT, path)
+        shutil.copy(CODE, os.path.dirname(path))
         return path
 
     def test_the_button_updates_and_the_list_starts_again(self):
@@ -843,7 +844,7 @@ class List(World):
         path = self.copy()
         self.release("v99.0.0", """sed -e 's/^VERSION = .*/VERSION = "99.0.0"/' -e 's/ Agents/ Newer agents/' %s > "$HOME/next"
 mv "$HOME/next" %s
-""" % (AGENT, path))
+""" % (CODE, os.path.join(os.path.dirname(path), "rex_agent.py")))
         master = self.open(agent=path)
         self.wait_for(master, " Update to 99.0.0 ")
         self.assertIn("\x1b[24;2H", self.seen)
@@ -1098,6 +1099,13 @@ mv "$HOME/next" %s
         time.sleep(1)
         self.assertEqual(self.sharing(), pid)
         self.assertEqual(subprocess.run(["/bin/ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout.split()[-1], "share")
+
+    def test_a_list_keeps_the_command_line_that_rex_looks_for(self):
+        self.world(1)
+        master = self.open(command=("ui", "--docked"))
+        self.wait_for(master, "topic 1.")
+        lines = subprocess.run(["/bin/ps", "-axo", "command="], capture_output=True, text=True).stdout.splitlines()
+        self.assertTrue([line for line in lines if line.endswith(" %s ui --docked" % AGENT)])
 
     def test_the_process_behind_the_lists_starts_again(self):
         self.world(1)
@@ -1659,7 +1667,7 @@ mv "$HOME/next" %s
             self.assertEqual(json.load(f), {"block": "b1"})
 
     def test_typed_text_pastes_and_enter_go_to_the_agent_apart(self):
-        agent = importlib.util.module_from_spec(importlib.util.spec_from_loader("ra", importlib.machinery.SourceFileLoader("ra", AGENT)))
+        agent = importlib.util.module_from_spec(importlib.util.spec_from_loader("ra", importlib.machinery.SourceFileLoader("ra", CODE)))
         agent.__loader__.exec_module(agent)
         raw = "look \x1b[200~/a/b.png\x1b[201~ no\x7f\r"
         self.assertEqual(agent.pieces(raw), ["look ", "\x1b[200~/a/b.png\x1b[201~", " no\x7f", "\r"])
@@ -1886,7 +1894,7 @@ class Reminders(World):
 
     @classmethod
     def setUpClass(cls):
-        loader = importlib.machinery.SourceFileLoader("rex_agent_reminders", AGENT)
+        loader = importlib.machinery.SourceFileLoader("rex_agent_reminders", CODE)
         cls.agent = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(cls.agent)
 

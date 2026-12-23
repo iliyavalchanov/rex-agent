@@ -11,6 +11,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AGENT = os.path.join(ROOT, "bin", "rex-agent")
+CODE = os.path.join(ROOT, "bin", "rex_agent.py")
 
 REX = r'''#!%s
 import fcntl, json, os, sys
