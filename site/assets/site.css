@@ -77,6 +77,8 @@ p { margin: 0 0 14px; }
 .thumb img { display: block; width: 100%; border-radius: 6px; box-shadow: 0 10px 26px rgba(2, 6, 23, 0.28); }
 .row .clip { margin-top: 18px; }
 .clip video, .clip img { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 10px 26px rgba(2, 6, 23, 0.28); background: #0b0d11; }
+a.thumb.play { display: block; margin-top: 22px; }
+.play-go { margin: 18px 0 0; }
 .phones { display: grid; grid-template-columns: repeat(2, minmax(0, 270px)); gap: clamp(14px, 5vw, 44px); justify-content: center; }
 .phone { background: #020617; border-radius: clamp(18px, 5vw, 34px); padding: clamp(14px, 4vw, 26px) clamp(5px, 1.4vw, 10px); box-shadow: 0 14px 34px rgba(2, 6, 23, 0.32); }
 .phone img { display: block; width: 100%; height: auto; border-radius: 6px; }
