@@ -4,6 +4,7 @@ import glob
 import hashlib
 import json
 import os
+import py_compile
 import re
 import shlex
 import shutil
@@ -21,7 +22,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.35.5"
+VERSION = "1.35.6"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2532,6 +2533,330 @@ def cmd_undock(args):
     print("Closed %d sessions list%s." % (len(bars), "" if len(bars) == 1 else "s"))
 
 
+# Python keeps the compiled form of a file that it imports, but not of one that it runs. Compiling this file takes 25 MB.
+COMPILED = """
+import sys
+sys.path.pop(0)
+import importlib.machinery, importlib.util
+path = sys.argv[1]
+spec = importlib.util.spec_from_loader("rex_agent", importlib.machinery.SourceFileLoader("rex_agent", path))
+sys.argv = sys.argv[1:]
+code = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(code)
+code.main()
+"""
+
+
+def source():
+    try:
+        found = os.stat(os.path.abspath(__file__))
+        return found.st_ino, found.st_mtime_ns, found.st_size
+    except OSError:
+        return None
+
+
+def compiles():
+    try:
+        with open(os.path.abspath(__file__), encoding="utf-8") as f:
+            compile(f.read(), __file__, "exec")
+    except (OSError, SyntaxError, ValueError):
+        return False
+    try:
+        py_compile.compile(os.path.abspath(__file__), doraise=True)
+    except (OSError, py_compile.PyCompileError):
+        pass
+    return True
+
+
+def cmd_share(args):
+    """The process behind the open lists. It asks Rex, shares what it finds, and does the work that only one process may do."""
+    import fcntl
+    import select
+
+    for name in ("REX_BLOCK", "REX_SESSION"):
+        os.environ.pop(name, None)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    fd = os.open(SHARED + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+    for left in range(5, -1, -1):
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            # A list that looks if this process runs holds the lock for a moment.
+            if not left:
+                return
+            time.sleep(0.05)
+    os.ftruncate(fd, 0)
+    os.write(fd, b"%d" % os.getpid())
+    lists = os.open(SHARED + ".open", os.O_CREAT | os.O_RDWR, 0o600)
+    lock, dirty, stop = threading.Lock(), threading.Event(), threading.Event()
+    listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
+    server, ended, hosted = "server", set(), set()
+    usage = {"busy": time.time(), "running": False, "pids": set(), "closed": False, "copy": None}
+    mark = source()
+
+    def row_key(r):
+        return r["rex"]["block_id"] if r["rex"] else "pid:%s" % r["pid"]
+
+    def announce(rows):
+        now, again = time.time(), False
+        for r in rows:
+            key, was = row_key(r), settled.get(row_key(r))
+            if r["state"] not in ALERTS or was in (None, r["state"]):
+                settled[key] = r["state"]
+                continue
+            age = now - (r["since"] or 0)
+            if age < 2 or (r["state"] == "done" and r["goal"] and age < 60):
+                again = True
+                continue
+            settled[key] = r["state"]
+            if not (r["state"] == "done" and r["goal"]):
+                alert(r)
+        for key in set(settled) - {row_key(r) for r in rows}:
+            del settled[key]
+        if again:
+            timer = threading.Timer(2, dirty.set)
+            timer.daemon = True
+            timer.start()
+
+    def follow(window_id):
+        folder = os.path.join(tempfile.gettempdir(), "sessions-bar")
+        try:
+            os.makedirs(folder, exist_ok=True)
+            os.close(os.open(os.path.join(folder, window_id.replace(":", "_")), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        except OSError:
+            return
+        try:
+            agent, block = started_clean(window_id) or (None, None)
+        except Exception:
+            agent, block = None, None
+        # Claude Code shows the list itself before the first message, so a pane would open only to close again.
+        # When Claude Code does not report that in time, for example while it asks for a login, the pane opens.
+        until = time.time() + (8 if agent == "claude" else 0)
+        while time.time() < until and not stop.is_set():
+            if os.path.exists(shows_list(block)):
+                return
+            time.sleep(0.1)
+        for _ in range(10):
+            try:
+                if dock({window_id}, above=agent == "codex") is not None:
+                    return
+            except Exception:
+                pass
+            time.sleep(0.2)
+
+    def listen(session_id):
+        try:
+            proc = subprocess.Popen([REX, "events", "-s", session_id, "--json"], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            return
+        listeners[session_id] = proc
+        view = rex_json("session", "inspect", session_id, "--json", check=False)
+        tabs[session_id] = {"shown": view.get("active_window_id"), "before": None, "since": 0,
+                            "open": {w.get("window_id") for w in view.get("windows") or []}}
+        moved = threading.Event()
+
+        def tidy():
+            while session_id in listeners:
+                moved.wait()
+                moved.clear()
+                close_lone_lists(session_id)
+
+        threading.Thread(target=tidy, daemon=True).start()
+        for line in proc.stdout:
+            if '"client_connected"' in line or '"client_disconnected"' in line or '"client_connection_changed"' in line:
+                continue
+            tab = tabs[session_id]
+            if '"session_destroyed"' in line:
+                try:
+                    gone = json.loads(line).get("type") == "session_destroyed"
+                except ValueError:
+                    gone = False
+                if gone:
+                    ended.add(session_id)
+                    proc.terminate()
+                    if tab["open"] & hosted:
+                        threading.Thread(target=after_close, args=(session_id, False), daemon=True).start()
+                    dirty.set()
+                    break
+            # The Rex app can undo a close. So it first takes the pane out of its tab, and block_closed comes much later.
+            if ('"session_view_changed"' in line or '"block_closed"' in line):
+                moved.set()
+            if "window_c" in line:
+                kind, window_id = tab_event(line)
+                if kind == "window_created":
+                    tab["open"].add(window_id)
+                    threading.Thread(target=follow, args=(window_id,), daemon=True).start()
+                elif kind == "active_window_changed":
+                    tab.update(shown=window_id, before=tab["shown"], since=time.time())
+                elif kind == "window_closed":
+                    tab["open"].discard(window_id)
+                    if window_id == tab["shown"] or (window_id == tab["before"] and time.time() - tab["since"] < 1):
+                        if tab["open"] or window_id in hosted:
+                            threading.Thread(target=after_close, args=(session_id, bool(tab["open"])), daemon=True).start()
+            dirty.set()
+        listeners.pop(session_id, None)
+        tabs.pop(session_id, None)
+        moved.set()
+
+    def hear(session_id):
+        with lock:
+            if session_id in listeners or session_id in ended:
+                return
+            listeners[session_id] = None
+        threading.Thread(target=listen, args=(session_id,), daemon=True).start()
+
+    def arrive(session_id):
+        time.sleep(0.3)
+        for w in rex_json("session", "inspect", session_id, "--json", check=False).get("windows", []):
+            if w.get("window_id"):
+                threading.Thread(target=follow, args=(w["window_id"],), daemon=True).start()
+
+    def watch():
+        """A new Rex session has its first tab from the start, so no window_created event reports that tab."""
+        try:
+            proc = subprocess.Popen([REX, "events", "--json"], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            return
+        listeners[server] = proc
+        for line in proc.stdout:
+            if '"session_created"' not in line:
+                continue
+            try:
+                event = json.loads(line)
+                session_id = event["payload"]["session"]["session_id"] if event["type"] == "session_created" else None
+            except (ValueError, KeyError, TypeError):
+                session_id = None
+            if session_id:
+                hear(session_id)
+                threading.Thread(target=arrive, args=(session_id,), daemon=True).start()
+                dirty.set()
+        listeners.pop(server, None)
+
+    def share(rows, problem):
+        try:
+            with open(SHARED + ".tmp", "w") as f:
+                json.dump({"rows": rows, "problem": problem, "panes": LAST["panes"], "windows": LAST["windows"], "inputs": LAST["inputs"],
+                           "owned": owned, "settled": settled, "lifted": lifted, "lead": None, "at": asked}, f)
+            os.replace(SHARED + ".tmp", SHARED + ".json")
+        except (OSError, TypeError, ValueError):
+            pass
+
+    def load_limits():
+        if usage["running"]:
+            return
+        usage["running"] = True
+
+        def run():
+            try:
+                if refresh_limits():
+                    dirty.set()
+            finally:
+                usage["running"] = False
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def keep_history(rows):
+        """Another process copies the sessions, so that the list stays quick. A closed session is copied soon."""
+        pids = {r["pid"] for r in rows}
+        usage["closed"] = usage["closed"] or bool(usage["pids"] - pids)
+        usage["pids"] = pids
+        if usage["copy"] and usage["copy"].poll() is None:
+            return
+        if history_due(60 if usage["closed"] else HISTORY_EVERY):
+            usage["closed"] = False
+            usage["copy"] = subprocess.Popen(["/usr/bin/nice", "-n", "10", sys.executable, os.path.abspath(__file__), "history", "--sync"],
+                                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def lift():
+        if lift_lists(rows, lifted):
+            timer = threading.Timer(1.5, dirty.set)
+            timer.daemon = True
+            timer.start()
+
+    def start_waiting():
+        if len(open_sessions(rows)) < MAX_SESSIONS and waiting() and fill()[0]:
+            dirty.set()
+
+    def guard():
+        """End when no list is open, and when another version is in place. The open lists then start that one.
+        A list writes to its file when it wants new data."""
+        alone, was, checked = 0, mark, 0
+        queue = select.kqueue()
+        queue.control([select.kevent(lists, select.KQ_FILTER_VNODE, select.KQ_EV_ADD | select.KQ_EV_CLEAR, select.KQ_NOTE_WRITE)], 0)
+        while not stop.is_set():
+            if queue.control(None, 1, 1):
+                dirty.set()
+            if time.time() - checked < 1:
+                continue
+            checked = time.time()
+            try:
+                fcntl.flock(lists, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(lists, fcntl.LOCK_UN)
+                alone += 1
+            except OSError:
+                alone = 0
+            now = source()
+            if now not in (None, was):
+                was = now
+                if compiles():
+                    break
+            if alone > 3:
+                break
+        stop.set()
+        dirty.set()
+
+    try:
+        if time.time() - os.path.getmtime(SHARED + ".json") < 90:
+            before = load(SHARED + ".json", {})
+            for kept, name in ((owned, "owned"), (settled, "settled"), (lifted, "lifted")):
+                kept.update(before.get(name) or {})
+    except OSError:
+        pass
+    signal.signal(signal.SIGTERM, lambda *_: (stop.set(), dirty.set()))
+    threading.Thread(target=guard, daemon=True).start()
+    while not stop.is_set():
+        problem, asked = "", time.time()
+        try:
+            rows = collect()[0]
+        except RexError as e:
+            rows, problem = None, str(e)
+        except Exception as e:
+            rows, problem = None, "refresh failed: %s" % e
+        share(rows, problem)
+        if rows is not None:
+            kept = json.dumps([owned, settled, lifted])
+            hosted.update(r["rex"]["window_id"] for r in rows if r["rex"])
+            inputs = [one for one in (input_of(i.get("session_id")) for i in LAST["inputs"] or []) if one]
+            jobs = (lambda: announce(rows + [{"rex": {"block_id": one["block"]}, "pid": one["block"], "state": one["state"], "since": one["since"],
+                                              "goal": None, "name": INPUT_LABEL, "topic": ""} for one in inputs]),
+                    lambda: follow_labels(rows, owned), lift, lambda: leave_lists(rows, worked), rename_lists, lambda: keep_history(rows), start_waiting)
+            for job in jobs:
+                try:
+                    job()
+                except Exception:
+                    pass
+            if json.dumps([owned, settled, lifted]) != kept:
+                share(rows, problem)
+        if any(r["state"] == "working" for r in rows or []):
+            usage["busy"] = time.time()
+        if usage["busy"] > (limits().get("fetched_at") or 0):
+            load_limits()
+        if server not in listeners:
+            listeners[server] = None
+            threading.Thread(target=watch, daemon=True).start()
+        for sid in {r["rex"]["session_id"] for r in rows or [] if r["rex"]} | {w["session_id"] for w in LAST["windows"]}:
+            hear(sid)
+        stop.wait(1)
+        dirty.wait(timeout=30)
+        dirty.clear()
+    for proc in list(listeners.values()):
+        if proc is not None:
+            proc.terminate()
+
+
 def cmd_ui(args):
     import codecs
     import fcntl
@@ -2551,16 +2876,14 @@ def cmd_ui(args):
              "help": False, "feet": [], "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
              "button": None, "codex": None, "aside": False, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "shape": "default",
              "picker": None, "proposals": [], "asked": None}
-    listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
     agents = [a for a in AGENTS if installed(a)]
-    server, ended, hosted = "server", set(), set()
-    lead = {"fd": None}
-    usage = {"busy": time.time(), "running": False, "pids": set(), "closed": False, "copy": None}
+    usage = {"running": False}
     home = my_rex_session()
     me = os.environ.get("REX_BLOCK")
     docked = getattr(args, "docked", False)
 
-    fitted, started = {"done": False, "lifted": False}, {"file": None, "key": 0}
+    fitted, started = {"done": False, "lifted": False}, {"file": None, "key": 0, "share": 0, "open": None}
+    poked, poke = os.pipe()
 
     def row_key(r):
         return r["rex"]["block_id"] if r["rex"] else "pid:%s" % r["pid"]
@@ -2642,196 +2965,6 @@ def cmd_ui(args):
             row = next((r for r in state["rows"] if row_key(r) == state["current"]), None)
         return re.sub(r"[\x00-\x1f\x7f-\x9f]", "", label_of(row)) if row else BAR_LABEL
 
-    def glance():
-        view = rex_json("session", "inspect", home, "--json", check=False)
-        for w in view.get("windows", []):
-            if any(b.get("block_id") == me for layer in w.get("layers", []) for b in layer.get("blocks", [])):
-                with lock:
-                    track({"window_id": w.get("window_id"), "focused": w.get("focused_block_id"),
-                           "active": w.get("window_id") == view.get("active_window_id"),
-                           "input": any(b.get("label") in INPUT_LABELS for layer in w.get("layers", []) for b in layer.get("blocks", []))}, state["rows"])
-                redraw.set()
-                return
-
-    def announce(rows):
-        now, again = time.time(), False
-        for r in rows:
-            key, was = row_key(r), settled.get(row_key(r))
-            if r["state"] not in ALERTS or was in (None, r["state"]):
-                settled[key] = r["state"]
-                continue
-            age = now - (r["since"] or 0)
-            if age < 2 or (r["state"] == "done" and r["goal"] and age < 60):
-                again = True
-                continue
-            settled[key] = r["state"]
-            if not (r["state"] == "done" and r["goal"]):
-                alert(r)
-        for key in set(settled) - {row_key(r) for r in rows}:
-            del settled[key]
-        if again:
-            timer = threading.Timer(2, dirty.set)
-            timer.daemon = True
-            timer.start()
-
-    def follow(window_id):
-        folder = os.path.join(tempfile.gettempdir(), "sessions-bar")
-        try:
-            os.makedirs(folder, exist_ok=True)
-            os.close(os.open(os.path.join(folder, window_id.replace(":", "_")), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-        except OSError:
-            return
-        try:
-            agent, block = started_clean(window_id) or (None, None)
-        except Exception:
-            agent, block = None, None
-        # Claude Code shows the list itself before the first message, so a pane would open only to close again.
-        # When Claude Code does not report that in time, for example while it asks for a login, the pane opens.
-        until = time.time() + (8 if agent == "claude" else 0)
-        while time.time() < until and not stop.is_set():
-            if os.path.exists(shows_list(block)):
-                return
-            time.sleep(0.1)
-        for _ in range(10):
-            try:
-                if dock({window_id}, above=agent == "codex") is not None:
-                    return
-            except Exception:
-                pass
-            time.sleep(0.2)
-
-    def catch_up(old):
-        """The old leading list closed with its tab, so no list heard that this tab closed."""
-        hosted.update(r["rex"]["window_id"] for r in old.get("rows") or [] if r.get("rex"))
-        tab = next((p["window_id"] for p in old.get("panes") or [] if p["block_id"] == old.get("lead")), None)
-        was = next((w for w in old.get("windows") or [] if w["window_id"] == tab), None)
-        if was and was.get("active") and not any(w["window_id"] == tab for w in LAST["windows"]):
-            more = any(w["session_id"] == was["session_id"] for w in LAST["windows"])
-            if more or tab in hosted:
-                after_close(was["session_id"], more)
-
-    def listen(session_id):
-        try:
-            proc = subprocess.Popen([REX, "events", "-s", session_id, "--json"], stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, text=True)
-        except OSError:
-            return
-        listeners[session_id] = proc
-        view = rex_json("session", "inspect", session_id, "--json", check=False)
-        tabs[session_id] = {"shown": view.get("active_window_id"), "before": None, "since": 0,
-                            "open": {w.get("window_id") for w in view.get("windows") or []}}
-        moved = threading.Event()
-
-        def tidy():
-            while session_id in listeners:
-                moved.wait()
-                moved.clear()
-                close_lone_lists(session_id)
-
-        threading.Thread(target=tidy, daemon=True).start()
-        for line in proc.stdout:
-            if '"client_connected"' in line or '"client_disconnected"' in line or '"client_connection_changed"' in line:
-                continue
-            tab = tabs[session_id]
-            if '"session_destroyed"' in line:
-                try:
-                    gone = json.loads(line).get("type") == "session_destroyed"
-                except ValueError:
-                    gone = False
-                if gone:
-                    ended.add(session_id)
-                    proc.terminate()
-                    if not DEMO and tab["open"] & hosted:
-                        threading.Thread(target=after_close, args=(session_id, False), daemon=True).start()
-                    dirty.set()
-                    break
-            # The Rex app can undo a close. So it first takes the pane out of its tab, and block_closed comes much later.
-            if not DEMO and ('"session_view_changed"' in line or '"block_closed"' in line):
-                moved.set()
-            if not DEMO and "window_c" in line:
-                kind, window_id = tab_event(line)
-                if kind == "window_created":
-                    tab["open"].add(window_id)
-                    threading.Thread(target=follow, args=(window_id,), daemon=True).start()
-                elif kind == "active_window_changed":
-                    tab.update(shown=window_id, before=tab["shown"], since=time.time())
-                elif kind == "window_closed":
-                    tab["open"].discard(window_id)
-                    if window_id == tab["shown"] or (window_id == tab["before"] and time.time() - tab["since"] < 1):
-                        if tab["open"] or window_id in hosted:
-                            threading.Thread(target=after_close, args=(session_id, bool(tab["open"])), daemon=True).start()
-            if me and not DEMO and session_id == home and '"session_view_changed"' in line:
-                try:
-                    glance()
-                except Exception:
-                    pass
-            dirty.set()
-        listeners.pop(session_id, None)
-        tabs.pop(session_id, None)
-        moved.set()
-
-    def hear(session_id):
-        with lock:
-            if session_id in listeners or session_id in ended:
-                return
-            listeners[session_id] = None
-        threading.Thread(target=listen, args=(session_id,), daemon=True).start()
-
-    def arrive(session_id):
-        time.sleep(0.3)
-        for w in rex_json("session", "inspect", session_id, "--json", check=False).get("windows", []):
-            if w.get("window_id"):
-                threading.Thread(target=follow, args=(w["window_id"],), daemon=True).start()
-
-    def watch():
-        """A new Rex session has its first tab from the start, so no window_created event reports that tab."""
-        try:
-            proc = subprocess.Popen([REX, "events", "--json"], stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, text=True)
-        except OSError:
-            return
-        listeners[server] = proc
-        for line in proc.stdout:
-            if '"session_created"' not in line:
-                continue
-            try:
-                event = json.loads(line)
-                session_id = event["payload"]["session"]["session_id"] if event["type"] == "session_created" else None
-            except (ValueError, KeyError, TypeError):
-                session_id = None
-            if session_id:
-                hear(session_id)
-                threading.Thread(target=arrive, args=(session_id,), daemon=True).start()
-                dirty.set()
-        listeners.pop(server, None)
-
-    def leading():
-        """One list asks Rex and shares what it finds. The lists in the other tabs read that."""
-        if DEMO or lead["fd"] is not None:
-            return True
-        try:
-            os.makedirs(STATE_DIR, exist_ok=True)
-            fd = os.open(SHARED + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
-        except OSError:
-            return True
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            os.close(fd)
-            return False
-        lead["fd"] = fd
-        dirty.set()
-        return True
-
-    def share(rows, problem):
-        try:
-            with open(SHARED + ".tmp", "w") as f:
-                json.dump({"rows": rows, "problem": problem, "panes": LAST["panes"], "windows": LAST["windows"], "inputs": LAST["inputs"],
-                           "owned": owned, "settled": settled, "lifted": lifted, "lead": me}, f)
-            os.replace(SHARED + ".tmp", SHARED + ".json")
-        except (OSError, TypeError, ValueError):
-            pass
-
     def shared(seen):
         try:
             found = os.stat(SHARED + ".json")
@@ -2906,37 +3039,94 @@ def cmd_ui(args):
         threading.Thread(target=run, daemon=True).start()
         redraw.set()
 
-    def source():
-        try:
-            found = os.stat(os.path.abspath(__file__))
-            return found.st_ino, found.st_mtime_ns, found.st_size
-        except OSError:
-            return None
-
     def replaced():
         """True when another version of this file is in place and it can start, but not while the user types."""
         mark = source()
         if mark in (None, started["file"]) or state["pasting"] or state["opening"] or state["starting"] or time.time() - started["key"] < 2:
             return False
-        try:
-            with open(os.path.abspath(__file__), encoding="utf-8") as f:
-                compile(f.read(), __file__, "exec")
+        if compiles():
             return True
-        except (OSError, SyntaxError, ValueError):
-            started["file"] = mark
-            return False
+        started["file"] = mark
+        return False
 
-    def keep_history(rows):
-        """Another process copies the sessions, so that the list stays quick. A closed session is copied soon."""
-        pids = {r["pid"] for r in rows}
-        usage["closed"] = usage["closed"] or bool(usage["pids"] - pids)
-        usage["pids"] = pids
-        if usage["copy"] and usage["copy"].poll() is None:
+    def reading():
+        """While a list is open, it holds this file. The process that asks Rex ends when no list holds it."""
+        if DEMO:
             return
-        if history_due(60 if usage["closed"] else HISTORY_EVERY):
-            usage["closed"] = False
-            usage["copy"] = subprocess.Popen(["/usr/bin/nice", "-n", "10", sys.executable, os.path.abspath(__file__), "history", "--sync"],
-                                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            started["open"] = os.open(SHARED + ".open", os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(started["open"], fcntl.LOCK_SH)
+        except OSError:
+            pass
+
+    def ask():
+        if started["open"] is not None:
+            os.pwrite(started["open"], b".", 0)
+
+    def lead():
+        """One process asks Rex and shares what it finds. True when this list had to start it."""
+        if time.time() - started["share"] < 5:
+            return False
+        try:
+            fd = os.open(SHARED + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError:
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            started["share"] = time.time()
+            proc = subprocess.Popen([sys.executable, "-c", COMPILED, os.path.abspath(__file__), "share"], cwd=HOME, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            os.ftruncate(fd, 0)
+            os.write(fd, b"%d" % proc.pid)
+        except OSError:
+            return False
+        finally:
+            os.close(fd)
+        return True
+
+    def refresher():
+        seen, heard, alone, lifted, queue = None, time.time(), 0, {}, None
+        if not DEMO:
+            reading()
+            if lead():
+                seen = shared(None)[1]
+            elif os.path.exists(SHARED + ".json"):
+                dirty.clear()
+                ask()
+            try:
+                queue = select.kqueue()
+                queue.control([select.kevent(os.open(STATE_DIR, os.O_RDONLY), select.KQ_FILTER_VNODE, select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                                             select.KQ_NOTE_WRITE)], 0)
+            except OSError:
+                queue = None
+        while not stop.is_set():
+            if DEMO:
+                dirty.wait(timeout=30)
+                dirty.clear()
+                if not stop.is_set():
+                    rows, problem = poll()
+                    settle(show(rows, problem, LAST["panes"], LAST["windows"]), lifted)
+                    stop.wait(1)
+                continue
+            lead()
+            shot, seen = shared(seen)
+            now = time.time()
+            if shot:
+                heard, lifted = now, shot.get("lifted") or {}
+            # This list can have asked Rex itself after the other process did.
+            if shot and shot.get("at", now) >= alone:
+                settle(show(shot.get("rows"), shot.get("problem") or "", shot.get("panes") or [], shot.get("windows") or [], shot.get("inputs") or []), lifted)
+            if dirty.is_set() or (now - heard > 90 and now - alone > 30):
+                dirty.clear()
+                alone = now
+                ask()
+                rows, problem = poll()
+                settle(show(rows, problem, LAST["panes"], LAST["windows"]), lifted)
+            if queue:
+                queue.control(None, 1, 0.2)
+            else:
+                stop.wait(0.2)
 
     def show(rows, problem, found, windows, inputs=None):
         tab = None
@@ -2952,8 +3142,9 @@ def cmd_ui(args):
             state["problem"], state["loaded"] = problem, True
         return tab
 
-    def settle(tab):
+    def settle(tab, lifted):
         redraw.set()
+        os.write(poke, b".")
         high = state["window"] in list(lifted.values())
         if high != fitted["lifted"]:
             fitted.update(done=False, lifted=high)
@@ -2963,92 +3154,6 @@ def cmd_ui(args):
             pass
         if docked and tab and tab["blocks"] <= 1:
             stop.set()
-
-    def refresher():
-        seen, heard, alone, old = None, time.time(), 0, None
-        while not stop.is_set():
-            if not leading():
-                shot, seen = shared(seen)
-                now = time.time()
-                if shot:
-                    heard, old = now, shot
-                    for kept, name in ((owned, "owned"), (settled, "settled"), (lifted, "lifted")):
-                        kept.clear()
-                        kept.update(shot.get(name) or {})
-                    if not state["loaded"]:
-                        show(shot.get("rows"), shot.get("problem") or "", shot.get("panes") or [], shot.get("windows") or [], shot.get("inputs") or [])
-                        redraw.set()
-                if dirty.is_set() or (now - heard > 90 and now - alone > 30):
-                    dirty.clear()
-                    alone = now
-                    rows, problem = poll()
-                    settle(show(rows, problem, LAST["panes"], LAST["windows"]))
-                elif shot:
-                    settle(show(shot.get("rows"), shot.get("problem") or "", shot.get("panes") or [], shot.get("windows") or [], shot.get("inputs") or []))
-                stop.wait(0.2)
-                continue
-            dirty.wait(timeout=30)
-            dirty.clear()
-            if stop.is_set():
-                break
-            rows, problem = poll()
-            tab = show(rows, problem, LAST["panes"], LAST["windows"])
-            if rows is not None and not DEMO:
-                hosted.update(r["rex"]["window_id"] for r in rows if r["rex"])
-                if old:
-                    try:
-                        catch_up(old)
-                    except Exception:
-                        pass
-                    old = None
-                try:
-                    one = input_of(home) if home else None
-                    announce(rows + ([{"rex": {"block_id": one["block"]}, "pid": one["block"], "state": one["state"], "since": one["since"],
-                                       "goal": None, "name": INPUT_LABEL, "topic": ""}] if one else []))
-                except Exception:
-                    pass
-                try:
-                    follow_labels(rows, owned)
-                except Exception:
-                    pass
-                try:
-                    if lift_lists(rows, lifted):
-                        timer = threading.Timer(1.5, dirty.set)
-                        timer.daemon = True
-                        timer.start()
-                except Exception:
-                    pass
-                try:
-                    leave_lists(rows, worked)
-                except Exception:
-                    pass
-                try:
-                    rename_lists()
-                except Exception:
-                    pass
-                try:
-                    keep_history(rows)
-                except Exception:
-                    pass
-                try:
-                    if len(open_sessions(rows)) < MAX_SESSIONS and waiting() and fill()[0]:
-                        dirty.set()
-                except Exception:
-                    pass
-            if not DEMO:
-                share(rows, problem)
-                if any(r["state"] == "working" for r in rows or []):
-                    usage["busy"] = time.time()
-                if usage["busy"] > (limits().get("fetched_at") or 0):
-                    load_limits()
-            if not DEMO and server not in listeners:
-                listeners[server] = None
-                threading.Thread(target=watch, daemon=True).start()
-            for sid in ({r["rex"]["session_id"] for r in rows or [] if r["rex"]} | {w["session_id"] for w in LAST["windows"]}
-                        | ({home} if home else set())):
-                hear(sid)
-            settle(tab)
-            stop.wait(1)
 
     def browse():
         """The l key: the closed sessions on this screen. One thread reads and searches them, so that typing stays quick."""
@@ -4155,8 +4260,10 @@ def cmd_ui(args):
                 draw()
                 point()
                 last = time.time()
-            ready, _, _ = select.select([fd], [], [], 0.2 if state["loaded"] else 0.02)
-            if ready:
+            ready, _, _ = select.select([fd, poked], [], [], 0.2 if state["loaded"] else 0.02)
+            if poked in ready:
+                os.read(poked, 4096)
+            if fd in ready:
                 read = os.read(fd, 4096)
                 data = half + decoder.decode(read)
                 # The rest of a cut mouse report must not count as keys.
@@ -4172,11 +4279,6 @@ def cmd_ui(args):
     finally:
         stop.set()
         dirty.set()
-        if lead["fd"] is not None:
-            os.close(lead["fd"])
-        for proc in list(listeners.values()):
-            if proc is not None:
-                proc.terminate()
         sys.stdout.write("\033]22;default\033\\\033[?2004l\033[?1006l\033[?1003l\033[?25h\033[?1049l\033]0;\007")
         sys.stdout.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
@@ -5856,6 +5958,7 @@ def main():
     fresh.add_argument("--on", action="store_true", help="look for a new version once an hour")
     fresh.add_argument("--off", action="store_true", help="do not look for new versions")
     fresh.set_defaults(func=cmd_update)
+    sub.add_parser("share").set_defaults(func=cmd_share)
     sub.add_parser("doctor", help="check the installation").set_defaults(func=cmd_doctor)
     args = ap.parse_args()
     try:
