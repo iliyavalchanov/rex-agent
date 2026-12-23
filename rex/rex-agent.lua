@@ -176,4 +176,11 @@ if focus_key then rex.bind(focus_key, "rex_agent_focus") end
 -- The rule for Codex reads no options.
 if rawget(_G, "REX_AGENT_RESUME") ~= false then
   rex.set("resume.trust.claude.flags.--append-system-prompt-file", { "drop", values = 1 })
+
+  -- The list does not tell Rex how to start it again, so Rex finds it by its command line.
+  rex.set("resume.trust.rex-agent", {
+    command = { { "Python", "python3" }, home .. "/.local/share/rex-agent/bin/rex-agent", "ui", "--docked" },
+    run     = { agent, "ui", "--docked" },
+    detect  = true,
+  })
 end

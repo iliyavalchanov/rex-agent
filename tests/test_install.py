@@ -309,18 +309,21 @@ esac
 class Restart(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rex"), "needs Rex")
     def test_rex_starts_a_new_agent_again(self):
-        def flags(before):
+        def rules(before):
             with tempfile.NamedTemporaryFile("w", suffix=".lua") as f:
                 f.write('%s\ndofile("%s")\n' % (before, os.path.join(ROOT, "rex", "rex-agent.lua")))
                 f.flush()
                 done = subprocess.run(["rex", "config", "check", f.name, "--json"], capture_output=True, text=True, timeout=60)
             found = json.loads(done.stdout)
             self.assertEqual(found["diagnostics"], [])
-            return next(r["rule"]["flags"] for r in found["resume_rules"] if r["name"] == "claude")
+            return {r["name"]: r["rule"] for r in found["resume_rules"]}
         option = "--append-system-prompt-file"
-        self.assertEqual(flags("")[option], {"1": "drop", "values": 1})
-        self.assertIn("--model", flags(""))
-        self.assertNotIn(option, flags("REX_AGENT_RESUME = false"))
+        self.assertEqual(rules("")["claude"]["flags"][option], {"1": "drop", "values": 1})
+        self.assertIn("--model", rules("")["claude"]["flags"])
+        self.assertEqual(rules("")["rex-agent"]["run"][1:], ["ui", "--docked"])
+        off = rules("REX_AGENT_RESUME = false")
+        self.assertNotIn(option, off["claude"]["flags"])
+        self.assertNotIn("rex-agent", off)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.35.3"
+VERSION = "1.35.4"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2490,7 +2490,7 @@ def cmd_ui(args):
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
     lock = threading.Lock()
-    dirty, redraw, stop = threading.Event(), threading.Event(), threading.Event()
+    dirty, redraw, stop, killed = threading.Event(), threading.Event(), threading.Event(), threading.Event()
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
              "help": False, "feet": [], "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
@@ -4059,8 +4059,8 @@ def cmd_ui(args):
                 stop.set()
 
     signal.signal(signal.SIGWINCH, lambda *_: (redraw.set(), fitted["done"] or dirty.set()))
-    signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    signal.signal(signal.SIGHUP, lambda *_: stop.set())
+    signal.signal(signal.SIGTERM, lambda *_: (killed.set(), stop.set()))
+    signal.signal(signal.SIGHUP, lambda *_: (killed.set(), stop.set()))
     started["file"] = source()
     threading.Thread(target=refresher, daemon=True).start()
     dirty.set()
@@ -4127,6 +4127,10 @@ def cmd_ui(args):
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
     if again:
         os.execv(sys.executable, [sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
+    if docked and me and home and not killed.is_set():
+        # After a restart, Rex runs the list in a shell. The shell must not stay when the list ends.
+        # A signal can come from a restart, and then Rex must keep the pane.
+        rex("block", "close", "-s", home, me, check=False)
 
 
 SHORTCUTS = (
