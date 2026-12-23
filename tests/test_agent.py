@@ -1,3 +1,4 @@
+import glob
 import importlib.machinery
 import importlib.util
 import json
@@ -953,6 +954,7 @@ mv "$HOME/next" %s
         self.put(world)
         master = self.open()
         self.wait_for(master, "WORKING")
+        self.until(lambda: glob.glob(self.cache("list-*.json")), master=master)
         world["panes"][1]["state"] = "done"
         self.put(world)
         os.write(master, b"r")
@@ -1076,6 +1078,69 @@ mv "$HOME/next" %s
         self.new_tab("codex")
         self.wait_for(self.open(), "topic 1.")
         self.assertEqual(self.lists_of_new_tab(5), [["vertical", "before", False]])
+
+    def sharing(self):
+        """The process behind the open lists, or None."""
+        for path in glob.glob(self.cache("list-*.lock")):
+            with open(path) as f:
+                pid = int(f.read() or 0)
+            if pid and str(pid) in subprocess.run(["/bin/ps", "-o", "pid=", "-p", str(pid)], capture_output=True, text=True).stdout.split():
+                return pid
+
+    def test_one_process_asks_rex_for_every_list(self):
+        self.world(2)
+        first = self.open()
+        self.wait_for(first, "topic 2.")
+        self.until(self.sharing, master=first)
+        pid = self.sharing()
+        second = self.open()
+        self.wait_for(second, "topic 2.")
+        time.sleep(1)
+        self.assertEqual(self.sharing(), pid)
+        self.assertEqual(subprocess.run(["/bin/ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout.split()[-1], "share")
+
+    def test_the_process_behind_the_lists_starts_again(self):
+        self.world(1)
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+        self.until(self.sharing, master=master)
+        pid = self.sharing()
+        os.kill(pid, signal.SIGKILL)
+        self.until(lambda: self.sharing() not in (None, pid), master=master)
+
+    def test_the_process_behind_the_lists_ends_with_the_last_list(self):
+        self.world(1)
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+        self.until(self.sharing, master=master)
+        os.write(master, b"q")
+        try:
+            while os.read(master, 65536):
+                pass
+        except OSError:
+            pass
+        self.until(lambda: not self.sharing())
+
+    def test_an_older_answer_does_not_replace_a_newer_one(self):
+        import fcntl
+        import hashlib
+
+        self.world(1)
+        rows = json.loads(self.run_agent("--json"))["sessions"]
+        shared = self.cache("list-%s" % hashlib.sha1(b"1 ").hexdigest()[:8])
+        lock = open(shared + ".lock", "w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+        for age, topic in ((60, "too old"), (-1, "newer")):
+            with open(shared + ".new", "w") as f:
+                json.dump({"rows": [dict(rows[0], topic=topic)], "problem": "", "panes": [], "windows": [], "owned": {}, "settled": {},
+                           "lead": None, "at": time.time() - age}, f)
+            os.replace(shared + ".new", shared + ".json")
+            time.sleep(1)
+        self.wait_for(master, "newer")
+        self.assertNotIn("too old", self.seen)
 
     def test_a_list_reads_the_rows_of_an_older_list(self):
         import fcntl
@@ -1486,9 +1551,9 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 1.")
         os.write(master, b"/")
         self.wait_for(master, "you can write now")
-        self.until(lambda: len(self.claudes()) == 2)
+        self.until(lambda: len(self.claudes()) == 2, master=master)
         os.write(master, b"\x1b")
-        self.until(lambda: len(self.claudes()) == 1)
+        self.until(lambda: len(self.claudes()) == 1, master=master)
 
     def test_a_question_before_the_prompt_comes_on_screen_and_gets_no_text(self):
         self.world(1, screen="──────\n Trust this folder?\n ❯ No, exit\n")

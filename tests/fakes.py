@@ -1,9 +1,12 @@
+import glob
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -184,7 +187,24 @@ class World(unittest.TestCase):
         os.makedirs(self.cache(""), exist_ok=True)
         with open(self.cache("spare-off"), "w"):
             pass
+        self.addCleanup(self.end_share)
         self.world(0)
+
+    def end_share(self):
+        """The process behind the lists writes to the home folder, so it ends before the folder goes."""
+        for path in glob.glob(self.cache("list-*.lock")):
+            with open(path) as f:
+                pid = f.read()
+            if not pid:
+                continue
+            for sent in (signal.SIGTERM,) + (0,) * 50:
+                try:
+                    os.kill(int(pid), sent)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+            else:
+                os.kill(int(pid), signal.SIGKILL)
 
     def world(self, sessions, **more):
         panes = [{"block": "b0", "window": "w0", "label": "rex-agent", "pid": 1, "runs": "python", "dir": self.home, "title": "", "state": "idle"}]
