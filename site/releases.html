@@ -48,6 +48,7 @@
         <p class="fixes"><b>1.35.2:</b> New agent opens the waiting session of Claude Code or Codex again. An open list could close the new tab before the session was in it, and the bottom line then showed an error that starts with <code>rex api call</code>. When Rex started again in the meantime, New agent starts a new session and does not show an empty shell.</p>
         <p class="fixes"><b>1.35.3:</b> Claude Code sessions that you open with New agent come back after the Mac or Rex restarts. Before, their tabs came back with an empty shell. Codex sessions are not affected.</p>
         <p class="fixes"><b>1.35.4:</b> The list comes back in every tab after the Mac or Rex restarts. Before, some tabs had an empty shell in its place.</p>
+        <p class="fixes"><b>1.35.5:</b> The idle sessions of Claude Code and Codex stand in the order of your last message to them, newest first, and their time counts from that message. Before, every session that came back after a restart of Rex showed the time of the restart, so the order said nothing.</p>
       </div>
     </article>
     <article class="release" id="v1.34">

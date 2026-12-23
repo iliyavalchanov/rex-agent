@@ -62,7 +62,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 | ▲ | needs you | The session waits for a permission, an answer or a login. |
 | ✔ | done | The session finished a turn in the last day, and you did not make it idle. |
 | ● | working | The session runs. |
-| ○ | idle | The session rests. It ran no turn yet, you made it idle, or its turn ended more than a day ago. |
+| ○ | idle | The session rests. It ran no turn yet, you made it idle, or its turn ended more than a day ago. The idle sessions stand in the order of your last message, newest first, and the time on the line counts from it. |
 | ✖ | failed | The session stopped with an error. |
 
 🚢 in place of the mark of a `done` or `idle` session: the session made a commit that no remote branch holds yet. The state mark comes back when the commit is pushed.

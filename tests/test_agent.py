@@ -514,6 +514,61 @@ class Merged(World):
                     f.write(json.dumps(self.lines(*event)[name]) + "\n")
         self.assertEqual(marks(), {"claude": True, "codex": True})
 
+    def test_idle_sessions_are_in_order_of_the_last_message(self):
+        self.world(2)
+        world = self.get()
+        world["panes"][1].update(state="idle", pid=os.getpid(), at="2026-12-23T09:00:00Z")
+        world["panes"][2].update(state="idle", runs="codex", title="Fix the bar | %s" % os.path.basename(self.home), at="2026-12-23T09:00:01Z")
+        self.put(world)
+        folder, rollout = os.path.join(self.home, ".claude"), os.path.join(self.home, "rollout.jsonl")
+        for name in ("sessions", "projects/p"):
+            os.makedirs(os.path.join(folder, name))
+        with open(os.path.join(folder, "sessions", "%d.json" % os.getpid()), "w") as f:
+            json.dump({"pid": os.getpid(), "sessionId": "abcd-1", "cwd": self.home, "status": "idle"}, f)
+        os.makedirs(os.path.join(self.home, ".codex"))
+        with sqlite3.connect(os.path.join(self.home, ".codex", "state_5.sqlite")) as db:
+            db.execute("CREATE TABLE threads(id TEXT, rollout_path TEXT, archived INTEGER, cwd TEXT, name TEXT, title TEXT, model TEXT)")
+            db.execute("INSERT INTO threads VALUES ('one', ?, 0, ?, NULL, 'Fix the bar', 'gpt')", (rollout, self.home))
+        db.close()
+
+        def claude(day, text, **more):
+            return dict({"type": "user", "timestamp": "2026-12-%02dT08:00:00.000Z" % day, "message": {"content": text}}, **more)
+
+        def codex(day, text):
+            return {"type": "response_item", "timestamp": "2026-12-%02dT08:00:00.000Z" % day,
+                    "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}
+
+        for days, order in (((3, 5), ["codex", "claude"]), ((6, 5), ["claude", "codex"])):
+            with open(os.path.join(folder, "projects", "p", "abcd-1.jsonl"), "w") as f:
+                for line in (claude(days[0], "fix it"), claude(20, "<command-name>/compact</command-name>"), claude(20, "a summary", isCompactSummary=True),
+                             claude(20, "a task ended", origin={"kind": "task-notification"})):
+                    f.write(json.dumps(line) + "\n")
+            with open(rollout, "w") as f:
+                for line in (codex(days[1], "fix the bar"), codex(20, "<environment_context>")):
+                    f.write(json.dumps(line) + "\n")
+            rows = json.loads(self.run_agent("--json"))["sessions"]
+            self.assertEqual([r["agent"] for r in rows], order)
+            self.assertEqual({r["agent"]: time.strftime("%d", time.gmtime(r["since"])) for r in rows},
+                             {"claude": "%02d" % days[0], "codex": "%02d" % days[1]})
+
+    def test_the_last_message_is_found_far_from_the_end(self):
+        loader = importlib.machinery.SourceFileLoader("rex_agent_prompted", AGENT)
+        agent = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(agent)
+        path = os.path.join(self.home, "long.jsonl")
+        prompt = json.dumps({"type": "user", "timestamp": "2026-12-03T08:00:00Z", "message": {"content": "fix it"}}) + "\n"
+        with open(path, "w") as f:
+            f.write(prompt + (json.dumps({"type": "assistant", "message": {"content": "x" * 90}}) + "\n") * 50)
+        first = agent.prompted_at(path, block=100)
+        self.assertEqual(first, agent.parse_time("2026-12-03T08:00:00Z"))
+        later = prompt.replace("-03T", "-04T")
+        with open(path, "a") as f:
+            f.write(later[:40])
+        self.assertEqual(agent.prompted_at(path, block=100), first)
+        with open(path, "a") as f:
+            f.write(later[40:])
+        self.assertEqual(agent.prompted_at(path, block=100), first + 86400)
+
 
 class Cost(World):
     def test_the_model_follows_the_transcript(self):
