@@ -1281,6 +1281,40 @@ mv "$HOME/next" %s
             self.assertEqual(json.load(f)["block_id"], waiting)
         self.assertEqual(len(self.spares("claude")), 1)
 
+    def test_a_waiting_session_that_cannot_move_into_a_tab_closes_and_a_new_one_opens(self):
+        for agent in ("claude", "codex"):
+            with self.subTest(agent=agent):
+                self.world(1)
+                if os.path.exists(self.cache("spare-off")):
+                    os.remove(self.cache("spare-off"))
+                with open(self.cache("input-agent"), "w") as f:
+                    json.dump(agent, f)
+                self.run_agent("spare")
+                waiting = self.spares(agent)[0]["block"]
+                self.put(dict(self.get(), no_moves=True))
+                self.run_agent("start", "--here", "b1", REX_BLOCK="")
+                with open(self.cache("go.json")) as f:
+                    opened = json.load(f)["block_id"]
+                blocks = {p["block"]: p for p in self.get()["panes"]}
+                self.assertNotIn(waiting, blocks)
+                self.assertEqual(blocks[opened]["command"][0], agent)
+                self.assertIsNotNone(blocks[opened]["window"])
+                self.assertFalse([p for p in blocks.values() if p["label"] == "rex-agent new tab"])
+
+    def test_a_waiting_session_that_became_a_shell_is_not_used(self):
+        os.remove(self.cache("spare-off"))
+        self.world(1)
+        self.run_agent("spare")
+        world = self.get()
+        shell = world["panes"][-1]
+        shell.update(runs="zsh", argv0="-zsh")
+        self.put(world)
+        self.run_agent("start", "--here", "b1", REX_BLOCK="")
+        with open(self.cache("go.json")) as f:
+            self.assertNotEqual(json.load(f)["block_id"], shell["block"])
+        self.assertNotIn(shell["block"], [p["block"] for p in self.get()["panes"]])
+        self.assertEqual(len(self.spares("claude")), 1)
+
     BOX = {"claude": "──────\n❯\xa0", "codex": "──────\n› Ask Codex"}
 
     def change(self, **more):
