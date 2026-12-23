@@ -170,3 +170,10 @@ if new_key then rex.bind(new_key, "rex_agent_new") end
 local focus_key = rawget(_G, "REX_AGENT_FOCUS_KEY")
 if focus_key == nil and "cmd+r" ~= key and "cmd+r" ~= input_key and "cmd+r" ~= new_key then focus_key = "cmd+r" end
 if focus_key then rex.bind(focus_key, "rex_agent_focus") end
+
+-- After a restart, Rex starts a program again only when its rule lists every option that the program had. The rule for
+-- Claude Code does not list this one. The file tells of the other sessions at the start, so it is old by then: drop it.
+-- The rule for Codex reads no options.
+if rawget(_G, "REX_AGENT_RESUME") ~= false then
+  rex.set("resume.trust.claude.flags.--append-system-prompt-file", { "drop", values = 1 })
+end

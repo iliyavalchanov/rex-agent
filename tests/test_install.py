@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -303,6 +304,23 @@ esac
         for gone in (".local/bin/sessions", ".local/share/" + OLD, ".cache/" + OLD, ".claude/skills/" + OLD):
             self.assertFalse(os.path.exists(self.path(gone)), gone)
         self.assertNotIn(OLD, self.read(".config/rex/init.lua"))
+
+
+class Restart(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("rex"), "needs Rex")
+    def test_rex_starts_a_new_agent_again(self):
+        def flags(before):
+            with tempfile.NamedTemporaryFile("w", suffix=".lua") as f:
+                f.write('%s\ndofile("%s")\n' % (before, os.path.join(ROOT, "rex", "rex-agent.lua")))
+                f.flush()
+                done = subprocess.run(["rex", "config", "check", f.name, "--json"], capture_output=True, text=True, timeout=60)
+            found = json.loads(done.stdout)
+            self.assertEqual(found["diagnostics"], [])
+            return next(r["rule"]["flags"] for r in found["resume_rules"] if r["name"] == "claude")
+        option = "--append-system-prompt-file"
+        self.assertEqual(flags("")[option], {"1": "drop", "values": 1})
+        self.assertIn("--model", flags(""))
+        self.assertNotIn(option, flags("REX_AGENT_RESUME = false"))
 
 
 if __name__ == "__main__":
