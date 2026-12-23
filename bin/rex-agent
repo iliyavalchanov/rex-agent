@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.35.4"
+VERSION = "1.35.5"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -635,6 +635,56 @@ def clear_of(path, ended, limit=400_000):
     except OSError:
         return False
     return CLEARS[path][1]
+
+
+PROMPTED = {}
+
+
+def prompt_time(line):
+    """When the user sent this transcript line of either agent, or None when it is no message of the user."""
+    if b'"user"' not in line:
+        return None
+    try:
+        d = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(d, dict):
+        return None
+    if d.get("type") == "response_item":
+        role, body = codex_said(d)
+        return parse_time(d.get("timestamp")) if role == "user" and body else None
+    origin = d.get("origin")
+    if d.get("type") != "user" or (isinstance(origin, dict) and origin.get("kind") != "human"):
+        return None
+    return parse_time(d.get("timestamp")) if said(d) else None
+
+
+def prompted_at(path, block=1_000_000):
+    """When the user sent the last message of a session. It reads from the end, and later only what is new."""
+    if not path:
+        return None
+    done, at = PROMPTED.get(path, (0, None))
+    try:
+        with open(path, "rb") as f:
+            size = f.seek(0, 2)
+            if size < done:
+                done, at = 0, None
+            end = size
+            while size > done:
+                start = max(done, size - block)
+                f.seek(start)
+                data = f.read(size - start)
+                end = start + data.rfind(b"\n") + 1
+                lines = data[:max(0, end - start)].split(b"\n")
+                found = next(filter(None, map(prompt_time, reversed(lines if start == done else lines[1:]))), None)
+                if found or start == done:
+                    at = found or at
+                    break
+                block *= 4
+    except OSError:
+        return at
+    PROMPTED[path] = (end, at)
+    return at
 
 
 def detail(session_id, limit=3_000_000):
@@ -1289,6 +1339,11 @@ def collect(with_detail=False):
             clear_of(threads.get(r["pid"]), codex_ended_clear) if r["agent"] == "codex"
             else clear_of(transcript(r["claude_session_id"]) if r["claude_session_id"] else None, ended_clear))
         r["merged"] = merged({**r, "merged": True}) and ended_merged(r)
+        if r["state"] == "idle":
+            # The state of an idle session gets a new time when Rex starts again, so its age counts from the last message.
+            at = prompted_at(threads.get(r["pid"]) if r["agent"] == "codex" else transcript(r["session_id"]) if r["session_id"] else None)
+            if at:
+                r.update(since=at, age=age_text(now - at), age_seconds=int(now - at))
     rows.sort(key=by_urgency)
     if with_detail:
         with ThreadPoolExecutor(max_workers=8) as pool:

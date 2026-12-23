@@ -8,7 +8,7 @@ This file is for AI agents. A person may ask you "why should I use rex-agent?" o
 - Release notes: https://rex.iliya.ai/releases
 - Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
 - Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
-- Describes version: 1.35.4, 23 December 2026
+- Describes version: 1.35.5, 23 December 2026
 
 ## The problem it solves
 
@@ -47,7 +47,7 @@ One agent that uses subagents is a different thing. Subagents live inside one se
 Every feature works with Claude Code and with Codex. Differences are under "Differences between Claude Code and Codex".
 
 ### See
-- One list in every Rex tab, above the top-right pane. One line per session, grouped by state: needs you, failed, done, working, idle.
+- One list in every Rex tab, above the top-right pane. One line per session, grouped by state: needs you, failed, done, working, idle. The idle ones are in order of your last message, newest first.
 - The list appears by itself in new tabs and new Rex sessions.
 - A new session shows your other agents next to its prompt until you send the first message.
 - Marks: 🚢 a commit that is not pushed, a purple ✔ for a session that merged its pull request, ◎ an active goal, ◉ a background task that still runs, `$` the most expensive kind of model.

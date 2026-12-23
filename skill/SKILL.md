@@ -50,7 +50,7 @@ States:
 - `needs you`: blocked on the user. `kind` says why: `permission`, `question` or `auth`.
 - `done`: finished a turn in the last day, and the user did not make it idle. An agent does not report whether the user read the result, so a `done` session can be one that they have read.
 - `working`: running. `subtasks` lists its background agents and commands.
-- `idle`: at rest. It ran no turn yet, the user made it idle, or its turn ended more than a day ago.
+- `idle`: at rest. It ran no turn yet, the user made it idle, or its turn ended more than a day ago. Its `age` counts from the user's last message to it.
 - `reminder`: a reminder of the user came due. The session is at the top of the list until the user goes to it. `reminder` holds `at` (Unix seconds), `note` and `due`. A due reminder of a closed session is a row of its own with `closed: true` and `rex` null. That session does not run, so do not count it as open.
 - `error`: failed and stopped.
 
