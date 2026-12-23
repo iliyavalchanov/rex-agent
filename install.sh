@@ -88,7 +88,7 @@ fi
 if [ -d "$OLD_OWN" ] && [ ! -e "$OWN" ]; then mv "$OLD_OWN" "$OWN"; fi
 mkdir -p "$CACHE"
 STALE=""
-if [ -n "${REX_BLOCK:-}" ] && [ -f "$DEST/bin/rex-agent" ] && ! grep -q "def replaced" "$DEST/bin/rex-agent"; then STALE=1; fi
+if [ -n "${REX_BLOCK:-}" ] && [ -f "$DEST/bin/rex-agent" ] && ! grep -qs "def replaced" "$DEST/bin/rex-agent" "$DEST/bin/rex_agent.py"; then STALE=1; fi
 if [ "$SRC" != "$DEST" ]; then
   for part in bin rex shell skill sounds; do
     rm -rf "${DEST:?}/$part.new"
