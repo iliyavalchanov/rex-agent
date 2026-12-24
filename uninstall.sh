@@ -63,5 +63,5 @@ if [ -L "$HOME/rex-sessions" ] && [ "$(readlink "$HOME/rex-sessions")" = "$HOME/
 OLD_KEPT="$CLAUDE_HOME/projects/$(printf %s "$(cd "$HOME" && pwd -P)/rex-sessions" | sed 's/[^A-Za-z0-9]/-/g')"
 if [ -L "$OLD_KEPT" ]; then rm -f "$OLD_KEPT"; fi
 for KEPT in "$HOME/rex-agents" "$HOME/rex-sessions"; do
-  if [ -d "$KEPT" ]; then say "Your session history stays in $KEPT. Delete that folder if you do not want it."; fi
+  if [ -d "$KEPT" ]; then say "Your conversation history stays in $KEPT. Delete that folder if you do not want it."; fi
 done

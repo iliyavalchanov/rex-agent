@@ -152,7 +152,7 @@ class History(World):
     def test_home_works_without_history(self):
         self.run_agent("history", "--off")
         _, brief = self.home_session()
-        self.assertNotIn("Index of the saved sessions", brief)
+        self.assertNotIn("Index of the saved conversations", brief)
 
     def test_home_needs_a_terminal(self):
         self.assertIn("needs a terminal", self.run_agent("home", code=2))
@@ -161,11 +161,11 @@ class History(World):
         self.assertIn("bbbb2222", self.run_agent("history", "айнхел"))
         self.assertIn("aaaa1111", self.run_agent("history", "calendar timez"))
         self.assertNotIn("bbbb2222", self.run_agent("history", "calendar timez"))
-        self.assertIn("No saved session", self.run_agent("history", "zebra"))
+        self.assertIn("No saved conversation", self.run_agent("history", "zebra"))
         some = self.run_agent("history", "--search", '20K "OR (* unknownword')
         self.assertIn("bbbb2222", some)
         self.assertIn("hold some of them", some)
-        self.assertIn("No saved session", self.run_agent("history", "--search", "***"))
+        self.assertIn("No saved conversation", self.run_agent("history", "--search", "***"))
 
     def test_a_deleted_session_stays(self):
         self.run_agent("history", "--sync")
@@ -197,7 +197,7 @@ class History(World):
         out = self.run_agent("history", "--show", "aaaa", "timezone")
         self.assertIn("The timezone was wrong.", out)
         self.assertNotIn("Fix the calendar", out)
-        self.assertIn("No saved session", self.run_agent("history", "--show", "cccc", code=2))
+        self.assertIn("No saved conversation", self.run_agent("history", "--show", "cccc", code=2))
 
     def test_resume_puts_a_deleted_session_back(self):
         self.run_agent("history", "--sync")
@@ -229,7 +229,7 @@ class History(World):
         self.write(self.live("-p", "script.jsonl"), line("user", "Nightly report", 3, cwd=self.home, entrypoint="sdk-cli"))
         self.write(self.live("-p", "broken.jsonl"), line("user", "[Request interrupted by user]", 3, cwd=self.home))
         out = self.run_agent("history", "--sync")
-        self.assertIn("2 earlier sessions are ready to continue, back to 1 Oct 2026. Press l in the list", out)
+        self.assertIn("2 earlier conversations are ready to continue, back to 1 Oct 2026. Press l in the list", out)
         self.assertIn("Nightly report", self.run_agent("history"))
         _, brief = self.home_session()
         self.assertNotIn("Nightly report", brief)
@@ -240,7 +240,7 @@ class History(World):
         db.executescript("ALTER TABLE session DROP COLUMN script; PRAGMA user_version = 1;" if sqlite3.sqlite_version_info >= (3, 35)
                          else "PRAGMA user_version = 1;")
         db.close()
-        self.assertIn("2 earlier sessions", self.run_agent("history", "--sync"))
+        self.assertIn("2 earlier conversations", self.run_agent("history", "--sync"))
 
     def test_resume_waits_in_the_queue(self):
         self.world(25)
@@ -253,7 +253,7 @@ class History(World):
         self.write(os.path.join(old, "cccc3333.jsonl"), line("user", "An older one"))
         self.write(os.path.join(old, ONE + ".jsonl"), line("user", "stale"))
         os.utime(os.path.join(old, ONE + ".jsonl"), (1, 1))
-        self.assertIn("holds 3 sessions", self.run_agent("history", "--import", os.path.join(self.home, "backup")))
+        self.assertIn("holds 3 conversations", self.run_agent("history", "--import", os.path.join(self.home, "backup")))
         self.assertIn("The timezone was wrong.", self.run_agent("history", "--show", "aaaa"))
         self.assertIn("holds no Claude", self.run_agent("history", "--import", os.path.join(self.home, "tools"), code=2))
         self.assertTrue(os.path.isfile(os.path.join(old, "cccc3333.jsonl")))
@@ -262,10 +262,10 @@ class History(World):
         self.run_agent("history", "--off")
         self.assertIn("is off", self.run_agent("history", code=1))
         self.assertFalse(os.path.exists(os.path.join(self.home, "rex-agents")))
-        self.assertIn("holds 2 sessions", self.run_agent("history", "--on"))
+        self.assertIn("holds 2 conversations", self.run_agent("history", "--on"))
         self.run_agent("history", "--off")
         self.write(self.one, line("user", "later words", 5), "a")
-        self.assertIn("No saved session", self.run_agent("history", "later"))
+        self.assertIn("No saved conversation", self.run_agent("history", "later"))
         self.assertIn("aaaa1111", self.run_agent("history", "timezone"))
 
 
@@ -295,10 +295,10 @@ class CodexHistory(World):
 
     def test_codex_sessions_are_searched_and_read(self):
         self.codex()
-        self.assertIn("holds 3 sessions", self.run_agent("history", "--on"))
+        self.assertIn("holds 3 conversations", self.run_agent("history", "--on"))
         out = self.run_agent("history", "rounded")
         self.assertIn("01a26c9b-3c4c  %s  Fix the cart  codex" % self.home, out.replace("~", self.home))
-        self.assertIn("No saved session", self.run_agent("history", "quokka"))
+        self.assertIn("No saved conversation", self.run_agent("history", "quokka"))
         self.assertIn("CODEX 2026", self.run_agent("history", "--show", "01a26c9b-3c4c"))
         with open(os.path.join(self.home, "rex-agents", "INDEX.md"), encoding="utf-8") as f:
             self.assertIn("(codex.noindex/sessions/2026/12/13/rollout-", f.read())
@@ -319,12 +319,12 @@ class CodexHistory(World):
 
     def test_a_run_of_a_script_is_no_session_to_continue(self):
         self.rollout(CART, ("user", "Nightly check"), source="exec")
-        self.assertIn("2 earlier sessions", self.run_agent("history", "--sync"))
+        self.assertIn("2 earlier conversations", self.run_agent("history", "--sync"))
 
     def test_codex_sessions_of_an_older_copy(self):
         self.codex()
         os.rename(os.path.join(self.home, ".codex"), os.path.join(self.home, "backup"))
-        self.assertIn("holds 1 sessions", self.run_agent("history", "--import", os.path.join(self.home, "backup")))
+        self.assertIn("holds 1 conversations", self.run_agent("history", "--import", os.path.join(self.home, "backup")))
 
 
 if __name__ == "__main__":

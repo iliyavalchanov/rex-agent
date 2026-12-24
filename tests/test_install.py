@@ -285,7 +285,7 @@ esac
         self.write(".claude/projects/-a/s1.jsonl", '{"type":"user","message":{"content":"hello"}}\n')
         out = self.script("install.sh")
         self.assertIn("history --off stops it", out)
-        self.assertIn("1 earlier session is ready to continue. Press l in the list", out)
+        self.assertIn("1 earlier conversation is ready to continue. Press l in the list", out)
         # The link that the move from ~/rex-sessions left goes with the uninstall. The history stays.
         kept = [self.path(".claude/projects", "".join(c if c.isalnum() else "-" for c in self.path(name))) for name in ("rex-sessions", "rex-agents")]
         os.makedirs(kept[1])

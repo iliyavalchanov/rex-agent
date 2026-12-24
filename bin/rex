@@ -1,6 +1,6 @@
 #!/bin/sh
 # rex-agent
-# Adds `rex ui`, and opens a Claude Code or Codex session on plain `rex`. Every other command goes to the real rex, unchanged.
+# Adds `rex ui`, and opens a Claude Code or Codex agent on plain `rex`. Every other command goes to the real rex, unchanged.
 if [ "${1:-}" = "ui" ]; then exec "$HOME/.local/bin/rex-agent" "$@"; fi
 if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
   for agent in claude codex; do
