@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.35.9"
+VERSION = "1.35.10"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2515,13 +2515,14 @@ def cmd_undock(args):
     if args.tab:
         rows, _ = collect()
         here = next((p for p in LAST["panes"] if p["block_id"] == args.tab), None)
-        if here is None:
+        # A session that waits for the New agent button is in no tab, so no list is there to close. It still notes that it shows the list itself.
+        if here is None and not waits(args.tab):
             die("No pane %s." % args.tab, 2)
-        if any(r["rex"] and r["rex"]["window_id"] == here["window_id"] and r["rex"]["block_id"] != args.tab for r in rows):
+        if here and any(r["rex"] and r["rex"]["window_id"] == here["window_id"] and r["rex"]["block_id"] != args.tab for r in rows):
             print("Kept the sessions list, because another agent is in this tab.")
             return
         every = [p for p in LAST["panes"] if p["pane_label"] in BAR_LABELS]
-        bars = [p for p in every if p["window_id"] == here["window_id"]]
+        bars = [p for p in every if here and p["window_id"] == here["window_id"]]
         if bars and len(bars) == len(every):
             print("Kept the sessions list, because it is the only one that is open.")
             return
@@ -4657,9 +4658,14 @@ def brief(opened=FROM_LIST, every=False, rows=None, agent="claude", text=None):
     """Write what a new session must know of the others. A file, because the arguments of a process are open to every user of the Mac."""
     text = text or brief_text(opened, every, rows, agent)
     os.makedirs(BRIEFS, mode=0o700, exist_ok=True)
-    for old in os.scandir(BRIEFS):
-        if time.time() - old.stat().st_mtime > BRIEF_AGE:
-            os.remove(old.path)
+    old = [f.path for f in os.scandir(BRIEFS) if time.time() - f.stat().st_mtime > BRIEF_AGE]
+    # After a restart, Rex starts a session again with the file that it had. So the file of a session that still runs stays.
+    running = ps("-axww", "-o", "args=") if old else ""
+    for path in old:
+        if path in running:
+            os.utime(path)
+        elif running:
+            os.remove(path)
     fd, path = tempfile.mkstemp(suffix=".md", dir=BRIEFS)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
@@ -4733,12 +4739,23 @@ def spares(session_id):
     return out
 
 
+def waits(block):
+    """True for a session that waits in no tab for the New agent button."""
+    return any(one["block"] == block for s in rex_json("ls", "--json", check=False).get("sessions", []) for one in spares(s["session_id"]))
+
+
+def came_back(pane):
+    """True when Rex started this pane again after a restart. It keeps the pane and its label, but the program of the pane is a login shell then.
+    The agent runs in that shell, and a session that got no message ends there after a moment."""
+    process = block_call(pane, "process")
+    child, shown = process.get("child") or {}, process.get("foreground") or {}
+    return child.get("name") == "login" or any((p.get("argv0") or "").startswith("-") for p in (child, shown))
+
+
 def fresh_spare(session_id, one, agent):
     if one["agent"] != agent or not 0 <= time.time() - one["at"] < SPARE_AGE:
         return False
-    # When Rex starts again, it keeps the pane and its label, but a login shell runs in it and not the agent.
-    process = block_call({"session_id": session_id, "block_id": one["block"]}, "process")
-    return not ((process.get("foreground") or {}).get("argv0") or "").startswith("-")
+    return not came_back({"session_id": session_id, "block_id": one["block"]})
 
 
 def keep_spare(session_id, agent):
@@ -4774,12 +4791,17 @@ def take_spare(session_id, agent):
         if one is None:
             return None
         rex("api", "call", "-s", session_id, "session.set_block_label", json.dumps({"block_id": one["block"], "label": PLAIN_LABEL}))
-        try:
-            into_tab(session_id, one["block"])
-        except (RexError, ValueError, KeyError, IndexError):
-            # Without this, the session runs on in no tab, where nobody sees it. The caller opens a new one.
-            rex("block", "close", "-s", session_id, one["block"], check=False)
-            return None
+        # The list of the new tab reads this note under the same lock, so it waits until the session is in the tab.
+        # Then it does as for every start without a message: no pane for Claude Code, and the pane above Codex.
+        with locked(START_LOCK):
+            try:
+                into_tab(session_id, one["block"])
+            except (RexError, ValueError, KeyError, IndexError):
+                # Without this, the session runs on in no tab, where nobody sees it. The caller opens a new one.
+                rex("block", "close", "-s", session_id, one["block"], check=False)
+                return None
+            started = [s for s in load(STARTED, []) if time.time() - s["at"] < STARTING]
+            save(STARTED, started + [{"block": one["block"], "at": time.time(), "clean": agent}])
     return next((p for p in panes() if p["block_id"] == one["block"]), None)
 
 
@@ -4870,7 +4892,7 @@ def new_agent(agent, home):
     pane = next((p for p in LAST["panes"] if p["block_id"] == last.get("block")), None)
     if pane and (last.get("agent"), last.get("dir")) == (agent, HISTORY):
         row = next((r for r in rows if r["rex"] and r["rex"]["block_id"] == pane["block_id"]), None)
-        if unused(row) if row else time.time() - last.get("at", 0) < 20:
+        if (unused(row) if row else time.time() - last.get("at", 0) < 20) and not came_back(pane):
             return pane, ""
     if len(rows) >= MAX_SESSIONS:
         return None, "%d sessions run. Close one first." % len(rows)

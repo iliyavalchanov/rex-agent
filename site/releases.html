@@ -53,6 +53,7 @@
         <p class="fixes"><b>1.35.7:</b> Each open list starts with less memory, and every <code>rex-agent</code> command starts faster.</p>
         <p class="fixes"><b>1.35.8:</b> An open list stays small, also with many long Claude Code and Codex sessions. Before, a list read all of them when it started and after most key presses, and used more than 200 MB for a while. Now one process in the background reads them for all lists.</p>
         <p class="fixes"><b>1.35.9:</b> The list no longer makes Rex show the notice "Autobalance evened out the new split" when it opens beside Claude Code or Codex. The list also gets its right size at once.</p>
+        <p class="fixes"><b>1.35.10:</b> A Claude Code session that comes back after a restart of Rex or the Mac has its instructions again. The orchestrator is still the orchestrator, and a session that you started with <code>--append-system-prompt-file</code> keeps your file. Before, such a session came back without them. New agent shows the list in the right place when it opens a session that waited in the background: above the prompt of Claude Code with no second list at the side, and above Codex from the start. Right after a restart, New agent does not open a session that is about to end. Rex does not start Codex sessions again yet. Press <code>l</code> in the list to open them again.</p>
       </div>
     </article>
     <article class="release" id="v1.34">

@@ -172,10 +172,11 @@ if focus_key == nil and "cmd+r" ~= key and "cmd+r" ~= input_key and "cmd+r" ~= n
 if focus_key then rex.bind(focus_key, "rex_agent_focus") end
 
 -- After a restart, Rex starts a program again only when its rule lists every option that the program had. The rule for
--- Claude Code does not list this one. The file tells of the other sessions at the start, so it is old by then: drop it.
--- The rule for Codex reads no options.
+-- Claude Code does not list this one. The file holds the rules of the session, such as those of the orchestrator, and
+-- the user can give a file of their own to a session. So the session comes back with it, as with --append-system-prompt.
+-- Rex does not start Codex again yet, because Codex does not tell Rex how.
 if rawget(_G, "REX_AGENT_RESUME") ~= false then
-  rex.set("resume.trust.claude.flags.--append-system-prompt-file", { "drop", values = 1 })
+  rex.set("resume.trust.claude.flags.--append-system-prompt-file", { "keep", values = 1 })
 
   -- The list does not tell Rex how to start it again, so Rex finds it by its command line.
   rex.set("resume.trust.rex-agent", {

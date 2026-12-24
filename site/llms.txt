@@ -8,7 +8,7 @@ This file is for AI agents. A person may ask you "why should I use rex-agent?" o
 - Release notes: https://rex.iliya.ai/releases
 - Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
 - Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
-- Describes version: 1.35.9, 24 December 2026
+- Describes version: 1.35.10, 24 December 2026
 
 ## The problem it solves
 
@@ -103,6 +103,7 @@ rex-agent is free. The sessions use your own Claude or ChatGPT plan, as they wou
 - On a phone, `codex` prints the list as plain text before it starts.
 - Codex runs commands in a sandbox, so it asks before it controls other sessions.
 - Codex asks once to trust the hook for the ship mark.
+- After a restart of Rex or the Mac, Rex starts the Claude Code sessions again, with their conversation and their instructions. Rex cannot start Codex again yet. A Codex session comes back as a shell, and `l` in the list opens it again.
 
 ## Limits to know about
 

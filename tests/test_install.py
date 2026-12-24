@@ -307,18 +307,28 @@ esac
 
 
 class Restart(unittest.TestCase):
+    def test_the_rule_keeps_the_file_of_a_session(self):
+        """The machine that tests a pull request has no Rex, so this test reads the file."""
+        with open(os.path.join(ROOT, "rex", "rex-agent.lua")) as f:
+            text = f.read()
+        rule = 'rex.set("resume.trust.claude.flags.--append-system-prompt-file", { "keep", values = 1 })'
+        self.assertIn(rule, text[text.index('if rawget(_G, "REX_AGENT_RESUME") ~= false then'):])
+
     @unittest.skipUnless(shutil.which("rex"), "needs Rex")
     def test_rex_starts_a_new_agent_again(self):
-        def rules(before):
+        def rules(before, after=""):
             with tempfile.NamedTemporaryFile("w", suffix=".lua") as f:
-                f.write('%s\ndofile("%s")\n' % (before, os.path.join(ROOT, "rex", "rex-agent.lua")))
+                f.write('%s\ndofile("%s")\n%s\n' % (before, os.path.join(ROOT, "rex", "rex-agent.lua"), after))
                 f.flush()
                 done = subprocess.run(["rex", "config", "check", f.name, "--json"], capture_output=True, text=True, timeout=60)
             found = json.loads(done.stdout)
             self.assertEqual(found["diagnostics"], [])
             return {r["name"]: r["rule"] for r in found["resume_rules"]}
         option = "--append-system-prompt-file"
-        self.assertEqual(rules("")["claude"]["flags"][option], {"1": "drop", "values": 1})
+        self.assertEqual(rules("")["claude"]["flags"][option], {"1": "keep", "values": 1})
+        # A line of the user below the rex-agent line wins.
+        own = rules("", 'rex.set("resume.trust.claude.flags.%s", { "drop", values = 1 })' % option)
+        self.assertEqual(own["claude"]["flags"][option], {"1": "drop", "values": 1})
         self.assertIn("--model", rules("")["claude"]["flags"])
         self.assertEqual(rules("")["rex-agent"]["run"][1:], ["ui", "--docked"])
         off = rules("REX_AGENT_RESUME = false")
