@@ -682,6 +682,25 @@ class Tab(World):
         self.assertIn("already has", self.run_agent("dock", "--tab", "b1"))
         self.assertEqual(len(self.lists("w1")), 1)
 
+    def test_the_list_gets_its_size_after_the_split(self):
+        """Rex shows a notice when Autobalance splits evens out a new split that asks for a ratio."""
+        self.world(1)
+        self.run_agent("dock", "--tab", "b1")
+        made = self.lists("w1")[0]
+        self.assertFalse(made["asked"])
+        self.assertEqual(made["sized"][:3], ["horizontal", "b1", made["block"]])
+        self.assertTrue(0.3 <= made["sized"][3] < 1)
+
+    def test_the_list_above_a_pane_gets_its_size_after_the_split(self):
+        self.world(1)
+        code = ("import importlib.machinery as m, importlib.util as u, sys; sys.dont_write_bytecode = True; "
+                "l = m.SourceFileLoader('agent', %r); a = u.module_from_spec(u.spec_from_loader('agent', l)); l.exec_module(a); "
+                "a.dock({'w1'}, above=True)" % CODE)
+        subprocess.run([sys.executable, "-c", code], env=self.env, cwd=self.home, check=True, timeout=60)
+        made = self.lists("w1")[0]
+        self.assertFalse(made["asked"])
+        self.assertEqual(made["sized"][:3], ["vertical", made["block"], "b1"])
+
     def test_two_at_the_same_time_make_one_list(self):
         self.world(1)
         both = [self.spawn("dock", "--tab", "b1") for _ in range(2)]
