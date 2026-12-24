@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.35.8"
+VERSION = "1.35.9"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2384,8 +2384,13 @@ def dock_now(only, above=False):
             "layout": {"block": {"flavor": TERMINAL + ".shell", "label": BAR_LABEL,
                                  "options": {"command": [SELF, "ui", "--docked"]}}},
         })
-        rex("api", "call", "-s", w["session_id"], "session.new_split", json.dumps(split))
+        # Rex shows a notice when Autobalance splits evens out a new split that asks for a ratio, so the size comes in a second call.
+        ratio = split.pop("ratio")
+        new = json.loads(rex("api", "call", "-s", w["session_id"], "session.new_split", json.dumps(split)))["block_ids"][0]
         made += 1
+        pair = (new, anchor["block_id"]) if split["side"] == "before" else (anchor["block_id"], new)
+        rex("api", "call", "-s", w["session_id"], "session.resize_pane", json.dumps({
+            "direction": split["direction"], "before_block_id": pair[0], "after_block_id": pair[1], "ratio": ratio}), check=False)
     return made if seen or not only else None
 
 

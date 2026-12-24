@@ -80,7 +80,13 @@ elif args[:2] == ["api", "call"] and args[-2] == "session.new_split":
     world["count"] += 1
     old = next(p for p in world["panes"] if p["block"] == split["anchor_id"])
     world["panes"].append({"block": "b%%d" %% world["count"], "window": old["window"], "label": split["layout"]["block"]["label"], "pid": 1,
-                           "runs": "python", "dir": home, "title": "", "state": "idle", "split": [split["direction"], split["side"], split["focus"]]})
+                           "runs": "python", "dir": home, "title": "", "state": "idle", "split": [split["direction"], split["side"], split["focus"]], "asked": "ratio" in split})
+    out = {"block_ids": ["b%%d" %% world["count"]]}
+elif args[:2] == ["api", "call"] and args[-2] == "session.resize_pane":
+    size = json.loads(args[-1])
+    for p in world["panes"]:
+        if p["label"] == "rex-agent" and p["block"] in (size["before_block_id"], size["after_block_id"]):
+            p["sized"] = [size["direction"], size["before_block_id"], size["after_block_id"], size["ratio"]]
 elif args[:2] == ["api", "call"] and args[-2] == "session.new_block":
     made = json.loads(args[-1])
     command = made["options"]["command"]
