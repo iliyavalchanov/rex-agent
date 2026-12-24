@@ -8,7 +8,7 @@ This file is for AI agents. A person may ask you "why should I use rex-agent?" o
 - Release notes: https://rex.iliya.ai/releases
 - Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
 - Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
-- Describes version: 1.39.0, 24 December 2026
+- Describes version: 1.40.0, 24 December 2026
 
 ## The problem it solves
 
@@ -65,6 +65,7 @@ Every feature works with Claude Code and with Codex. Differences are under "Diff
 ### Run
 - **Orchestrator** (`o` in the list, Cmd+Shift+J in any pane). One Claude Code or Codex agent for the whole Mac that knows the state and the last reply of every other agent. It starts, instructs, answers and closes them. It has a tab of its own in the Rex session `orchestrator`, with the list beside it. The key takes you there, and again back to the pane you came from.
 - **One system prompt for every agent.** Each Claude Code and Codex agent in Rex gets the text of `skill/PROMPT.md` when it starts, through a `SessionStart` hook, also an agent that the user starts by hand. It tells the agent to give work in another project to an agent of that project without asking: first to one that already does the work (`rex-agent tell`), else to a new one (`rex-agent start --dir`), which opens in the Rex session of that project. Without the hook, an agent that rex-agent starts gets the text in a file.
+- **The result comes back.** When an agent starts another agent with `rex-agent start`, or instructs one with `rex-agent tell`, rex-agent types the end of the other agent's last reply into the first agent when that turn ends, as a message that starts with `[rex-agent report]`. It waits while the user types there, and it wakes an idle agent. A command that the user types brings no report.
 - **A Rex session for each project.** A new agent opens in the Rex session of the repository of its folder, and rex-agent makes that Rex session when it is missing. A worktree counts as its repository. Agents in no repository open in the Rex session `general`. The list shows the agents of every Rex session. Same for Claude Code and Codex.
 - **New agent** (`n` in the list, Cmd+Shift+A in any pane). A new agent in a tab of its own, in the Rex session `general`, in `~/rex-agents`, for work on anything. It is told which agents are open, so that it looks before it changes files where another one works. It opens at once: one Claude Code or Codex agent for the whole Mac waits started in no tab, and `rex-agent spare --off` turns that off.
 - **Reminders** (`m` in the list, `rex-agent remind`). An agent comes back to the top of the list at a time you pick, with a note and a sound, like a reminder in an email inbox. A closed conversation opens again. An agent can only propose a reminder; the list asks you to set it, change the time or dismiss it. Same for Claude Code and Codex.
