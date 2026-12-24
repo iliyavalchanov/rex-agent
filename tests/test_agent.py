@@ -670,6 +670,106 @@ class Ceiling(World):
         self.assertEqual([p["title"] for p in self.claudes()], ["a", "a-2"])
 
 
+class Places(World):
+    """Each project has a Rex session of its own, and a new agent opens in the one of its folder."""
+
+    def repository(self, *parts):
+        folder = os.path.join(self.home, *parts)
+        os.makedirs(folder)
+        for command in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"]):
+            subprocess.run(["git", "-C", folder] + command, check=True, capture_output=True, env=self.env)
+        return folder
+
+    def labels(self):
+        return [s["label"] for s in self.get()["sessions"]]
+
+    def change(self, **more):
+        self.put(dict(self.get(), **more))
+
+    def test_an_agent_opens_in_the_rex_session_of_its_project(self):
+        alpha, beta, second = self.repository("code", "alpha"), self.repository("code", "beta"), self.repository("other", "alpha")
+        tree = os.path.join(self.home, "trees", "alpha-wt-fix")
+        subprocess.run(["git", "-C", alpha, "worktree", "add", "-q", tree, "-b", "fix"], check=True, capture_output=True, env=self.env)
+        inside = os.path.join(beta, "src")
+        os.makedirs(inside)
+        history = os.path.join(self.home, "rex-sessions")
+        os.makedirs(history)
+        for agent in ("claude", "codex"):
+            for name in ("places.json",):
+                if os.path.exists(self.cache(name)):
+                    os.remove(self.cache(name))
+            self.world(0)
+            for folder in (alpha, self.home, tree, inside, second, history, alpha):
+                self.run_agent("start", "--agent", agent, "--dir", folder, "go")
+            # The first Rex session keeps the agents of no project. A worktree counts as its repository, and a second
+            # repository with the same name gets a Rex session with another name.
+            self.assertEqual([(p["command"][0], p["session"]) for p in self.claudes()], [(agent, s) for s in ("s2", "s1", "s2", "s3", "s4", "s1", "s2")])
+            self.assertEqual(self.labels(), ["s1", "alpha", "beta", "alpha-2"])
+            self.assertEqual(len({p["window"] for p in self.claudes()}), 7)
+            # A pane beside another one stays in the Rex session of that pane.
+            self.run_agent("start", "--agent", agent, "--dir", beta, "--beside", self.claudes()[0]["block"], "go")
+            self.assertEqual([(p["session"], p["window"]) for p in self.claudes()[-1:]], [("s2", self.claudes()[0]["window"])])
+
+    def test_the_rex_session_of_a_project_is_known_by_its_id(self):
+        alpha = self.repository("alpha")
+        self.run_agent("start", "--dir", alpha, "go")
+        # The user gives it another name. It stays the Rex session of the project.
+        world = self.get()
+        world["sessions"][1]["label"] = "my work"
+        self.put(world)
+        self.run_agent("start", "--dir", alpha, "go")
+        self.assertEqual(([p["session"] for p in self.claudes()], self.labels()), (["s2", "s2"], ["s1", "my work"]))
+        # The user closes it. The next agent makes a new one.
+        world = self.get()
+        world["sessions"], world["panes"] = world["sessions"][:1] + [{"id": "s9", "label": "notes"}], world["panes"][:1]
+        self.put(world)
+        self.run_agent("start", "--dir", alpha, "go")
+        self.assertEqual(([p["session"] for p in self.claudes()], self.labels()), (["s3"], ["s1", "notes", "alpha"]))
+        # A Rex session that the user made with the name of the project is the one of the project.
+        os.remove(self.cache("places.json"))
+        beta = self.repository("notes")
+        self.run_agent("start", "--dir", beta, "go")
+        self.assertEqual(self.claudes()[-1]["session"], "s9")
+
+    def test_the_rex_session_from_before_becomes_the_general_one(self):
+        for label, after in (("quiet-meadow", "general"), ("Work", "Work")):
+            if os.path.exists(self.cache("places.json")):
+                os.remove(self.cache("places.json"))
+            self.world(1)
+            self.change(sessions=[{"id": "s1", "label": label}])
+            self.run_agent("start", "--dir", "~", "go")
+            self.assertEqual((self.claudes()[-1]["session"], self.labels()), ("s1", [after]))
+        # Without one, such as for a start from outside Rex, it is made.
+        os.remove(self.cache("places.json"))
+        self.world(0)
+        self.change(sessions=[])
+        self.run_agent("start", "--dir", "~", "go", REX_BLOCK="")
+        self.assertEqual((self.claudes()[-1]["session"], self.labels()), ("s1", ["general"]))
+
+    def test_one_agent_waits_for_the_whole_mac(self):
+        os.remove(self.cache("spare-off"))
+        alpha = self.repository("alpha")
+        self.world(1)
+        world = self.get()
+        world["sessions"] = [{"id": "s1", "label": "s1"}, {"id": "s2", "label": "alpha"}]
+        world["panes"][1].update(session="s2", dir=alpha)
+        # An older version kept one in each Rex session.
+        world["panes"].append({"block": "b2", "window": None, "label": "rex-agent spare claude %d" % time.time(), "pid": 900002, "runs": "claude",
+                               "dir": self.home, "title": "", "state": "idle", "session": "s2", "command": ["claude"]})
+        world["count"] = 2
+        self.put(world)
+        with open(self.cache("places.json"), "w") as f:
+            json.dump({alpha: "s2"}, f)
+        waits = lambda: [(p["session"], p["label"].split()[2]) for p in self.get()["panes"] if p["label"].startswith("rex-agent spare ")]
+        for agent in ("claude", "codex"):
+            with open(self.cache("input-agent"), "w") as f:
+                json.dump(agent, f)
+            # Also from a pane in the Rex session of a project, it waits in the general one.
+            for block in ("b1", "b0"):
+                self.run_agent("spare", REX_BLOCK=block)
+                self.assertEqual(waits(), [("s1", agent)])
+
+
 class Tab(World):
     def lists(self, window):
         return [p for p in self.get()["panes"] if p["window"] == window and p["label"] == "rex-agent"]
@@ -1543,11 +1643,18 @@ mv "$HOME/next" %s
         """Wait until the list has opened the agent. Until then it ignores the button."""
         self.until(lambda: "s shortcuts" in self.seen.rpartition("\033[H")[2], master=master)
 
-    def test_the_orchestrator_is_claude_code_under_the_list(self):
+    def test_the_orchestrator_is_claude_code_in_a_rex_session_of_its_own(self):
         self.write_in("claude")
 
-    def test_the_orchestrator_is_codex_under_the_list(self):
+    def test_the_orchestrator_is_codex_in_a_rex_session_of_its_own(self):
         self.write_in("codex")
+
+    def went_to(self):
+        try:
+            with open(self.cache("go.json")) as f:
+                return json.load(f)["block_id"]
+        except OSError:
+            return None
 
     def write_in(self, agent):
         folder = os.path.join(self.home, "project")
@@ -1565,12 +1672,14 @@ mv "$HOME/next" %s
         self.wait_for(master, "you can write now")
         os.write(master, "fiy\x7fx the café /s\r".encode())
         self.wait_for(master, "fix the café /s")
-        # The pane is under the list before the agent can read text. The focus and the text wait for the agent.
-        self.until(lambda: len(self.claudes()) == 3 and self.claudes()[-1]["window"], master=master)
-        self.assertNotEqual(self.get().get("focused"), self.claudes()[-1]["block"])
+        # It starts in a tab of its own, in a Rex session of its own. The list stays on screen, and the text waits for the agent.
+        self.until(lambda: len(self.claudes()) == 3, master=master)
         pane, history = self.claudes()[-1], os.path.join(self.home, "rex-sessions")
-        self.assertEqual((pane["command"][0], pane["dir"], pane["env"], pane["window"], pane["label"]),
-                         (agent, history, {"REX_AGENT_ORCHESTRATOR": "1"}, "w0", "Orchestrator"))
+        self.assertEqual(self.get()["sessions"], [{"id": "s1", "label": "s1"}, {"id": "s2", "label": "orchestrator"}])
+        self.assertEqual((pane["command"][0], pane["dir"], pane["env"], pane["session"], pane["label"]),
+                         (agent, history, {"REX_AGENT_ORCHESTRATOR": "1"}, "s2", "Orchestrator"))
+        self.assertEqual([p["block"] for p in self.get()["panes"] if p["window"] == pane["window"]], [pane["block"]])
+        self.assertIsNone(self.went_to())
         if agent == "codex":
             with open(os.path.join(history, "AGENTS.override.md")) as f:
                 brief = f.read()
@@ -1582,40 +1691,36 @@ mv "$HOME/next" %s
         self.change(screen=self.BOX[agent])
         self.until(lambda: ["send-key", pane["block"], "enter"] in self.get()["sent"])
         self.assertEqual("".join(self.get()["typed"]), "fiy\x7fx the café /s")
-        self.assertEqual([self.get()["focused"], self.claudes()[-1]["window"], self.claudes()[-1]["moved"]], [pane["block"], "w0", ["vertical", "after"]])
+        # Rex goes to its tab, and a list stands beside it there.
+        with open(self.cache("go.json")) as f:
+            self.assertEqual(json.load(f), {"session_id": "s2", "window_id": pane["window"], "block_id": pane["block"]})
+        beside = lambda: [(p["label"], p["session"]) for p in self.get()["panes"] if p["window"] == pane["window"] and p["block"] != pane["block"]]
+        self.assertEqual(beside(), [("rex-agent", "s2")])
 
         def orchestrator(**more):
             world = self.get()
-            world["panes"][3].update(more)
+            next(p for p in world["panes"] if p["block"] == pane["block"]).update(more)
             self.put(world)
             self.seen = ""
             os.write(master, b"r")
 
-        # It works on the message and stays under the list. It is no session of the list, and no tab opens for it.
+        # It works on the message. It is no session of the list.
         self.until(lambda: self.seen.rstrip().endswith("s shortcuts\033[0m\033[K"), master=master)
         orchestrator(state="working")
-        deadline = time.time() + 2
-        self.until(lambda: time.time() > deadline, master=master)
-        self.assertNotIn("new 3", self.seen)
-        self.assertNotIn("● working", self.seen)
-        self.assertEqual([(p["block"], p["window"]) for p in self.get()["panes"][3:]], [(pane["block"], "w0")])
-        # The user hides it. It keeps running in no tab, and the button shows its state.
+        # The same key brings the user back to where they came from. It runs on, and the button shows its state.
         self.run_agent("ask", "--focus", pane["block"])
-        self.assertEqual([self.get()["panes"][3]["window"], self.get()["focused"]], [None, "b0"])
-        os.write(master, b"r")
+        self.assertEqual(self.went_to(), "b0")
         self.wait_for(master, "\033[36m● working\033[0m")
+        self.assertNotIn(pane["title"], self.seen)
         orchestrator(state="done", at="2999-01-01T00:00:00Z")
         self.wait_for(master, "\033[32m✔ answered\033[0m")
         orchestrator(state="blocked", kind="permission")
         self.wait_for(master, "▲ needs you")
-        # The button brings the same session back, also from another tab.
-        for window in (None, "w7"):
-            orchestrator(window=window)
-            self.wait_for(master, "▲ needs you")
-            os.write(master, b"o")
-            self.until(lambda: self.get()["panes"][3]["window"] == "w0" and self.get()["focused"] == pane["block"], master=master)
-            self.until(lambda: "Starting" in self.seen and self.seen.rstrip().endswith("s shortcuts\033[0m\033[K"), master=master)
-        self.assertEqual(len(self.claudes()), 3)
+        # The button goes to the same session again, at once.
+        os.write(master, b"o")
+        self.until(lambda: self.went_to() == pane["block"], master=master)
+        self.until(lambda: "Starting" in self.seen and self.seen.rstrip().endswith("s shortcuts\033[0m\033[K"), master=master)
+        self.assertEqual((len(self.claudes()), beside(), len(self.get()["sessions"])), (4, [("rex-agent", "s2")], 2))
 
     def test_tab_switches_the_agent_and_the_list_remembers_it(self):
         self.world(1, screen="starting")
@@ -1649,8 +1754,9 @@ mv "$HOME/next" %s
         master = self.open()
         self.wait_for(master, "topic 1.")
         os.write(master, b"/hello\r")
-        self.until(lambda: any(p.get("moved") for p in self.claudes()))
-        self.wait_for(master, "Answer the orchestrator below first")
+        # Rex goes to the tab of the orchestrator, so that the user sees the question.
+        self.until(lambda: os.path.exists(self.cache("go.json")), master=master)
+        self.wait_for(master, "Answer the orchestrator first")
         self.assertEqual(self.get()["sent"], [])
         self.change(screen=self.BOX["claude"])
         self.until(lambda: self.get()["sent"])
@@ -1680,7 +1786,7 @@ mv "$HOME/next" %s
                 pressed = time.time()
                 self.until(lambda: "This needs" in self.seen or time.time() - pressed > 1, master=master)
 
-    def test_on_a_phone_the_orchestrator_has_a_tab_of_its_own(self):
+    def test_on_a_phone_the_orchestrator_is_alone_in_its_tab(self):
         self.world(1, phone=True, screen="starting")
         master = self.open()
         self.wait_for(master, "topic 1.")
@@ -1688,64 +1794,97 @@ mv "$HOME/next" %s
         os.write(master, b"o")
         self.until(lambda: self.get().get("shown"), master=master)
         pane = self.claudes()[-1]
-        self.assertEqual(pane["label"], "Orchestrator")
-        self.assertNotIn(pane["window"], (None, "w0"))
-        self.assertEqual([p["block"] for p in self.get()["panes"] if p["window"] == pane["window"]], [pane["block"]])
+        self.assertEqual((pane["label"], pane["session"]), ("Orchestrator", "s2"))
+        tab = lambda: [p["label"] for p in self.get()["panes"] if p["window"] == pane["window"]]
+        self.assertEqual(tab(), ["Orchestrator"])
         self.assertEqual((self.get()["shown"], self.get()["focused"]), ("window_id=" + pane["window"], pane["block"]))
         # No list comes into that tab.
         self.run_agent("dock")
-        self.assertEqual([p["block"] for p in self.get()["panes"] if p["window"] == pane["window"]], [pane["block"]])
-        # The next tap goes back to the same tab.
-        self.change(shown=None, screen=self.BOX["claude"])
+        self.assertEqual(tab(), ["Orchestrator"])
+        # On the Mac a list stands beside it.
+        self.change(phone=False, screen=self.BOX["claude"])
+        self.ready(master)
+        os.write(master, b"o")
+        self.until(lambda: tab() == ["Orchestrator", "rex-agent"] and self.went_to() == pane["block"], master=master)
+        # The next tap on the phone goes to the same tab, and the list leaves it.
+        done = time.time() + 1
+        self.until(lambda: time.time() > done, master=master)
+        self.change(phone=True, shown=None)
         self.ready(master)
         os.write(master, b"o")
         self.until(lambda: self.get().get("shown"), master=master)
-        windows = lambda: [p["window"] for p in self.get()["panes"] if p["label"] == "Orchestrator"]
-        self.assertEqual(windows(), [pane["window"]])
-        # On the Mac it comes under the list.
-        self.change(phone=False)
-        self.ready(master)
-        os.write(master, b"o")
-        self.until(lambda: windows() == ["w0"], master=master)
+        self.assertEqual((self.get()["shown"], tab()), ("window_id=" + pane["window"], ["Orchestrator"]))
 
-    def test_the_orchestrator_hides_from_a_tab_of_its_own(self):
-        self.world(2)
-        world = self.get()
-        world["panes"][2]["label"] = "Orchestrator"
-        self.put(world)
-        os.makedirs(os.path.dirname(self.cache("x")), exist_ok=True)
-        with open(self.cache("orchestrator-from.json"), "w") as f:
-            json.dump({"block": "b1"}, f)
-        self.run_agent("ask", "--focus", "b2")
-        self.assertIsNone(self.get()["panes"][2]["window"])
-        with open(self.cache("go.json")) as f:
-            self.assertEqual(json.load(f)["block_id"], "b1")
-
-    def test_back_from_the_orchestrator_hides_it_and_returns_the_focus(self):
-        for label, came, back in (("Orchestrator", "b1", "b1"), ("rex-agent input", "b9", "b0"), ("Orchestrator", None, "b0")):
-            self.world(1, screen="❯ fix")
-            world = self.get()
-            world["panes"][1]["window"] = "w0"
-            world["panes"].append(dict(world["panes"][1], block="b2", label=label))
-            world["count"] = 2
-            self.put(world)
-            if came:
-                os.makedirs(os.path.dirname(self.cache("x")), exist_ok=True)
-                with open(self.cache("orchestrator-from.json"), "w") as f:
-                    json.dump({"block": came}, f)
-            self.run_agent("ask", "--focus", "b2")
-            self.assertEqual([[p["window"] for p in self.claudes()], self.get()["focused"], self.get()["sent"]], [["w0", None], back, []])
-            self.assertEqual([r["topic"] for r in json.loads(self.run_agent("--json"))["sessions"]], ["topic 1."])
-
-    def test_the_key_from_a_pane_calls_the_orchestrator_and_notes_the_pane(self):
+    def old_orchestrators(self, *found):
+        """The orchestrators of a version before 1.36.0: one for each Rex session, under a list or in no tab."""
         self.world(1)
         world = self.get()
         world["panes"][1]["window"] = "w0"
+        world["sessions"] = [{"id": "s1", "label": "s1"}, {"id": "s2", "label": "other"}]
+        for n, (label, window, session) in enumerate(found, 2):
+            world["panes"].append({"block": "b%d" % n, "window": window, "label": label, "pid": 900000 + n, "runs": "claude",
+                                   "dir": self.home, "title": "", "state": "idle", "session": session})
+        world["count"] = len(found) + 1
         self.put(world)
-        self.run_agent("ask", "--focus", "b1")
-        self.assertEqual([self.get()["focused"], self.get()["sent"]], ["b0", [["send", "b0", "\x1b[97~"]]])
-        with open(self.cache("orchestrator-from.json")) as f:
-            self.assertEqual(json.load(f), {"block": "b1"})
+
+    def test_an_orchestrator_of_an_older_version_moves_to_its_own_rex_session(self):
+        for found in ((("Orchestrator", "w0", "s1"),), (("rex-agent input", None, "s1"),), (("Orchestrator", "w7", "s2"),),
+                      (("Orchestrator", None, "s1"), ("Orchestrator", "w7", "s2"))):
+            for name in ("places.json", "go.json"):
+                if os.path.exists(self.cache(name)):
+                    os.remove(self.cache(name))
+            self.old_orchestrators(*found)
+            self.run_agent("ask", "--focus", "b1")
+            panes = {p["block"]: p for p in self.get()["panes"]}
+            # The first one keeps its conversation, in a tab of the new Rex session. A second one closes.
+            self.assertEqual([b for b, p in panes.items() if "Orchestrator" in p["label"] or "input" in p["label"]], ["b2"], found)
+            self.assertEqual((panes["b2"]["session"], self.went_to()), ("s3", "b2"), found)
+            self.assertEqual(sorted(p["label"] for p in panes.values() if p["window"] == panes["b2"]["window"]), sorted([found[0][0], "rex-agent"]), found)
+            # The panes that it stood beside stay where they were.
+            self.assertEqual([(panes[b]["window"], panes[b].get("session", "s1")) for b in ("b0", "b1")], [("w0", "s1")] * 2, found)
+            self.assertEqual(self.get()["sessions"][2:], [{"id": "s3", "label": "orchestrator"}], found)
+
+    def test_the_key_goes_back_from_the_orchestrator_to_where_the_user_came_from(self):
+        for label, came, back in (("Orchestrator", "b1", "b1"), ("rex-agent input", "b9", "b3"), ("Orchestrator", None, "b3")):
+            self.world(1, screen="❯ fix")
+            world = self.get()
+            world["sessions"] = [{"id": "s1", "label": "s1"}, {"id": "s2", "label": "orchestrator"}]
+            world["panes"] += [dict(world["panes"][1], block="b2", window="w2", label=label, session="s2"),
+                               dict(world["panes"][0], block="b3", window="w2", session="s2")]
+            world["count"] = 3
+            self.put(world)
+            for name in ("orchestrator-from.json", "go.json"):
+                if os.path.exists(self.cache(name)):
+                    os.remove(self.cache(name))
+            if came:
+                with open(self.cache("orchestrator-from.json"), "w") as f:
+                    json.dump({"block": came}, f)
+            self.run_agent("ask", "--focus", "b2")
+            # It stays open in its tab, and nothing is typed into a pane.
+            self.assertEqual([[(p["window"], p.get("session", "s1")) for p in self.claudes()], self.went_to(), self.get()["sent"]],
+                             [[("w1", "s1"), ("w2", "s2"), ("w2", "s2")], back, []])
+            self.assertEqual([r["topic"] for r in json.loads(self.run_agent("--json"))["sessions"]], ["topic 1."])
+
+    def test_the_key_from_a_pane_goes_to_the_orchestrator_and_notes_the_pane(self):
+        for agent in ("claude", "codex"):
+            self.world(1)
+            world = self.get()
+            world["panes"][1]["window"] = "w0"
+            self.put(world)
+            for name in ("places.json", "go.json"):
+                if os.path.exists(self.cache(name)):
+                    os.remove(self.cache(name))
+            with open(self.cache("input-agent"), "w") as f:
+                json.dump(agent, f)
+            self.run_agent("ask", "--focus", "b1")
+            pane = next(p for p in self.get()["panes"] if p["label"] == "Orchestrator")
+            self.assertEqual((pane["command"][0], pane["session"], self.went_to(), self.get()["sent"]), (agent, "s2", pane["block"], []))
+            self.assertEqual([p["label"] for p in self.get()["panes"] if p["window"] == pane["window"]], ["Orchestrator", "rex-agent"])
+            with open(self.cache("orchestrator-from.json")) as f:
+                self.assertEqual(json.load(f), {"block": "b1"})
+            # The next press goes to the same one.
+            self.run_agent("ask", "--focus", "b0")
+            self.assertEqual(len([p for p in self.get()["panes"] if p["label"] == "Orchestrator"]), 1)
 
     def test_typed_text_pastes_and_enter_go_to_the_agent_apart(self):
         agent = importlib.util.module_from_spec(importlib.util.spec_from_loader("ra", importlib.machinery.SourceFileLoader("ra", CODE)))

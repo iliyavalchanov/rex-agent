@@ -23,14 +23,22 @@ world = json.load(open(path))
 loaded = json.dumps(world)
 args = sys.argv[1:]
 after = lambda flag: args[args.index(flag) + 1]
+sessions = world["sessions"] if "sessions" in world else [{"id": "s1", "label": "s1"}]
+at = lambda p: p.get("session", "s1")
 
-def view():
+def named(name):
+    """The session that an argument names: by its ID, or by the ID of one of its panes."""
+    return next((at(p) for p in world["panes"] if p["block"] == name), name if any(s["id"] == name for s in sessions) else "s1")
+
+here = named(after("-s")) if "-s" in (args[:args.index("--")] if "--" in args else args) else "s1"
+
+def view(sid="s1"):
     windows = {}
     for p in world["panes"]:
-        if p["window"] is None:
+        if p["window"] is None or at(p) != sid:
             continue
         windows.setdefault(p["window"], []).append(p)
-    return {"session_id": "s1", "active_window_id": world.get("active", "w0"), "windows": [
+    return {"session_id": sid, "label": next((s["label"] for s in sessions if s["id"] == sid), ""), "active_window_id": world.get("active", "w0"), "windows": [
         {"window_id": w, "label": "Window 1", "focused_block_id": next((p["block"] for p in ps if p["block"] == world.get("focused")), ps[0]["block"]), "layers": [{"kind": "tiled", "layout": {"block_id": ps[0]["block"], "rect": [0, 0, 1, 1]},
          "blocks": [{"block_id": p["block"], "label": p["label"], "creator_name": "com.superlogical.terminal", "owner": "c1"} for p in ps]}]}
         for w, ps in windows.items()]}
@@ -52,19 +60,29 @@ elif args[:2] == ["do", "-s"] and "session.close_window" in args[-1]:
     world["panes"] = [p for p in world["panes"] if p["label"] != "rex-agent" or windows.count(p["window"]) > 1]
 elif args[:2] == ["do", "-e"]:
     if "session.list" in args[2]:
-        out = {"sessions": [{"view": view(), "info": {p["block"]: info(p) for p in world["panes"]}, "inputs": [
-            {"session_id": "s1", "block_id": p["block"], "window_id": p["window"], "status": info(p)["program_status"]}
-            for p in world["panes"] if p["label"] == "Orchestrator"]}]}
+        out = {"sessions": [{"view": view(s["id"]), "info": {p["block"]: info(p) for p in world["panes"] if at(p) == s["id"]}, "inputs": [
+            {"session_id": s["id"], "block_id": p["block"], "window_id": p["window"], "status": info(p)["program_status"]}
+            for p in world["panes"] if p["label"] == "Orchestrator" and at(p) == s["id"]]} for s in sessions]}
 elif args[:2] == ["client", "ls"]:
     out = {"clients": [{"client_id": "c1", "info": {"kind": "app", "label": "iPhone"}, "principal": {"transport": "tailscale" if world.get("phone") else "unix"}}]}
 elif args[0] == "-C":
     world["shown"] = args[-1]
 elif args[0] == "whoami":
-    out = {"session_id": "s1"}
+    out = {"session_id": named(os.environ.get("REX_BLOCK"))}
 elif args[:2] == ["session", "inspect"]:
-    out = view()
+    out = view(named(args[2]))
 elif args[0] == "ls":
-    out = {"sessions": [{"session_id": "s1"}]}
+    out = {"sessions": [{"session_id": s["id"], "label": s["label"]} for s in sessions]}
+elif args[:2] == ["api", "call"] and args[-2] == "session.create":
+    world["sessions"] = sessions + [{"id": "s%%d" %% (len(sessions) + 1), "label": json.loads(args[-1])["label"]}]
+    out = {"session_id": "s%%d" %% (len(sessions) + 1)}
+elif args[:2] == ["api", "call"] and args[-2] == "session.set_label":
+    world["sessions"] = [dict(s, label=json.loads(args[-1])["label"]) if s["id"] == here else s for s in sessions]
+elif args[:2] == ["api", "call"] and args[-2] == "session.transfer_window":
+    move = json.loads(args[-1])
+    for p in world["panes"]:
+        if p["window"] == move["window_id"]:
+            p["session"] = move["to_session_id"]
 elif args[:2] == ["window", "new"] or args[0] == "split":
     world["count"] += 1
     n = world["count"]
@@ -73,13 +91,13 @@ elif args[:2] == ["window", "new"] or args[0] == "split":
     old = next((p for p in world["panes"] if args[0] == "split" and p["block"] == after("-b")), None)
     world["panes"].append({"block": "b%%d" %% n, "window": old["window"] if old else "w%%d" %% n, "label": "shell", "pid": 900000 + n,
                            "runs": "codex" if command[0] == "codex" else world["new_runs"], "dir": after("--cwd"), "title": title, "state": "working", "command": command,
-                           "interactive": "--interactive" in args[:args.index("--")]})
+                           "interactive": "--interactive" in args[:args.index("--")], "session": at(old) if old else here})
     out = {"block_ids": ([old["block"]] if old else []) + ["b%%d" %% n]}
 elif args[:2] == ["api", "call"] and args[-2] == "session.new_split":
     split = json.loads(args[-1])
     world["count"] += 1
     old = next(p for p in world["panes"] if p["block"] == split["anchor_id"])
-    world["panes"].append({"block": "b%%d" %% world["count"], "window": old["window"], "label": split["layout"]["block"]["label"], "pid": 1,
+    world["panes"].append({"block": "b%%d" %% world["count"], "window": old["window"], "label": split["layout"]["block"]["label"], "pid": 1, "session": at(old),
                            "runs": "python", "dir": home, "title": "", "state": "idle", "split": [split["direction"], split["side"], split["focus"]], "asked": "ratio" in split})
     out = {"block_ids": ["b%%d" %% world["count"]]}
 elif args[:2] == ["api", "call"] and args[-2] == "session.resize_pane":
@@ -91,12 +109,12 @@ elif args[:2] == ["api", "call"] and args[-2] == "session.new_block":
     made = json.loads(args[-1])
     command = made["options"]["command"]
     world["count"] += 1
-    world["panes"].append({"block": "b%%d" %% world["count"], "window": None, "label": made["label"], "pid": 900000 + world["count"], "runs": command[0],
+    world["panes"].append({"block": "b%%d" %% world["count"], "window": None, "label": made["label"], "pid": 900000 + world["count"], "runs": command[0], "session": here,
                            "dir": made["options"]["cwd"], "title": "new %%d" %% world["count"], "state": "idle", "command": command, "env": made["options"].get("env")})
     out = {"block_id": "b%%d" %% world["count"]}
 elif args[:2] == ["api", "call"] and args[-2] == "session.list_blocks":
     out = {"blocks": [dict({"block_id": p["block"], "label": p["label"], "placement": "placed" if p["window"] else "detached"},
-                           **({"window_id": p["window"]} if p["window"] else {})) for p in world["panes"]]}
+                           **({"window_id": p["window"]} if p["window"] else {})) for p in world["panes"] if at(p) == here]}
 elif args[:2] == ["api", "call"] and args[-2] == "session.detach_block":
     next(p for p in world["panes"] if p["block"] == json.loads(args[-1])["block_id"])["window"] = None
 elif args[:2] == ["api", "call"] and args[-2] == "session.move_block":
@@ -109,9 +127,12 @@ elif args[:2] == ["api", "call"] and args[-2] == "session.move_block":
     next(p for p in world["panes"] if p["block"] == move["block_id"]).update(window=old["window"], moved=[move["direction"], move["side"]])
 elif args[:2] == ["api", "call"] and args[-2] == "session.new_window":
     world["count"] += 1
-    world["panes"].append({"block": "b%%d" %% world["count"], "window": "w%%d" %% world["count"], "label": json.loads(args[-1])["layout"]["block"]["label"],
-                           "pid": 1, "runs": "python", "dir": home, "title": "", "state": "idle", "made": True})
-    out = {"block_ids": ["b%%d" %% world["count"]]}
+    made = json.loads(args[-1])["layout"]["block"]
+    runs = (made.get("options") or {}).get("command")
+    world["panes"].append(dict({"block": "b%%d" %% world["count"], "window": "w%%d" %% world["count"], "label": made["label"], "session": here, "title": "", "state": "idle"},
+                               **({"pid": 900000 + world["count"], "runs": runs[0], "dir": made["options"]["cwd"], "command": runs, "env": made["options"].get("env"), "title": "new %%d" %% world["count"]}
+                                  if runs and runs[0] != "/bin/sleep" else {"pid": 1, "runs": "python", "dir": home, "made": True})))
+    out = {"block_ids": ["b%%d" %% world["count"]], "window_id": "w%%d" %% world["count"]}
 elif args[:2] == ["api", "call"] and args[-2] == "session.set_block_label":
     label = json.loads(args[-1])
     next(p for p in world["panes"] if p["block"] == label["block_id"])["label"] = label["label"]

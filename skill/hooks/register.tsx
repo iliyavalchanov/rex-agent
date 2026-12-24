@@ -316,7 +316,7 @@ async function closeAside($: EngineInterface) {
   await update($, isAside, () => false)
 }
 
-// Esc at the empty prompt of the orchestrator hides it. It keeps running, and the list shows its state.
+// Esc at the empty prompt of the orchestrator takes the user back to the pane that they came from. It keeps running, and the list shows its state.
 async function leaveInput($: EngineInterface) {
   const home = await $.env.get('HOME')
   const block = await $.env.get('REX_BLOCK')
@@ -353,7 +353,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
 
-    // The orchestrator: the list stands right above this session, so it draws no list of its own.
+    // The orchestrator: the list stands beside this session in its tab, so it draws no list of its own.
     if (await $.env.get('REX_AGENT_ORCHESTRATOR')) {
       isInput = true
       isBusy = (await $.session.info()).state?.status === 'busy'
