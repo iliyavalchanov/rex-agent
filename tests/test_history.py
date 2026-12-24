@@ -1,3 +1,5 @@
+import importlib.machinery
+import importlib.util
 import json
 import os
 import shutil
@@ -5,9 +7,10 @@ import sqlite3
 import sys
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fakes import AGENT, World, in_terminal
+from fakes import AGENT, CODE, World, in_terminal
 
 ONE, TWO = "aaaa1111-0000", "bbbb2222-0000"
 
@@ -21,7 +24,7 @@ class History(World):
         return os.path.join(self.home, ".claude", "projects", *parts)
 
     def kept(self, *parts):
-        return os.path.join(self.home, "rex-sessions", "projects.noindex", *parts)
+        return os.path.join(self.home, "rex-agents", "projects.noindex", *parts)
 
     def write(self, path, text, mode="w"):
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -58,8 +61,8 @@ class History(World):
         self.assertIn("Цена за Айнхел", out[0])
         self.assertIn("Calendar repair", out[1])
         self.assertTrue(os.path.isfile(self.kept("-p", ONE, "subagents", "a.jsonl")))
-        self.assertEqual(os.stat(os.path.join(self.home, "rex-sessions")).st_mode & 0o777, 0o700)
-        with open(os.path.join(self.home, "rex-sessions", "INDEX.md"), encoding="utf-8") as f:
+        self.assertEqual(os.stat(os.path.join(self.home, "rex-agents")).st_mode & 0o777, 0o700)
+        with open(os.path.join(self.home, "rex-agents", "INDEX.md"), encoding="utf-8") as f:
             self.assertIn("(projects.noindex/-p/%s.jsonl)" % ONE, f.read())
 
     def home_session(self):
@@ -75,7 +78,7 @@ class History(World):
     def test_home_knows_every_session(self):
         self.world(2)
         opened, brief = self.home_session()
-        self.assertEqual(opened[:2], [os.path.join(self.home, "rex-sessions"), "--append-system-prompt-file"])
+        self.assertEqual(opened[:2], [os.path.join(self.home, "rex-agents"), "--append-system-prompt-file"])
         self.assertEqual(len(opened), 3)
         self.assertIn("2 of 25", brief)
         self.assertIn("topic 2.", brief)
@@ -103,7 +106,7 @@ class History(World):
             with open(os.path.join(self.home, "opened")) as f:
                 return f.read().splitlines()
 
-        here = os.path.join(self.home, "rex-sessions")
+        here = os.path.join(self.home, "rex-agents")
         self.assertEqual(opened("--agent", "codex"), [here, "-c", "project_doc_max_bytes=1000000", "-c", 'projects={"%s"={trust_level="trusted"}}' % here])
         told = os.path.join(here, "AGENTS.override.md")
         self.assertEqual(os.stat(told).st_mode & 0o777, 0o600)
@@ -115,7 +118,7 @@ class History(World):
         self.assertNotIn("trust_level", " ".join(opened()))
 
     def test_home_is_trusted_in_claude_code(self):
-        state, here = os.path.join(self.home, ".claude.json"), os.path.join(self.home, "rex-sessions")
+        state, here = os.path.join(self.home, ".claude.json"), os.path.join(self.home, "rex-agents")
 
         def after(text):
             self.write(state, text)
@@ -187,7 +190,7 @@ class History(World):
 
     def test_a_broken_index_is_built_again(self):
         self.run_agent("history", "--sync")
-        self.write(os.path.join(self.home, "rex-sessions", "index.db"), "not a database " * 100)
+        self.write(os.path.join(self.home, "rex-agents", "index.db"), "not a database " * 100)
         self.assertIn("aaaa1111", self.run_agent("history", "timezone"))
 
     def test_show_only_the_messages_with_the_words(self):
@@ -233,7 +236,7 @@ class History(World):
 
     def test_an_index_of_an_older_version_is_built_again(self):
         self.run_agent("history", "--sync")
-        db = sqlite3.connect(os.path.join(self.home, "rex-sessions", "index.db"))
+        db = sqlite3.connect(os.path.join(self.home, "rex-agents", "index.db"))
         db.executescript("ALTER TABLE session DROP COLUMN script; PRAGMA user_version = 1;" if sqlite3.sqlite_version_info >= (3, 35)
                          else "PRAGMA user_version = 1;")
         db.close()
@@ -258,7 +261,7 @@ class History(World):
     def test_off_stops_the_copying_and_keeps_the_search(self):
         self.run_agent("history", "--off")
         self.assertIn("is off", self.run_agent("history", code=1))
-        self.assertFalse(os.path.exists(os.path.join(self.home, "rex-sessions")))
+        self.assertFalse(os.path.exists(os.path.join(self.home, "rex-agents")))
         self.assertIn("holds 2 sessions", self.run_agent("history", "--on"))
         self.run_agent("history", "--off")
         self.write(self.one, line("user", "later words", 5), "a")
@@ -297,7 +300,7 @@ class CodexHistory(World):
         self.assertIn("01a26c9b-3c4c  %s  Fix the cart  codex" % self.home, out.replace("~", self.home))
         self.assertIn("No saved session", self.run_agent("history", "quokka"))
         self.assertIn("CODEX 2026", self.run_agent("history", "--show", "01a26c9b-3c4c"))
-        with open(os.path.join(self.home, "rex-sessions", "INDEX.md"), encoding="utf-8") as f:
+        with open(os.path.join(self.home, "rex-agents", "INDEX.md"), encoding="utf-8") as f:
             self.assertIn("(codex.noindex/sessions/2026/12/13/rollout-", f.read())
 
     def test_a_deleted_codex_session_comes_back(self):
@@ -326,3 +329,99 @@ class CodexHistory(World):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Moved(World):
+    """Version 1.37.0 gave the folder ~/rex-sessions the name ~/rex-agents."""
+    write, rollout = History.write, CodexHistory.rollout
+
+    def setUp(self):
+        super().setUp()
+        self.old, self.new = (os.path.join(self.home, name) for name in ("rex-sessions", "rex-agents"))
+        self.write(os.path.join(self.old, "AGENTS.override.md"), "kept")
+
+    def claude(self, folder, *parts):
+        return os.path.join(self.home, ".claude", "projects", "".join(c if c.isalnum() else "-" for c in folder), *parts)
+
+    def test_the_first_command_moves_the_folder_with_what_claude_code_keeps_for_it(self):
+        state = os.path.join(self.home, ".claude.json")
+        self.write(self.claude(self.old, "memory", "MEMORY.md"), "a note")
+        self.write(self.claude(self.old, ONE + ".jsonl"), line("user", "Fix the calendar sync", cwd=self.old))
+        self.write(state, json.dumps({"projects": {self.old: {"hasTrustDialogAccepted": True, "allowedTools": ["Bash(ls)"]}}}))
+        # Claude Code and Codex run in the folder, and one agent runs in another folder.
+        self.world(3)
+        world = self.get()
+        world["panes"][1]["dir"] = world["panes"][2]["dir"] = self.old
+        world["panes"][2]["runs"] = "codex"
+        self.put(world)
+        for _ in range(2):
+            self.assertEqual(len(json.loads(self.run_agent("--json"))["sessions"]), 3)
+            with open(os.path.join(self.new, "AGENTS.override.md")) as f:
+                self.assertEqual(f.read(), "kept")
+            # The two agents know the folder by its old name, so a link stays for them.
+            self.assertEqual(os.readlink(self.old), self.new)
+            with open(self.cache("moved.json")) as f:
+                self.assertEqual(json.load(f), {"pids": [900001, 900002]})
+        # Claude Code finds the conversations and the memory of the folder under both names. So an agent that
+        # runs writes on, and after a restart it comes back with its conversation.
+        self.assertEqual((os.path.islink(self.claude(self.new)), os.readlink(self.claude(self.old))), (False, self.claude(self.new)))
+        for folder in (self.old, self.new):
+            with open(self.claude(folder, "memory", "MEMORY.md")) as f:
+                self.assertEqual(f.read(), "a note")
+            self.assertTrue(os.path.isfile(self.claude(folder, ONE + ".jsonl")))
+        with open(state) as f:
+            projects = json.load(f)["projects"]
+        self.assertEqual(projects[self.new], {"hasTrustDialogAccepted": True, "allowedTools": ["Bash(ls)"]})
+        self.assertEqual(projects[self.old], projects[self.new])
+
+    def test_nothing_moves_when_the_new_folder_is_there(self):
+        self.write(os.path.join(self.new, "INDEX.md"), "new")
+        self.run_agent("--json")
+        self.assertEqual((os.path.islink(self.old), os.listdir(self.old), os.listdir(self.new)), (False, ["AGENTS.override.md"], ["INDEX.md"]))
+        self.assertFalse(os.path.exists(self.cache("moved.json")))
+
+    def test_a_conversation_from_the_old_folder_opens_in_the_new_one(self):
+        self.write(self.claude(self.old, ONE + ".jsonl"), line("user", "Fix the calendar sync", cwd=self.old))
+        self.rollout(CART, ("user", "Fix the cart"), ("assistant", "The total was rounded twice."), cwd=self.old)
+        self.run_agent("history", "--sync")
+        self.assertTrue(os.path.islink(self.old))
+        # With the link and without it, the conversation opens in the folder with the new name.
+        for link in (True, False):
+            if not link:
+                os.remove(self.old)
+                os.remove(self.claude(self.old))
+            for short, command in (("aaaa1111", ["claude", "--resume", ONE]), ("01a26c9b-3c4c", ["codex", "resume", CART])):
+                self.world(0)
+                self.assertIn("Opened in a new tab", self.run_agent("history", "--resume", short))
+                self.assertEqual([(p["command"], p["dir"]) for p in self.claudes()], [(command, self.new)], (link, short))
+            # Claude Code deleted the conversation, and it is back.
+            self.assertTrue(os.path.isfile(self.claude(self.new, ONE + ".jsonl")))
+            os.remove(self.claude(self.new, ONE + ".jsonl"))
+
+    def test_the_link_stays_while_an_agent_from_before_the_move_is_open(self):
+        os.rename(self.old, self.new)
+        os.makedirs(self.claude(self.new))
+        with mock.patch.dict(os.environ, self.env):
+            agent = importlib.util.module_from_spec(importlib.util.spec_from_loader("ra", importlib.machinery.SourceFileLoader("ra", CODE)))
+            agent.__loader__.exec_module(agent)
+        row = lambda pid, kind, cwd: {"pid": pid, "agent": kind, "cwd": cwd}
+        # The agents were noted at the move: Claude Code and Codex alike, by their process.
+        for pids, rows, stays in (([7, 8], [row(8, "codex", self.new)], True), ([7, 8], [row(9, "claude", self.old)], False), ([], [], False),
+                                  # Nobody could note them. Claude Code still names the old folder. Rex gives the folder of Codex by its new name.
+                                  (None, [row(9, "claude", self.old)], True), (None, [row(9, "codex", self.new)], True),
+                                  (None, [row(9, "claude", self.new), row(10, "codex", self.home)], False)):
+            for link, folder in ((self.old, self.new), (self.claude(self.old), self.claude(self.new))):
+                if not os.path.lexists(link):
+                    os.symlink(folder, link)
+            with open(self.cache("moved.json"), "w") as f:
+                json.dump({"pids": pids}, f)
+            agent.forget_old_history(rows)
+            self.assertEqual([os.path.islink(self.old), os.path.islink(self.claude(self.old)), os.path.exists(self.cache("moved.json"))], [stays] * 3, (pids, rows))
+        self.assertEqual(os.listdir(self.new), ["AGENTS.override.md"])
+        # A Codex agent from before the move is still found by the old name of its folder.
+        self.assertEqual(agent.old_names(self.new), [self.new, self.old])
+        # A folder of the user with that name is never removed.
+        os.mkdir(self.old)
+        agent.forget_old_history([])
+        self.assertTrue(os.path.isdir(self.old))
+

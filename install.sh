@@ -209,7 +209,7 @@ HISTORY=""
 EARLIER=""
 if [ "${REX_AGENT_HISTORY:-1}" = "0" ]; then "$TARGET" history --off >/dev/null; fi
 if { [ -d "$CLAUDE_HOME/projects" ] || [ -d "$CODEX_HOME/sessions" ]; } && [ ! -e "$CACHE/history-off" ]; then
-  say "Copying your saved sessions to ~/rex-sessions..."
+  say "Copying your saved sessions to ~/rex-agents..."
   EARLIER="$("$TARGET" history --sync)" || say "Some sessions were not copied. Run 'rex-agent doctor' to check."
 fi
 if [ ! -e "$CACHE/history-off" ]; then HISTORY=1; fi
@@ -227,7 +227,7 @@ if [ -n "$PHONE" ]; then say "  zsh       one line in $ZSHRC, so that codex show
 if [ -n "$SKILL" ]; then say "  skill     $SKILL"; fi
 if [ -n "$CODEX" ]; then say "  skill     $CODEX, for Codex"; fi
 if [ -n "$HISTORY" ]; then
-  say "  history   $HOME/rex-sessions keeps a private copy of every Claude Code and Codex session, on this Mac only"
+  say "  history   $HOME/rex-agents keeps a private copy of every Claude Code and Codex session, on this Mac only"
   say "            rex-agent history --off stops it"
   if [ -n "$EARLIER" ]; then say "            $EARLIER"; fi
 fi

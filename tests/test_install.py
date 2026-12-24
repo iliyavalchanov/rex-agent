@@ -286,16 +286,22 @@ esac
         out = self.script("install.sh")
         self.assertIn("history --off stops it", out)
         self.assertIn("1 earlier session is ready to continue. Press l in the list", out)
-        self.assertIn("stays in", self.script("uninstall.sh"))
-        self.assertTrue(os.path.isfile(self.path("rex-sessions/projects.noindex/-a/s1.jsonl")))
+        # The link that the move from ~/rex-sessions left goes with the uninstall. The history stays.
+        kept = [self.path(".claude/projects", "".join(c if c.isalnum() else "-" for c in self.path(name))) for name in ("rex-sessions", "rex-agents")]
+        os.makedirs(kept[1])
+        for link, folder in ((self.path("rex-sessions"), self.path("rex-agents")), kept):
+            os.symlink(folder, link)
+        self.assertIn("stays in %s." % self.path("rex-agents"), self.script("uninstall.sh"))
+        self.assertTrue(os.path.isfile(self.path("rex-agents/projects.noindex/-a/s1.jsonl")))
+        self.assertEqual([os.path.lexists(self.path("rex-sessions")), os.path.lexists(kept[0]), os.path.isdir(kept[1])], [False, False, True])
 
     def test_history_can_be_off(self):
         self.write(".claude/projects/-a/s1.jsonl", "{}\n")
         self.env["REX_AGENT_HISTORY"] = "0"
-        self.assertNotIn("rex-sessions", self.script("install.sh"))
+        self.assertNotIn("rex-agents", self.script("install.sh"))
         del self.env["REX_AGENT_HISTORY"]
-        self.assertNotIn("rex-sessions", self.script("install.sh"))
-        self.assertFalse(os.path.exists(self.path("rex-sessions")))
+        self.assertNotIn("rex-agents", self.script("install.sh"))
+        self.assertFalse(os.path.exists(self.path("rex-agents")))
 
     def test_uninstall_removes_an_old_install(self):
         self.old_install()

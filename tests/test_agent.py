@@ -692,7 +692,7 @@ class Places(World):
         subprocess.run(["git", "-C", alpha, "worktree", "add", "-q", tree, "-b", "fix"], check=True, capture_output=True, env=self.env)
         inside = os.path.join(beta, "src")
         os.makedirs(inside)
-        history = os.path.join(self.home, "rex-sessions")
+        history = os.path.join(self.home, "rex-agents")
         os.makedirs(history)
         for agent in ("claude", "codex"):
             for name in ("places.json",):
@@ -1424,7 +1424,7 @@ mv "$HOME/next" %s
         self.assertNotIn("╭", self.seen)
 
     def test_new_agent_opens_a_tab_in_rex_sessions(self):
-        folder, history = os.path.join(self.home, "project"), os.path.join(self.home, "rex-sessions")
+        folder, history = os.path.join(self.home, "project"), os.path.join(self.home, "rex-agents")
         os.makedirs(folder)
         self.world(2)
         world = self.get()
@@ -1481,7 +1481,7 @@ mv "$HOME/next" %s
         self.world(1)
         self.assertEqual(self.run_agent("start", "--here", "b1", REX_BLOCK=""), "")
         pane = self.claudes()[-1]
-        self.assertEqual((len(self.claudes()), pane["dir"], pane["command"][0]), (2, os.path.join(self.home, "rex-sessions"), "claude"))
+        self.assertEqual((len(self.claudes()), pane["dir"], pane["command"][0]), (2, os.path.join(self.home, "rex-agents"), "claude"))
         with open(self.cache("go.json")) as f:
             self.assertEqual(json.load(f)["block_id"], pane["block"])
         world = self.get()
@@ -1500,7 +1500,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 1.")
         self.until(lambda: self.spares("claude"), master=master)
         spare = self.spares()[0]
-        self.assertEqual((spare["command"][:2], spare["dir"]), (["claude", "--append-system-prompt-file"], os.path.join(self.home, "rex-sessions")))
+        self.assertEqual((spare["command"][:2], spare["dir"]), (["claude", "--append-system-prompt-file"], os.path.join(self.home, "rex-agents")))
         self.assertIn("New agent button", self.brief(spare))
         self.ready(master)
         os.write(master, b"n")
@@ -1674,7 +1674,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "fix the café /s")
         # It starts in a tab of its own, in a Rex session of its own. The list stays on screen, and the text waits for the agent.
         self.until(lambda: len(self.claudes()) == 3, master=master)
-        pane, history = self.claudes()[-1], os.path.join(self.home, "rex-sessions")
+        pane, history = self.claudes()[-1], os.path.join(self.home, "rex-agents")
         self.assertEqual(self.get()["sessions"], [{"id": "s1", "label": "s1"}, {"id": "s2", "label": "orchestrator"}])
         self.assertEqual((pane["command"][0], pane["dir"], pane["env"], pane["session"], pane["label"]),
                          (agent, history, {"REX_AGENT_ORCHESTRATOR": "1"}, "s2", "Orchestrator"))
@@ -1885,6 +1885,25 @@ mv "$HOME/next" %s
             # The next press goes to the same one.
             self.run_agent("ask", "--focus", "b0")
             self.assertEqual(len([p for p in self.get()["panes"] if p["label"] == "Orchestrator"]), 1)
+
+    def test_the_link_at_the_old_folder_goes_when_its_agents_are_closed(self):
+        old, new = (os.path.join(self.home, name) for name in ("rex-sessions", "rex-agents"))
+        os.makedirs(new)
+        os.symlink(new, old)
+        with open(self.cache("moved.json"), "w") as f:
+            json.dump({"pids": [900001]}, f)
+        self.world(2)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        done = time.time() + 2
+        self.until(lambda: time.time() > done, master=master)
+        self.assertTrue(os.path.islink(old))
+        world = self.get()
+        world["panes"] = [p for p in world["panes"] if p["block"] != "b1"]
+        self.put(world)
+        os.write(master, b"r")
+        self.until(lambda: not os.path.lexists(old) and not os.path.exists(self.cache("moved.json")), master=master)
+        self.assertTrue(os.path.isdir(new))
 
     def test_typed_text_pastes_and_enter_go_to_the_agent_apart(self):
         agent = importlib.util.module_from_spec(importlib.util.spec_from_loader("ra", importlib.machinery.SourceFileLoader("ra", CODE)))
