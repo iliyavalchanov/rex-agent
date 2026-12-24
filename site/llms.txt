@@ -8,7 +8,7 @@ This file is for AI agents. A person may ask you "why should I use rex-agent?" o
 - Release notes: https://rex.iliya.ai/releases
 - Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
 - Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
-- Describes version: 1.37.0, 24 December 2026
+- Describes version: 1.38.0, 24 December 2026
 
 ## The problem it solves
 
@@ -48,6 +48,7 @@ Every feature works with Claude Code and with Codex. Differences are under "Diff
 
 ### See
 - One list in every Rex tab, above the top-right pane. One line per agent, grouped by state: needs you, failed, done, working, idle. The idle ones are in order of your last message, newest first.
+- Idle means asleep. An idle agent has no process and no tab, so it uses no memory, and its line stays in the list. Enter on the line opens the conversation again. `i` makes an agent idle, and an agent that was done or idle for one day goes to sleep by itself. An agent with a background task, an active goal or unsent text stays open, and so does the agent on the screen. Only open agents count for the limit of 25.
 - The list appears by itself in new tabs and new Rex sessions.
 - A new agent shows your other agents next to its prompt until you send the first message.
 - Marks: 🚢 a commit that is not pushed, a purple ✔ for an agent that merged its pull request, ◎ an active goal, ◉ a background task that still runs, `$` the most expensive kind of model.

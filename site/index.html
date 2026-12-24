@@ -99,7 +99,7 @@
           <li><span class="mark merged">✔</span>done, and it merged its pull request</li>
           <li><span class="mark">🚢</span>done or idle, with a commit that is not pushed yet</li>
           <li><span class="mark work">●</span>working</li>
-          <li><span class="mark idle">○</span>idle</li>
+          <li><span class="mark idle">○</span>idle: asleep, uses no memory, Enter opens it again</li>
           <li><span class="mark goal">◎</span>works on a goal that you set with <code>/goal</code></li>
           <li><span class="mark needs">◉</span>a background task of the agent still runs</li>
           <li><span class="mark idle">$</span>runs on the most expensive kind of model</li>
@@ -209,7 +209,7 @@
       <tr><td>rex-agent show NAME</td><td>Print the end of an agent's screen.</td></tr>
       <tr><td>rex-agent tell NAME "text"</td><td>Type text into an agent's prompt and press Enter. It refuses when that agent waits for an answer.</td></tr>
       <tr><td>rex-agent close NAME</td><td>Exit an agent, close its pane and print the command that resumes its conversation.</td></tr>
-      <tr><td>rex-agent idle NAME</td><td>Make a done agent idle. Press <code>i</code> in the list for the same.</td></tr>
+      <tr><td>rex-agent idle NAME</td><td>Make a done agent idle: it exits and its tab closes, and its line stays in the list. Press <code>i</code> in the list for the same.</td></tr>
       <tr><td>rex-agent update</td><td>Install the newest version. Add --off to stop the hourly check.</td></tr>
       <tr><td>rex-agent doctor</td><td>Check the installation and say what to fix.</td></tr>
     </table>

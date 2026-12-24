@@ -50,7 +50,7 @@ States:
 - `needs you`: blocked on the user. `kind` says why: `permission`, `question` or `auth`.
 - `done`: finished a turn in the last day, and the user did not make it idle. An agent does not report whether the user read the result, so a `done` agent can be one that they have read.
 - `working`: running. `subtasks` lists its background agents and commands.
-- `idle`: at rest. It ran no turn yet, the user made it idle, or its turn ended more than a day ago. Its `age` counts from the user's last message to it.
+- `idle`: at rest. The user made it idle, or its turn ended more than a day ago. An idle agent sleeps: it has `asleep: true`, `closed: true` and `rex: null`, because no process runs and its tab is closed. Its line stays in the list. `rex-agent go NAME` opens it again in a new tab, and `rex-agent tell NAME "text"` opens it with that text as the next message. `show` and `press` do not work on it. It takes none of the 25 places. An agent that ran no turn yet, or that has a background task, an active goal or unsent text, is `idle` and stays open. Its `age` counts from the user's last message to it.
 - `reminder`: a reminder of the user came due. The agent is at the top of the list until the user goes to it. `reminder` holds `at` (Unix seconds), `note` and `due`. A due reminder of a closed conversation is a row of its own with `closed: true` and `rex` null. No agent runs there, so do not count it as open.
 - `error`: failed and stopped.
 
@@ -106,7 +106,7 @@ Search with one to three rare words, such as a name. A word also matches its lon
 
 `rex-agent close` sends `/exit`, waits for the agent to stop, closes the pane, and prints the command that brings the conversation back. Give that command to the user.
 
-`rex-agent idle NAME` moves a `done` agent to `idle` at once. `rex-agent idle` with no name acts on you: you go idle when the current turn ends, so run it as the last command of the turn. Both refuse an agent that works or waits for an answer.
+`rex-agent idle NAME` makes a `done` agent idle at once: the agent exits, its tab closes, and its line stays in the list. Its conversation is saved, and `rex-agent go NAME` opens it again. `rex-agent idle` with no name acts on you: you go idle when the current turn ends, so run it as the last command of the turn, and finish everything first, because your process ends. Both refuse an agent that works or waits for an answer. `rex-agent close NAME` on an idle agent removes its line; the conversation stays in the history.
 
 The list keeps the label of each agent pane equal to its topic by itself. Run `rex-agent label` only when the user asks for it, because it also replaces the labels that the user typed by hand.
 
