@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fakes import AGENT, CODE, World, in_terminal
+from fakes import AGENT, CODE, World, bare, in_terminal
 
 ONE, TWO = "aaaa1111-0000", "bbbb2222-0000"
 
@@ -54,7 +54,7 @@ class History(World):
         row = json.loads(self.run_agent("--json"))["sessions"][0]
         self.assertEqual((row["state"], row["closed"], row["topic"], row["reminder"]["note"]), ("reminder", True, "Calendar repair", "check the sync"))
         self.assertIn("Opened in a new tab", self.run_agent("history", "--resume", "aaaa1111"))
-        self.assertEqual(self.claudes()[0]["command"], ["claude", "--resume", ONE])
+        self.assertEqual(bare(self.claudes()[0]["command"]), ["claude", "--resume", ONE])
 
     def test_copies_and_lists_newest_first(self):
         out = self.run_agent("history").splitlines()
@@ -204,7 +204,7 @@ class History(World):
         shutil.rmtree(self.live("-p"))
         self.run_agent("history", "--resume", "aaaa", "go on")
         pane, = self.claudes()
-        self.assertEqual(pane["command"], ["claude", "--resume", ONE, "--", "go on"])
+        self.assertEqual(bare(pane["command"]), ["claude", "--resume", ONE, "--", "go on"])
         self.assertEqual(pane["dir"], self.home)
         self.assertLess(time.time() - os.path.getmtime(self.one), 60)
         self.assertTrue(os.path.isfile(self.live("-p", ONE, "subagents", "a.jsonl")))
@@ -221,7 +221,7 @@ class History(World):
         shutil.rmtree(self.live("-p"))
         self.assertIn("Opened a copy", self.run_agent("history", "--resume", "aaaa", "--fork", "go on"))
         pane, = self.claudes()
-        self.assertEqual(pane["command"], ["claude", "--resume", ONE, "--fork-session", "--", "go on"])
+        self.assertEqual(bare(pane["command"]), ["claude", "--resume", ONE, "--fork-session", "--", "go on"])
         self.assertTrue(os.path.isfile(self.one))
         self.assertIn("--fork needs", self.run_agent("history", "--fork", code=2))
 
@@ -309,13 +309,13 @@ class CodexHistory(World):
         shutil.rmtree(os.path.join(self.home, ".codex"))
         self.run_agent("history", "--resume", "01a26c9b-3c4c", "go on")
         pane, = self.claudes()
-        self.assertEqual(pane["command"], ["codex", "resume", CART, "--", "go on"])
+        self.assertEqual(bare(pane["command"]), ["codex", "resume", CART, "--", "go on"])
         self.assertTrue(os.path.isfile(path))
 
     def test_a_copy_of_a_codex_session(self):
         self.codex()
         self.run_agent("history", "--resume", "01a26c9b-3c4c", "--fork")
-        self.assertEqual(self.claudes()[0]["command"], ["codex", "fork", CART])
+        self.assertEqual(bare(self.claudes()[0]["command"]), ["codex", "fork", CART])
 
     def test_a_run_of_a_script_is_no_session_to_continue(self):
         self.rollout(CART, ("user", "Nightly check"), source="exec")
@@ -393,7 +393,7 @@ class Moved(World):
             for short, command in (("aaaa1111", ["claude", "--resume", ONE]), ("01a26c9b-3c4c", ["codex", "resume", CART])):
                 self.world(0)
                 self.assertIn("Opened in a new tab", self.run_agent("history", "--resume", short))
-                self.assertEqual([(p["command"], p["dir"]) for p in self.claudes()], [(command, self.new)], (link, short))
+                self.assertEqual([(bare(p["command"]), p["dir"]) for p in self.claudes()], [(command, self.new)], (link, short))
             # Claude Code deleted the conversation, and it is back.
             self.assertTrue(os.path.isfile(self.claude(self.new, ONE + ".jsonl")))
             os.remove(self.claude(self.new, ONE + ".jsonl"))
