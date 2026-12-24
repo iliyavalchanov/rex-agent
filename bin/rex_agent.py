@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.40.0"
+VERSION = "1.41.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -71,6 +71,8 @@ INPUT_FROM = os.path.join(STATE_DIR, "orchestrator-from.json")
 INPUT_LOCK = os.path.join(STATE_DIR, "orchestrator.lock")
 PLACES = os.path.join(STATE_DIR, "places.json")
 PLACES_LOCK = os.path.join(STATE_DIR, "places.lock")
+SORTED = os.path.join(STATE_DIR, "sorted.json")
+SORT_LOCK = os.path.join(STATE_DIR, "sort.lock")
 GENERAL = "general"
 INPUT_PLACE = "orchestrator"
 NEW_AGENT = os.path.join(STATE_DIR, "new-agent.json")
@@ -529,11 +531,16 @@ def project_of(cwd):
     return PROJECT_OF[cwd]
 
 
+PLACE_OF = {}
+
+
 def place_of(folder):
     """What a folder belongs to: its repository, or the general place outside a repository and in the home folders."""
-    root = repository_of(folder) if folder else None
-    root = os.path.realpath(root) if root else None
-    return GENERAL if root in (None, os.path.realpath(HOME), os.path.realpath(HISTORY)) else root
+    if folder not in PLACE_OF:
+        root = repository_of(folder) if folder else None
+        root = os.path.realpath(root) if root else None
+        PLACE_OF[folder] = GENERAL if root in (None, os.path.realpath(HOME), os.path.realpath(HISTORY)) else root
+    return PLACE_OF[folder]
 
 
 def rex_sessions():
@@ -578,6 +585,93 @@ def session_of(place, mine=None, fresh=0):
 
 def session_for(folder, mine=None, fresh=0):
     return session_of(place_of(folder), mine, fresh)
+
+
+def on_screen(careful=False):
+    """The tabs that a Rex app shows now: the active tab of the Rex session that the Mac app shows. Rex does not say
+    which Rex session an app on another device shows, and the Mac app can give no answer. `careful` then counts the
+    active tab of every Rex session that such an app holds."""
+    apps = [c for c in rex_json("client", "ls", "--json", check=False).get("clients") or []
+            if (c.get("info") or {}).get("kind") == "app" and c.get("connection_state", "connected") == "connected"]
+    near = [c for c in apps if (c.get("principal") or {}).get("transport") == "unix"]
+    mac = shown_session() if near else None
+    held = {sid for c in apps if careful and (c not in near or mac is None) for sid in c.get("session_ids") or []}
+    return {w["window_id"] for w in LAST["windows"] if w["active"] and (w["session_id"] == mac or w["session_id"] in held)}
+
+
+def agent_tabs(rows):
+    """The tabs that hold an agent, each with the place of every agent pane in it. The tab of the orchestrator is not one of them."""
+    apart = {w["window_id"] for w in LAST["windows"] if w["input"]}
+    tabs = {}
+    for r in rows:
+        p = r["rex"]
+        if p and not r.get("closed") and p["window_id"] not in apart:
+            tabs.setdefault((p["session_id"], p["window_id"]), {})[p["block_id"]] = place_of(r["cwd"])
+    return tabs
+
+
+def sort_tabs(rows):
+    """Each agent runs in the Rex session of its project. A tab that started in another one moves there, with every
+    pane in it. It moves once: a tab that the user moved themselves stays where they put it. A tab with agents of two
+    projects stays too. The tab on screen moves when the user leaves it, because a Rex app does not follow a tab to
+    another Rex session. Returns how many tabs moved."""
+    placed, moved, watched = load(SORTED, {}), 0, None
+    open_panes = {p["block_id"] for p in LAST["panes"]}
+    known = {block: place for block, place in placed.items() if block in open_panes}
+    for (session_id, window_id), want in agent_tabs(rows).items():
+        if all(known.get(block) == place for block, place in want.items()):
+            continue
+        place = next(iter(want.values())) if len(set(want.values())) == 1 else None
+        if place is not None and load(PLACES, {}).get(place) != session_id:
+            watched = on_screen(careful=True) if watched is None else watched
+            if window_id in watched:
+                continue
+            try:
+                target = session_of(place, session_id)
+                if target != session_id:
+                    # No list takes the focus for a tab that rex-agent takes away itself.
+                    closes()
+                    rex("api", "call", "-s", session_id, "session.transfer_window", json.dumps({
+                        "session_id": session_id, "window_id": window_id, "to_session_id": target}))
+                    moved += 1
+            except (RexError, ValueError, KeyError):
+                continue
+        known.update(want)
+    if known != placed:
+        save(SORTED, known)
+    return moved
+
+
+def close_empty():
+    """A Rex session that rex-agent made for a project or for the orchestrator closes when it holds no pane, so that
+    the Rex app lists only the projects with an open agent. The next agent of the project makes it again. The general
+    one stays. No agent starts meanwhile: a start holds the same locks. Returns how many closed."""
+    with locked(START_LOCK, wait=False) as no_start, locked(INPUT_LOCK, wait=False) as no_input:
+        if not (no_start and no_input):
+            return 0
+        with locked(PLACES_LOCK):
+            places, there, closed = load(PLACES, {}), rex_sessions(), []
+            for place, sid in places.items():
+                if place == GENERAL or sid not in there:
+                    continue
+                try:
+                    found = json.loads(rex("api", "call", "-s", sid, "session.list_blocks", "{}"))
+                except (RexError, ValueError):
+                    continue
+                if isinstance(found, dict) and not found.get("blocks"):
+                    rex("session", "kill", sid, check=False)
+                    closed.append(place)
+            if closed:
+                save(PLACES, {place: sid for place, sid in places.items() if place not in closed})
+            return len(closed)
+
+
+def cmd_sort(args):
+    """What the list asks for: the tabs go to the Rex sessions of their projects, and the empty Rex sessions close."""
+    with locked(SORT_LOCK, wait=False) as mine:
+        if mine and not DEMO:
+            sort_tabs(collect()[0])
+            close_empty()
 
 
 def transcript(session_id):
@@ -2226,6 +2320,16 @@ def cmd_tell(args):
         print(COMES_BACK)
 
 
+def closes():
+    """Note that rex-agent takes a tab away itself. The lists then leave the focus where it is."""
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(CLOSING, "w"):
+            pass
+    except OSError:
+        pass
+
+
 def end_agent(row, force=False):
     """Exit an agent and close its pane. Returns the reason when it did not exit."""
     p = row["rex"]
@@ -2238,12 +2342,7 @@ def end_agent(row, force=False):
             time.sleep(0.5)
         if alive(row["pid"]):
             return "%s did not exit within 20 seconds. The pane is still open." % row["name"]
-    try:
-        os.makedirs(STATE_DIR, exist_ok=True)
-        with open(CLOSING, "w"):
-            pass
-    except OSError:
-        pass
+    closes()
     rex("block", "close", "-s", p["session_id"], p["block_id"], check=force)
     return None
 
@@ -2397,11 +2496,10 @@ def cmd_idle(args):
     if args.every:
         # The list asks for this: every idle agent that can sleep goes to sleep.
         with locked(ASLEEP_LOCK + ".every", wait=False) as mine:
-            shown = shown_session() if mine else None
-            watched = {w.get("focused") for w in LAST.get("windows") or [] if w.get("active") and w.get("session_id") == shown}
+            watched = on_screen() if mine else set()
             for row in rows if mine else []:
-                # The agent that is on the screen stays, also after a day.
-                if rests(row) and row["rex"]["block_id"] not in watched:
+                # An agent in the tab that is on the screen stays, also after a day.
+                if rests(row) and row["rex"]["window_id"] not in watched:
                     try:
                         go_idle(row, asked=False)
                     except (RexError, OSError):
@@ -2571,8 +2669,8 @@ def after_close(session_id, more):
     """You closed the tab on screen. Put the focus on the list of the tab that Rex shows now.
 
     With more tabs in the Rex session, Rex shows one of them. After the last tab, Rex shows another
-    Rex session, and only the app knows which one. Nothing reports whether that last tab was on
-    screen, so the caller asks for this only when the tab held an agent.
+    Rex session, and only the app knows which one. Rex ends a Rex session that loses its last tab
+    on screen. One that is still there was not on screen, so the focus stays where it is.
     """
     try:
         if time.time() - os.path.getmtime(CLOSING) < 5:
@@ -2586,7 +2684,8 @@ def after_close(session_id, more):
     for pause in (0, 0.2, 0.4, 0.8):
         time.sleep(pause)
         shown = shown_session()
-        if shown and shown != session_id:
+        if shown and shown != session_id and not any(
+                one.get("session_id") == session_id for one in rex_json("ls", "--json", check=False).get("sessions") or []):
             enter_list(shown)
             return
 
@@ -2953,7 +3052,8 @@ def cmd_share(args):
     lock, dirty, stop = threading.Lock(), threading.Event(), threading.Event()
     listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
     server, ended, hosted = "server", set(), set()
-    usage = {"busy": time.time(), "running": False, "pids": set(), "closed": False, "copy": None, "rest": None, "tried": {}, "reports": None, "reported": 0}
+    usage = {"busy": time.time(), "running": False, "pids": set(), "closed": False, "copy": None, "rest": None, "tried": {}, "reports": None, "reported": 0,
+             "sort": None, "sorted": (None, 0)}
     mark = source()
 
     def row_key(r):
@@ -3157,6 +3257,24 @@ def cmd_share(args):
                                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         threading.Thread(target=lambda proc=usage["reports"]: (proc.wait(), dirty.set()), daemon=True).start()
 
+    def sort(rows):
+        """Each agent tab goes to the Rex session of its project, and a Rex session with no pane closes. Another process
+        does it. A tab that stays, because it is on screen, is tried again when the user leaves it, or after a minute."""
+        now = time.time()
+        if DEMO or (usage["sort"] and usage["sort"].poll() is None):
+            return
+        placed, places = load(SORTED, {}), load(PLACES, {})
+        active = {w["window_id"] for w in LAST["windows"] if w["active"]}
+        todo = sorted([session_id, window_id, window_id in active] for (session_id, window_id), want in agent_tabs(rows).items()
+                      if any(placed.get(block) != place for block, place in want.items()))
+        empty = sorted(sid for place, sid in places.items() if place != GENERAL and sid not in {w["session_id"] for w in LAST["windows"]})
+        if not (todo or empty) or ([todo, empty] == usage["sorted"][0] and now - usage["sorted"][1] < (60 if todo else 600)):
+            return
+        usage["sorted"] = ([todo, empty], now)
+        usage["sort"] = subprocess.Popen(["/usr/bin/nice", "-n", "10", sys.executable, PROGRAM, "sort"],
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        threading.Thread(target=lambda proc=usage["sort"]: (proc.wait(), dirty.set()), daemon=True).start()
+
     def keep_history(rows):
         """Another process copies the sessions, so that the list stays quick. A closed session is copied soon."""
         pids = {r["pid"] for r in rows}
@@ -3232,7 +3350,7 @@ def cmd_share(args):
             jobs = (lambda: announce(rows + [{"rex": {"block_id": one["block"]}, "pid": one["block"], "state": one["state"], "since": one["since"],
                                               "goal": None, "name": INPUT_LABEL, "topic": ""} for one in inputs]),
                     lambda: follow_labels(rows, owned), lift, lambda: leave_lists(rows, worked), rename_lists, lambda: keep_history(rows), start_waiting,
-                    lambda: forget_old_history(rows), lambda: rest_idle(rows), lambda: bring_reports(rows))
+                    lambda: forget_old_history(rows), lambda: rest_idle(rows), lambda: bring_reports(rows), lambda: sort(rows))
             for job in jobs:
                 try:
                     job()
@@ -6574,6 +6692,7 @@ def main():
     fresh.set_defaults(func=cmd_update)
     sub.add_parser("share").set_defaults(func=cmd_share)
     sub.add_parser("report").set_defaults(func=cmd_report)
+    sub.add_parser("sort").set_defaults(func=cmd_sort)
     sub.add_parser("doctor", help="check the installation").set_defaults(func=cmd_doctor)
     args = ap.parse_args()
     try:

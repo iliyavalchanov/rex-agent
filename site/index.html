@@ -131,6 +131,10 @@
         <p>Every agent in Rex gets the same short system prompt when it starts, also one that you start yourself. An agent that needs a change in another project does not ask you. It looks first for an agent that already does this work. When none fits, it starts one in that project, in the Rex session of that project. Your view does not move. When that agent ends its turn, the end of its reply comes back to the first agent by itself, so the first one goes on and does not wait. The prompt is one file, <code>skill/PROMPT.md</code>, so you can read what your agents are told.</p>
       </div>
       <div class="row">
+        <h3>A Rex session for each project</h3>
+        <p>Each agent runs in the Rex session of its project, so the sidebar of Rex shows your agents by project. rex-agent makes the Rex session when the first agent of a project starts, and closes it when the last tab is gone. An agent that you start yourself in another place moves there when you leave its tab. The list shows the agents of every Rex session and takes you to each of them.</p>
+      </div>
+      <div class="row">
         <h3>See the project of each agent</h3>
         <p>Every agent that is not idle starts with the name of its project, and agents of one project stand together. Press <code>g</code> in the list to add the names to the idle agents too, and press it again to hide all names.</p>
       </div>
