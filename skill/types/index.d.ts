@@ -19,6 +19,6 @@ export type Board = { agents: Agent[]; view: number }
 
 declare module 'claude-code' {
   interface PluginState {
-    'rex-agent': { board: Board | null; isStarted: boolean; isBeside: boolean; isAside: boolean; picked: string | null }
+    'rex-agent': { board: Board | null; isStarted: boolean; isBeside: boolean; isAside: boolean; picked: string | null; there: string | null }
   }
 }

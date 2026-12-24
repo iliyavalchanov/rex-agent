@@ -3678,6 +3678,112 @@ class Asleep(World):
         self.assertEqual((len(self.claudes()), self.asleep()), (25, []))
 
 
+class Offer(World):
+    """A new agent offers to start in the project that the user came from."""
+    open, wait_for, until = List.open, List.wait_for, List.until
+
+    def came_from(self, folder, agent="claude", sessions=1):
+        """The user pressed New agent in the tab of an agent that works in this folder. Returns the pane of the new agent."""
+        self.world(sessions)
+        world = self.get()
+        world["panes"][1]["dir"] = folder
+        world["new_runs"] = agent
+        self.put(world)
+        self.run_agent("start", "--here", "b1", "--agent", agent, REX_BLOCK="")
+        # A new agent rests, and it has no topic yet.
+        world = self.get()
+        world["panes"][-1].update(state="idle", title="")
+        self.put(world)
+        return world["panes"][-1]["block"]
+
+    def noted(self):
+        with open(self.cache("new-agent.json")) as f:
+            return json.load(f)
+
+    def test_the_new_agent_notes_the_project_of_the_tab(self):
+        shop = Places.repository(self, "shop")
+        os.makedirs(os.path.join(shop, "src"))
+        new = self.came_from(os.path.join(shop, "src"))
+        self.assertEqual((self.noted()["block"], self.noted()["from"]), (new, os.path.realpath(shop)))
+        # The button goes back to the empty agent. From another project, the offer follows.
+        site = Places.repository(self, "site")
+        world = self.get()
+        world["panes"][1]["dir"] = site
+        self.put(world)
+        self.run_agent("start", "--here", "b1", REX_BLOCK="")
+        self.assertEqual((len(self.claudes()), self.noted()["from"]), (2, os.path.realpath(site)))
+        # From a tab in no project, the last offer stays.
+        self.run_agent("start", "--here", new, REX_BLOCK="")
+        self.assertEqual(self.noted()["from"], os.path.realpath(site))
+
+    def test_no_project_no_offer(self):
+        new = self.came_from(self.home)
+        self.assertIsNone(self.noted()["from"])
+        self.assertIn("has no project to start in", self.run_agent("start", "--there", new, code=4))
+        self.assertEqual(len(self.claudes()), 2)
+
+    def test_it_starts_again_in_the_project(self):
+        for agent in ("claude", "codex"):
+            shop = Places.repository(self, "shop-" + agent)
+            new = self.came_from(shop, agent)
+            self.assertEqual(self.run_agent("start", "--there", new), "")
+            panes = self.claudes()
+            # The empty agent is closed, and an agent of the same kind runs in the project, in the Rex session of the project.
+            self.assertEqual(([p["block"] for p in panes if p["block"] == new], len(panes)), ([], 2))
+            self.assertEqual((panes[-1]["command"][0], panes[-1]["dir"]), (agent, os.path.realpath(shop)))
+            self.assertIn("shop-" + agent, Places.labels(self))
+            with open(self.cache("go.json")) as f:
+                self.assertEqual(json.load(f)["block_id"], panes[-1]["block"])
+            self.assertEqual(self.noted(), {})
+
+    def test_it_stays_when_the_agent_is_in_use(self):
+        shop = Places.repository(self, "shop")
+        new = self.came_from(shop)
+        # Text in the prompt that was not sent.
+        world = self.get()
+        world["screen"] = "❯ half a thought"
+        self.put(world)
+        self.assertIn("The prompt holds text", self.run_agent("start", "--there", new, code=4))
+        # An agent that works, and a pane that is not the new agent.
+        world = self.get()
+        world["screen"] = "❯ "
+        world["panes"][-1]["state"] = "working"
+        self.put(world)
+        for block in (new, "b1"):
+            self.assertIn("has no project to start in", self.run_agent("start", "--there", block, code=4))
+        self.assertEqual(([p["dir"] for p in self.claudes()][-1], len(self.claudes())), (os.path.join(self.home, "rex-agents"), 2))
+
+    def test_at_the_ceiling_the_empty_agent_makes_room(self):
+        shop = Places.repository(self, "shop")
+        new = self.came_from(shop, sessions=24)
+        self.assertEqual(len(self.claudes()), 25)
+        self.assertEqual(self.run_agent("start", "--there", new), "")
+        panes = self.claudes()
+        self.assertEqual((len(panes), panes[-1]["dir"], [p for p in panes if p["block"] == new]), (25, os.path.realpath(shop), []))
+
+    def in_the_list(self, agent, box, take):
+        """The list stands in the tab of the new agent. It shows the offer, and a key or a click takes it."""
+        shop = Places.repository(self, "shop")
+        self.world(1, screen=box)
+        world = self.get()
+        world["panes"][1].update(window="w0", dir=os.path.join(self.home, "rex-agents"), runs=agent, title="")
+        world["new_runs"] = agent
+        self.put(world)
+        os.makedirs(self.cache(""), exist_ok=True)
+        with open(self.cache("new-agent.json"), "w") as f:
+            json.dump({"block": "b1", "agent": agent, "dir": os.path.join(self.home, "rex-agents"), "at": time.time(), "from": os.path.realpath(shop)}, f)
+        master = self.open()
+        self.wait_for(master, "Start in shop instead")
+        os.write(master, take)
+        self.until(lambda: [(p.get("command", [""])[0], p["dir"]) for p in self.claudes()] == [(agent, os.path.realpath(shop))], master=master)
+
+    def test_the_list_shows_the_offer_and_t_takes_it(self):
+        self.in_the_list("claude", "❯ ", b"t")
+
+    def test_a_click_on_the_offer_above_codex_takes_it(self):
+        self.in_the_list("codex", "› ", b"\033[<0;8;2M\033[<0;8;2m")
+
+
 class Reminders(World):
     open, wait_for, until = List.open, List.wait_for, List.until
     saved, opened, settle = List.saved, List.opened, List.settle
