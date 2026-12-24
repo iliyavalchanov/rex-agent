@@ -85,7 +85,7 @@ class History(World):
         self.assertIn("the newest 2 of 2", brief)
         self.assertIn("| aaaa1111 | ~ | Calendar repair", brief)
         self.assertIn("| bbbb2222 | ~ | Цена за Айнхел", brief)
-        self.assertIn("They typed `rex`", brief)
+        self.assertIn("The user typed `rex`", brief)
         self.assertEqual(len(self.claudes()), 2)
 
     def test_home_in_codex(self):

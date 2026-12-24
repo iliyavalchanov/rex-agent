@@ -127,6 +127,10 @@
         <p>The list plays one short sound when an agent is done or needs you. Turn it off, or run a command of your own in its place.</p>
       </div>
       <div class="row">
+        <h3>Agents that hand work to each other</h3>
+        <p>Every agent in Rex gets the same short system prompt when it starts, also one that you start yourself. An agent that needs a change in another project does not ask you. It looks first for an agent that already does this work. When none fits, it starts one in that project, in the Rex session of that project. Your view does not move. The prompt is one file, <code>skill/PROMPT.md</code>, so you can read what your agents are told.</p>
+      </div>
+      <div class="row">
         <h3>See the project of each agent</h3>
         <p>Every agent that is not idle starts with the name of its project, and agents of one project stand together. Press <code>g</code> in the list to add the names to the idle agents too, and press it again to hide all names.</p>
       </div>
@@ -177,9 +181,9 @@
       <div><dt>~/.zshrc</dt><dd>One line at the end, only when you have Codex. It makes <code>codex</code> print the list first on a phone.</dd></div>
       <div><dt>~/.config/rex/init.lua</dt><dd>One line at the end, which loads the picker and the jump.</dd></div>
       <div><dt>~/.claude/skills/rex-agent</dt><dd>The skill for Claude Code.</dd></div>
-      <div><dt>~/.claude/settings.json</dt><dd>One Claude Code hook after Bash commands. It notes each commit that an agent makes, for the ship mark.</dd></div>
+      <div><dt>~/.claude/settings.json</dt><dd>Two Claude Code hooks. One runs after Bash commands and notes each commit that an agent makes, for the ship mark. One runs when an agent starts and gives it the system prompt.</dd></div>
       <div><dt>~/.agents/skills/rex-agent</dt><dd>The skill for Codex.</dd></div>
-      <div><dt>~/.codex/hooks.json</dt><dd>One Codex hook after shell commands, for the ship mark. Codex asks you once to trust it.</dd></div>
+      <div><dt>~/.codex/hooks.json</dt><dd>The same two hooks for Codex. Codex asks you once to trust them.</dd></div>
       <div><dt>~/rex-agents</dt><dd>A copy of your Claude Code and Codex conversations, for the history. It stays when you remove rex-agent. <code>rex-agent history --off</code> stops the copying.</dd></div>
     </dl>
 
@@ -223,7 +227,7 @@
     </div>
     <div class="qa">
       <h3>Does everything work with Codex too?</h3>
-      <p>Yes. One thing looks different. A new Claude Code agent shows the list above its prompt. Codex cannot draw it, so the list pane stands above a new Codex agent until your first message. In both, a button moves the list to the side.</p>
+      <p>Yes. Two things differ. A new Claude Code agent shows the list above its prompt. Codex cannot draw it, so the list pane stands above a new Codex agent until your first message. In both, a button moves the list to the side. And Codex runs a hook only after you trust it, so a Codex agent that you start yourself gets the system prompt after you said yes once.</p>
     </div>
     <div class="qa">
       <h3>Does it work in other terminals?</h3>

@@ -38,6 +38,15 @@
 </div>
 
 <div class="col releases">
+    <article class="release" id="v1.39">
+      <div class="when"><b>1.39</b>24 December 2026</div>
+      <div>
+        <h2>One system prompt, and agents that hand work to each other</h2>
+        <p>Every agent in Rex now gets the same short text when it starts. Before, only the orchestrator and the New agent knew about your other agents, and an agent that you started yourself knew nothing. The text says how the agents are ordered, which commands reach them, and how to give work to another project. It is one file of the project, <code>skill/PROMPT.md</code>, so you can read what your agents are told.</p>
+        <p>An agent that needs a change in another project does not ask you. It looks first for an agent that already does this work and gives the work to that one. An idle agent wakes for it. When none fits, the agent starts one in the folder of that project. The new agent opens in the Rex session of its project, and your view does not move.</p>
+        <p>The text comes through a hook that Claude Code and Codex run at each start. The update adds it to their settings. Codex asks you once to trust it. Until then, and when you turn the hooks off, an agent that rex-agent starts gets the text in a file.</p>
+      </div>
+    </article>
     <article class="release" id="v1.38">
       <div class="when"><b>1.38</b>24 December 2026</div>
       <div>

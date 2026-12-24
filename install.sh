@@ -201,7 +201,7 @@ if ! off hook "${REX_AGENT_HOOK:-${REX_CLAUDE_SESSIONS_HOOK:-}}"; then
     :
   else
     HOOK=""
-    say "The hook for the ship mark was not added. Run 'rex-agent hook --install' to see why."
+    say "The hooks for the ship mark and the system prompt were not added. Run 'rex-agent hook --install' to see why."
   fi
 fi
 
@@ -231,10 +231,10 @@ if [ -n "$HISTORY" ]; then
   say "            rex-agent history --off stops it"
   if [ -n "$EARLIER" ]; then say "            $EARLIER"; fi
 fi
-if [ -n "$HOOK" ] && [ -d "$CLAUDE_HOME" ]; then say "  hook      one entry in $CLAUDE_HOME/settings.json"; fi
+if [ -n "$HOOK" ] && [ -d "$CLAUDE_HOME" ]; then say "  hooks     two entries in $CLAUDE_HOME/settings.json"; fi
 if [ -n "$HOOK" ] && [ -d "$CODEX_HOME" ]; then
-  say "  hook      one entry in $CODEX_HOME/hooks.json"
-  case "$HOOK" in *"trust it"*) say "            Codex asks you once to trust it, the next time that you start Codex" ;; esac
+  say "  hooks     two entries in $CODEX_HOME/hooks.json"
+  case "$HOOK" in *"trust them"*) say "            Codex asks you once to trust them, the next time that you start Codex" ;; esac
 fi
 say ""
 
