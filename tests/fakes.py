@@ -36,7 +36,7 @@ def view():
         for w, ps in windows.items()]}
 
 def info(p):
-    return {"process": {"child": {"pid": p.get("child", p["pid"])}, "foreground": {"pid": p["pid"], "name": p["runs"], "argv0": p.get("argv0", p["runs"]), "cwd": p["dir"]}}, "title": {"title": p["title"]},
+    return {"process": {"child": {"pid": p.get("child", p["pid"]), "name": p.get("host", p["runs"])}, "foreground": {"pid": p["pid"], "name": p["runs"], "argv0": p.get("argv0", p["runs"]), "cwd": p["dir"]}}, "title": {"title": p["title"]},
             "program_status": {"records": [{"state": p["state"], "kind": p.get("kind"), "updated_at": p.get("at")}] if p["runs"] in ("claude", "codex") and p["state"] else []}}
 
 out = {}

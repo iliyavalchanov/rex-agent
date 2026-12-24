@@ -832,6 +832,17 @@ class Ask(World):
         self.run_agent("ask", "two")
         self.assertFalse(os.path.exists(old))
 
+    def test_the_old_brief_of_a_session_that_still_runs_stays(self):
+        self.run_agent("ask", "one")
+        old = self.claudes()[0]["command"][2]
+        os.utime(old, (1, 1))
+        # After a restart, Rex starts the session again with this file.
+        running = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "--append-system-prompt-file", old])
+        self.addCleanup(running.wait)
+        self.addCleanup(running.kill)
+        self.run_agent("ask", "two")
+        self.assertGreater(os.path.getmtime(old), time.time() - 60)
+
 
 class Update(World):
     def test_installs_the_newest_release(self):
@@ -1070,11 +1081,11 @@ mv "$HOME/next" %s
         with open(self.cache("started.json"), "w") as f:
             json.dump([{"block": "b5", "at": time.time(), "clean": clean and agent}], f)
 
-    def lists_of_new_tab(self, seconds):
+    def lists_of_new_tab(self, seconds, tab="w5"):
         deadline, lists = time.time() + seconds, []
         while time.time() < deadline and not lists:
             time.sleep(0.2)
-            lists = [p["split"] for p in self.get()["panes"] if p["window"] == "w5" and p["label"] == "rex-agent"]
+            lists = [p["split"] for p in self.get()["panes"] if p["window"] == tab and p["label"] == "rex-agent"]
         return lists
 
     def test_a_new_claude_code_session_that_shows_the_list_gets_no_pane(self):
@@ -1461,6 +1472,57 @@ mv "$HOME/next" %s
             self.assertNotEqual(json.load(f)["block_id"], shell["block"])
         self.assertNotIn(shell["block"], [p["block"] for p in self.get()["panes"]])
         self.assertEqual(len(self.spares("claude")), 1)
+
+    def test_a_waiting_session_that_rex_started_again_is_not_used(self):
+        os.remove(self.cache("spare-off"))
+        self.world(1)
+        self.run_agent("spare")
+        world = self.get()
+        back = world["panes"][-1]
+        # For a moment the agent still runs there, in a login shell: it looks for a conversation that it never had.
+        back["host"] = "login"
+        self.put(world)
+        self.run_agent("start", "--here", "b1", REX_BLOCK="")
+        with open(self.cache("go.json")) as f:
+            self.assertNotEqual(json.load(f)["block_id"], back["block"])
+        self.assertNotIn(back["block"], [p["block"] for p in self.get()["panes"]])
+        self.assertEqual(len(self.spares("claude")), 1)
+
+    def test_new_agent_does_not_go_back_to_a_tab_that_rex_started_again(self):
+        self.world(1)
+        self.run_agent("start", "--here", "b1", REX_BLOCK="")
+        world = self.get()
+        world["panes"][-1].update(state="idle", host="login")
+        self.put(world)
+        self.run_agent("start", "--here", "b1", REX_BLOCK="")
+        self.assertEqual(len(self.claudes()), 3)
+
+    def waiting(self, agent):
+        """A session that waits for the New agent button. The button gives it the tab w3, and the open list hears of that tab."""
+        self.env["TMPDIR"] = os.path.join(self.home, "tmp")
+        os.makedirs(self.env["TMPDIR"], exist_ok=True)
+        os.remove(self.cache("spare-off"))
+        with open(self.cache("input-agent"), "w") as f:
+            json.dump(agent, f)
+        self.world(1, events=[{"type": "window_created", "payload": {"window_id": "w3"}}])
+        self.run_agent("spare")
+        return self.spares(agent)[0]["block"]
+
+    def test_a_waiting_claude_code_session_that_shows_the_list_gets_no_pane_in_its_tab(self):
+        waiting = self.waiting("claude")
+        # Claude Code asks for this while it waits in no tab, and shows the list itself from then on.
+        self.assertIn("Closed 0", self.run_agent("undock", "--tab", waiting))
+        self.run_agent("start", "--here", "b1", REX_BLOCK="")
+        self.assertEqual([p["window"] for p in self.get()["panes"] if p["block"] == waiting], ["w3"])
+        self.wait_for(self.open(), "topic 1.")
+        self.assertEqual(self.lists_of_new_tab(4, "w3"), [])
+
+    def test_the_list_of_a_waiting_codex_session_opens_above_it_in_its_tab(self):
+        waiting = self.waiting("codex")
+        self.run_agent("start", "--here", "b1", REX_BLOCK="")
+        self.assertEqual([p["window"] for p in self.get()["panes"] if p["block"] == waiting], ["w3"])
+        self.wait_for(self.open(), "topic 1.")
+        self.assertEqual(self.lists_of_new_tab(5, "w3"), [["vertical", "before", False]])
 
     BOX = {"claude": "──────\n❯\xa0", "codex": "──────\n› Ask Codex"}
 
