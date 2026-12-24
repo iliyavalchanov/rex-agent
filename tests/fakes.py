@@ -54,13 +54,25 @@ if args[0] == "events":
     if "-s" in args:
         for event in world.get("events", []):
             print(json.dumps({"type": "session_event", "payload": {"session_id": "s1", "event": event}}), flush=True)
-    time.sleep(60)
+    # With "live", a listener hears of each tab that opens in its Rex session from now on, as Rex reports it: once, when it opens.
+    tabs = lambda now: {p["window"] for p in now["panes"] if p["window"] and at(p) == here}
+    seen, until = tabs(world), time.time() + 60
+    while time.time() < until:
+        time.sleep(0.2)
+        if "-s" in args and world.get("live"):
+            try:
+                now = tabs(json.load(open(path)))
+            except (OSError, ValueError):
+                continue
+            for window in sorted(now - seen):
+                print(json.dumps({"type": "session_event", "payload": {"session_id": here, "event": {"type": "window_created", "payload": {"window_id": window}}}}), flush=True)
+            seen |= now
 elif args[:2] == ["do", "-s"] and "session.close_window" in args[-1]:
     windows = [p["window"] for p in world["panes"]]
     world["panes"] = [p for p in world["panes"] if p["label"] != "rex-agent" or windows.count(p["window"]) > 1]
 elif args[:2] == ["do", "-e"]:
     if "session.list" in args[2]:
-        out = {"sessions": [{"view": view(s["id"]), "info": {p["block"]: info(p) for p in world["panes"] if at(p) == s["id"]}, "inputs": [
+        out = {"sessions": [{"session_id": s["id"], "view": view(s["id"]), "info": {p["block"]: info(p) for p in world["panes"] if at(p) == s["id"]}, "inputs": [
             {"session_id": s["id"], "block_id": p["block"], "window_id": p["window"], "status": info(p)["program_status"]}
             for p in world["panes"] if p["label"] == "Orchestrator" and at(p) == s["id"]]} for s in sessions]}
 elif args[:2] == ["client", "ls"]:

@@ -750,6 +750,76 @@ class Places(World):
         self.run_agent("start", "--dir", "~", "go", REX_BLOCK="")
         self.assertEqual((self.claudes()[-1]["session"], self.labels()), ("s1", ["general"]))
 
+    def test_a_rex_session_of_a_project_or_of_the_user_does_not_become_the_general_one(self):
+        alpha = self.repository("code", "alpha")
+        pane = lambda block, session, folder: {"block": block, "window": "w" + block[1:], "label": "shell", "pid": 900000 + int(block[1:]), "runs": "claude",
+                                               "dir": folder, "title": "", "state": "idle", "session": session}
+
+        def begin(sessions, places=None, *panes):
+            self.world(0)
+            world = self.get()
+            world["sessions"] = [{"id": "s%d" % n, "label": label} for n, label in enumerate(sessions, 1)]
+            world["panes"] += panes
+            world["count"] = 9
+            self.put(world)
+            with open(self.cache("places.json"), "w") as f:
+                json.dump(places or {}, f)
+
+        for agent in ("claude", "codex"):
+            # The user made a Rex session with the name of a project, and the caller is in it. It stays free for the project.
+            begin(["quiet-meadow", "alpha"], None, pane("b5", "s2", alpha))
+            self.run_agent("start", "--agent", agent, "--dir", "~", "go", REX_BLOCK="b5")
+            self.run_agent("start", "--agent", agent, "--dir", alpha, "go", REX_BLOCK="b5")
+            self.assertEqual(([p["session"] for p in self.claudes()[-2:]], self.labels()), (["s3", "s2"], ["quiet-meadow", "alpha", "general"]), agent)
+            # The same for the name of a project that had a Rex session before.
+            begin(["alpha"], {alpha: "s7"})
+            self.run_agent("start", "--agent", agent, "--dir", "~", "go")
+            self.run_agent("start", "--agent", agent, "--dir", alpha, "go")
+            self.assertEqual(([p["session"] for p in self.claudes()], self.labels()), (["s2", "s1"], ["alpha", "general"]), agent)
+            # The caller is in the Rex session of a project. No other Rex session of the user is taken for it.
+            begin(["client-site", "alpha"], {alpha: "s2"}, pane("b5", "s2", alpha))
+            self.run_agent("start", "--agent", agent, "--dir", "~", "go", REX_BLOCK="b5")
+            self.assertEqual((self.claudes()[-1]["session"], self.labels()), ("s3", ["client-site", "alpha", "general"]), agent)
+            # A start from outside Rex takes no Rex session of the user either.
+            begin(["quiet-meadow"])
+            self.run_agent("start", "--agent", agent, "--dir", "~", "go", REX_BLOCK="")
+            self.assertEqual((self.claudes()[-1]["session"], self.labels()), ("s2", ["quiet-meadow", "general"]), agent)
+
+    def test_a_repository_that_moved_keeps_its_rex_session(self):
+        alpha = self.repository("code", "alpha")
+        self.run_agent("start", "--dir", alpha, "go")
+        os.makedirs(os.path.join(self.home, "work"))
+        os.rename(alpha, os.path.join(self.home, "work", "alpha"))
+        self.run_agent("start", "--dir", os.path.join(self.home, "work", "alpha"), "go")
+        self.assertEqual(([p["session"] for p in self.claudes()], self.labels()), (["s2", "s2"], ["s1", "alpha"]))
+        with open(self.cache("places.json")) as f:
+            self.assertEqual(json.load(f), {os.path.join(self.home, "work", "alpha"): "s2"})
+
+    def test_a_bare_repository_and_a_submodule_have_a_rex_session_too(self):
+        alpha, part = self.repository("code", "alpha"), self.repository("code", "part")
+        git = lambda *command: subprocess.run(["git"] + list(command), check=True, capture_output=True, env=self.env)
+        bare, trees = os.path.join(self.home, "code", "tool.git"), [os.path.join(self.home, "trees", name) for name in ("tool-main", "tool-fix")]
+        git("clone", "-q", "--bare", alpha, bare)
+        for tree, branch in zip(trees, ("one", "two")):
+            git("-C", bare, "worktree", "add", "-q", tree, "-b", branch)
+        git("-C", alpha, "-c", "protocol.file.allow=always", "submodule", "add", "-q", part, "lib/part")
+        for folder in trees + [os.path.join(alpha, "lib", "part"), alpha]:
+            self.run_agent("start", "--dir", folder, "go")
+        # The worktrees of a bare repository count as that repository, and a submodule as the repository that holds it.
+        self.assertEqual(([p["session"] for p in self.claudes()], self.labels()), (["s2", "s2", "s3", "s3"], ["s1", "tool", "alpha"]))
+        self.assertEqual([r["project"] for r in json.loads(self.run_agent("--json"))["sessions"]], ["tool", "tool", "alpha", "alpha"])
+
+    def test_a_places_file_with_other_content_stops_no_start(self):
+        alpha = self.repository("alpha")
+        for content in ("[]", "null", '{"general": ["s1"], "%s": 7}' % alpha, "{"):
+            self.world(0)
+            with open(self.cache("places.json"), "w") as f:
+                f.write(content)
+            self.run_agent("start", "--dir", alpha, "go")
+            self.run_agent("start", "--dir", "~", "go")
+            self.assertEqual(([p["session"] for p in self.claudes()], self.labels()), (["s2", "s1"], ["s1", "alpha"]), content)
+            self.run_agent("sort")
+
     def test_one_agent_waits_for_the_whole_mac(self):
         os.remove(self.cache("spare-off"))
         alpha = self.repository("alpha")
@@ -769,7 +839,7 @@ class Places(World):
             with open(self.cache("input-agent"), "w") as f:
                 json.dump(agent, f)
             # Also from a pane in the Rex session of a project, it waits in the general one.
-            for block in ("b1", "b0"):
+            for block in ("b0", "b1"):
                 self.run_agent("spare", REX_BLOCK=block)
                 self.assertEqual(waits(), [("s1", agent)])
 
@@ -1172,6 +1242,22 @@ mv "$HOME/next" %s
             time.sleep(0.2)
         time.sleep(1)
         self.assertEqual((len(lists()), self.get()["sent"]), (1, []))
+
+    def test_the_first_tab_of_a_rex_session_with_no_tab_gets_the_list(self):
+        """The Rex session of a project can be there with no tab, when the process behind the lists starts."""
+        self.env["TMPDIR"] = os.path.join(self.home, "tmp")
+        os.makedirs(self.env["TMPDIR"])
+        self.world(1, live=True)
+        self.put(dict(self.get(), sessions=[{"id": "s1", "label": "s1"}, {"id": "s2", "label": "alpha"}]))
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+        self.settle(master, 2)
+        with open(self.cache("started.json"), "w") as f:
+            json.dump([{"block": "b5", "at": time.time(), "clean": "codex"}], f)
+        world = self.get()
+        world["panes"].append({"block": "b5", "window": "w5", "label": "shell", "pid": 5, "runs": "codex", "dir": self.home, "title": "", "state": "idle", "session": "s2"})
+        self.put(world)
+        self.assertEqual(self.lists_of_new_tab(8), [["vertical", "before", False]])
 
     def new_tab(self, agent, clean=True):
         """A tab that rex-agent opened for this agent a moment ago, as the open list hears of it."""

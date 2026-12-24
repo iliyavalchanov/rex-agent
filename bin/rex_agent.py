@@ -280,7 +280,7 @@ HOLD_LABEL = "rex-agent new tab"
 INPUT_LABEL = "Orchestrator"
 INPUT_LABELS = (INPUT_LABEL, "rex-agent input")
 PLAIN_LABEL = "shell"
-LAST = {"panes": [], "windows": [], "titled": set(), "plain": set(), "inputs": []}
+LAST = {"panes": [], "windows": [], "titled": set(), "plain": set(), "inputs": [], "sessions": []}
 GATHER = """
 local list, err = rex.call("session.list")
 if err ~= nil then error(err, 0) end
@@ -311,7 +311,7 @@ for _, s in ipairs(list.sessions or {}) do
         status = rex.call("block.method", { session_id = s.session_id, block_id = b.block_id, method = "program_status" }) }
     end
   end
-  out[#out + 1] = { view = view, info = info, inputs = inputs }
+  out[#out + 1] = { session_id = s.session_id, view = view, info = info, inputs = inputs }
 end
 return { sessions = out }
 """ % ((TERMINAL,) + BAR_LABELS + INPUT_LABELS)
@@ -517,18 +517,30 @@ PROJECT_OF = {}
 
 
 def repository_of(cwd):
-    """The main folder of the repository that holds a folder, also from one of its worktrees. None outside a repository."""
+    """The main folder of the repository that holds a folder, also from one of its worktrees. A submodule counts as the
+    repository that holds it. A bare repository has no main folder, so its worktrees give the repository itself.
+    None outside a repository."""
     folder = cwd
     while folder and not os.path.isdir(folder):
         folder = os.path.dirname(folder)
     common = git("-C", folder, "rev-parse", "--git-common-dir") if folder else None
     common = os.path.normpath(os.path.join(folder, common)) if common else ""
-    return os.path.dirname(common) if os.path.basename(common) == ".git" else None
+    inside = os.sep + ".git" + os.sep
+    if inside in common:
+        return common.split(inside)[0]
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else common or None
+
+
+def name_of(root):
+    """The name of a repository: the name of its main folder. A bare repository is `name.git`."""
+    name = os.path.basename(root)
+    return name[:-4] if name.endswith(".git") and len(name) > 4 else name
 
 
 def project_of(cwd):
     if cwd not in PROJECT_OF:
-        PROJECT_OF[cwd] = os.path.basename(repository_of(cwd) or cwd)
+        root = repository_of(cwd)
+        PROJECT_OF[cwd] = name_of(root) if root else os.path.basename(cwd)
     return PROJECT_OF[cwd]
 
 
@@ -554,32 +566,55 @@ NAMED_BY_REX = re.compile(r"[a-z]+-[a-z]+")
 PLACED = {}
 
 
+def known_places():
+    """The Rex session of each place, as the file holds them. A file with other content counts as empty."""
+    found = load(PLACES, {})
+    return {place: sid for place, sid in found.items() if isinstance(sid, str)} if isinstance(found, dict) else {}
+
+
+def still_there(place):
+    """False for a repository that moved to another folder or is gone. Its Rex session is free for the folder that has its name now."""
+    return place in (GENERAL, INPUT_PLACE) or os.path.exists(os.path.join(place, ".git")) or os.path.isfile(os.path.join(place, "HEAD"))
+
+
+def projects_in(session_id):
+    """The names of the repositories that the panes of a Rex session run in."""
+    blocks = [{"session_id": session_id, "block_id": b["block_id"]} for b in list_blocks(session_id) if b.get("block_id")]
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        folders = [(found.get("foreground") or {}).get("cwd") for found in pool.map(lambda b: block_call(b, "process"), blocks)]
+    return {name_of(place) for place in map(place_of, filter(None, folders)) if place != GENERAL}
+
+
 def session_of(place, mine=None, fresh=0):
     """The Rex session of a repository, of the general place or of the orchestrator. A missing one is made here.
 
     The user can rename a Rex session, and two repositories can have one name, so the ID is kept with the place.
     Before there was a Rex session for each project, every agent ran in one. That one stays the general place: `mine`
-    names it, the Rex session of the caller."""
+    names it, the Rex session of the caller. A Rex session that has the name of a project is not taken for it: that
+    one is the Rex session of the project. No other Rex session of the user is taken either."""
     known = PLACED.get(place)
     if known and time.time() - known[1] < fresh:
         return known[0]
     with locked(PLACES_LOCK):
-        places, there = load(PLACES, {}), rex_sessions()
+        places, there = known_places(), rex_sessions()
         found = places.get(place)
         if found not in there:
-            taken = {sid for other, sid in places.items() if other != place}
-            name, n = os.path.basename(place), 1
+            taken = {sid for other, sid in places.items() if other != place and still_there(other)}
+            name, n = name_of(place), 1
             while any(label == name and sid in taken for sid, label in there.items()):
                 n += 1
-                name = "%s-%d" % (os.path.basename(place), n)
+                name = "%s-%d" % (name_of(place), n)
             found = next((sid for sid, label in there.items() if label == name and sid not in taken), None)
-            if not found and place == GENERAL and GENERAL not in places:
-                found = mine if mine in there and mine not in taken else next((sid for sid in there if sid not in taken), None)
-                if found and NAMED_BY_REX.fullmatch(there[found]):
-                    rex("api", "call", "-s", found, "session.set_label", json.dumps({"label": GENERAL}), check=False)
+            if not found and place == GENERAL and GENERAL not in places and mine in there and mine not in taken:
+                if there[mine] not in {name_of(other) for other in places} | projects_in(mine):
+                    found = mine
+                    # Rex does not say who chose a name. A name of two words is the kind that Rex gives itself.
+                    if NAMED_BY_REX.fullmatch(there[found]):
+                        rex("api", "call", "-s", found, "session.set_label", json.dumps({"label": GENERAL}), check=False)
             if not found:
                 found = json.loads(rex("api", "call", "session.create", json.dumps({"label": name})))["session_id"]
-            save(PLACES, dict(places, **{place: found}))
+            # The Rex session of a repository that moved away has the place of the folder that took it now.
+            save(PLACES, dict({other: sid for other, sid in places.items() if sid != found}, **{place: found}))
     PLACED[place] = (found, time.time())
     return found
 
@@ -623,7 +658,7 @@ def sort_tabs(rows):
         if all(known.get(block) == place for block, place in want.items()):
             continue
         place = next(iter(want.values())) if len(set(want.values())) == 1 else None
-        if place is not None and load(PLACES, {}).get(place) != session_id:
+        if place is not None and known_places().get(place) != session_id:
             watched = on_screen(careful=True) if watched is None else watched
             if window_id in watched:
                 continue
@@ -651,7 +686,7 @@ def close_empty():
         if not (no_start and no_input):
             return 0
         with locked(PLACES_LOCK):
-            places, there, closed = load(PLACES, {}), rex_sessions(), []
+            places, there, closed = known_places(), rex_sessions(), []
             for place, sid in places.items():
                 if place == GENERAL or sid not in there:
                     continue
@@ -1428,8 +1463,11 @@ def collect(with_detail=False):
             info.setdefault(p["block_id"], {})[m] = r
         LAST["inputs"] = [{"session_id": p["session_id"], "block_id": p["block_id"], "window_id": p["window_id"], "status": block_call(p, "program_status")}
                           for p in LAST["panes"] if p["pane_label"] in INPUT_LABELS]
+        LAST["sessions"] = list(rex_sessions())
     else:
         LAST["inputs"] = [i for s in found for i in s.get("inputs") or [] if isinstance(i, dict)]
+        # Also a Rex session with no tab is here: the layout has no line for it.
+        LAST["sessions"] = [s["session_id"] for s in found if s.get("session_id")]
         all_panes = [p for p in panes([s.get("view") or {} for s in found]) if p["pane_label"] not in BAR_LABELS + INPUT_LABELS]
         info = {block: one for s in found for block, one in (s.get("info") or {}).items()}
 
@@ -3379,7 +3417,7 @@ def cmd_share(args):
         now = time.time()
         if DEMO or (usage["sort"] and usage["sort"].poll() is None):
             return
-        placed, places = load(SORTED, {}), load(PLACES, {})
+        placed, places = load(SORTED, {}), known_places()
         active = {w["window_id"] for w in LAST["windows"] if w["active"]}
         todo = sorted([session_id, window_id, window_id in active] for (session_id, window_id), want in agent_tabs(rows).items()
                       if any(placed.get(block) != place for block, place in want.items()))
@@ -3481,7 +3519,9 @@ def cmd_share(args):
         if server not in listeners:
             listeners[server] = None
             threading.Thread(target=watch, daemon=True).start()
-        for sid in {r["rex"]["session_id"] for r in rows or [] if r["rex"]} | {w["session_id"] for w in LAST["windows"]}:
+        # Also a Rex session with no tab is heard, such as the one of a project before its first agent. Without this,
+        # nobody hears of the first tab there, and that tab gets no list.
+        for sid in {r["rex"]["session_id"] for r in rows or [] if r["rex"]} | {w["session_id"] for w in LAST["windows"]} | set(LAST["sessions"]):
             hear(sid)
         stop.wait(1)
         dirty.wait(timeout=30)
@@ -5701,13 +5741,14 @@ def runs_code(agent):
 
 
 def change_claude_state(done, change):
-    """Change Claude Code's own file of settings, unless `done` says that it holds the change already. When this fails, the file stays as it is."""
+    """Change Claude Code's own file of settings, unless `done` says that it holds the change already. When this fails, the file stays as it is.
+    Returns True when the file holds the change."""
     path = os.path.realpath(CLAUDE_STATE)
     lock, part = CLAUDE_STATE + ".lock", "%s.%s-%d" % (path, NAME, os.getpid())
     try:
         with open(path, encoding="utf-8") as f:
             if done(dict({"projects": {}}, **json.load(f))):
-                return
+                return True
         # Claude Code holds this folder while it writes the file.
         for _ in range(40):
             try:
@@ -5716,7 +5757,7 @@ def change_claude_state(done, change):
             except FileExistsError:
                 time.sleep(0.05)
         else:
-            return
+            return False
         try:
             with open(path, encoding="utf-8") as f:
                 state = json.load(f)
@@ -5729,8 +5770,9 @@ def change_claude_state(done, change):
             if os.path.exists(part):
                 os.remove(part)
             os.rmdir(lock)
+        return True
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
-        pass
+        return False
 
 
 def trust_history():
@@ -5753,46 +5795,85 @@ def move_history():
     def moves():
         return os.path.isdir(OLD_HISTORY) and not os.path.islink(OLD_HISTORY) and not os.path.lexists(HISTORY)
 
-    if not moves():
-        return
+    if moves():
+        old = moved_names()[0]
+        try:
+            with locked(MOVE_LOCK):
+                if not moves():
+                    return
+                # Rex gives the folder of a Codex agent as it is now, with the new name. So the agents are noted before the move.
+                # The orchestrator and the agent that waits for the New agent button run in the folder too, and they are no lines of the list.
+                try:
+                    pids = [r["pid"] for r in collect()[0] if (r["cwd"] + os.sep).startswith(old + os.sep) or (r["cwd"] + os.sep).startswith(OLD_HISTORY + os.sep)]
+                    blocks = [i["block_id"] for i in LAST["inputs"]] + [one["block"] for sid in LAST["sessions"] for one in spares(sid)]
+                except (Exception, SystemExit):
+                    pids, blocks = None, []
+                os.rename(OLD_HISTORY, HISTORY)
+                os.symlink(HISTORY, OLD_HISTORY)
+                save(MOVED, {"pids": pids, "blocks": blocks})
+        except OSError:
+            return
+        # The agent that waits has no conversation. It closes, and the next one starts in the folder with the new name.
+        try:
+            close_spares()
+        except (Exception, SystemExit):
+            pass
+    elif os.path.islink(OLD_HISTORY) and os.path.isdir(OLD_HISTORY) and not os.path.lexists(HISTORY):
+        # The user keeps the folder in another place, with a link to it. The new name leads to the same place.
+        try:
+            os.symlink(os.path.realpath(OLD_HISTORY), HISTORY)
+        except OSError:
+            pass
+    finish_move()
+
+
+def moved():
+    """What `move_history` noted at the move."""
+    state = load(MOVED, {})
+    return state if isinstance(state, dict) else {}
+
+
+def our_link():
+    """True when ~/rex-sessions is the link that `move_history` left, and not a link of the user."""
+    return os.path.islink(OLD_HISTORY) and not os.path.islink(HISTORY) and os.path.realpath(OLD_HISTORY) == os.path.realpath(HISTORY)
+
+
+def finish_move():
+    """Claude Code keeps the conversations, the memory and the settings of a folder under the path of that folder. Without this
+    second part of the move, an agent from the old folder comes back with no conversation after a restart, and a new agent
+    has no memory. The command that moved the folder can end before this part, and Claude Code can hold its file. So each
+    command tries again, until the part is done. Returns True when it is."""
+    if not our_link() or moved().get("claude"):
+        return True
     old, new, (was, now) = moved_names()
-    try:
-        with locked(MOVE_LOCK):
-            if not moves():
-                return
-            # Rex gives the folder of a Codex agent as it is now, with the new name. So the agents are noted before the move.
-            try:
-                pids = [r["pid"] for r in collect()[0] if (r["cwd"] + os.sep).startswith(old + os.sep) or (r["cwd"] + os.sep).startswith(OLD_HISTORY + os.sep)]
-            except (Exception, SystemExit):
-                pids = None
-            os.rename(OLD_HISTORY, HISTORY)
-            os.symlink(HISTORY, OLD_HISTORY)
-            save(MOVED, {"pids": pids})
-    except OSError:
-        return
-    # Claude Code keeps the conversations, the memory and the settings of a folder under the path of that folder. Without this,
-    # an agent from the old folder comes back with no conversation after a restart, and a new agent has no memory.
     try:
         if os.path.isdir(was) and not os.path.islink(was) and not os.path.lexists(now):
             os.rename(was, now)
             os.symlink(now, was)
     except OSError:
-        pass
-    change_claude_state(lambda state: old not in state["projects"] or new in state["projects"],
-                        lambda state: state["projects"].update({new: state["projects"][old]}))
+        return False
+    if os.path.exists(CLAUDE_STATE) and not change_claude_state(lambda state: old not in state["projects"] or new in state["projects"],
+                                                                 lambda state: state["projects"].update({new: state["projects"][old]})):
+        return False
+    with locked(MOVE_LOCK):
+        save(MOVED, dict(moved(), claude=True))
+    return True
 
 
 def forget_old_history(rows):
     """Remove the links that `move_history` left for ~/rex-sessions, when no agent from before the move is open."""
-    if not os.path.islink(OLD_HISTORY):
+    if not our_link() or not finish_move():
         return
-    pids = load(MOVED, {}).get("pids")
+    state = moved()
+    pids = state.get("pids")
     if pids is None:
         # Nobody could say which agents ran there. An agent of Claude Code keeps the old name of its folder.
         there = (OLD_HISTORY, os.path.realpath(HISTORY))
-        if any(r["cwd"] == OLD_HISTORY or (r["agent"] == "codex" and r["cwd"] in there) for r in rows):
+        if LAST["inputs"] or any(r["cwd"] == OLD_HISTORY or (r["agent"] == "codex" and r["cwd"] in there) for r in rows):
             return
     elif {r["pid"] for r in rows} & set(pids):
+        return
+    if set(state.get("blocks") or []) & ({i["block_id"] for i in LAST["inputs"]} | {p["block_id"] for p in LAST["panes"]}):
         return
     was, now = moved_names()[2]
     try:
