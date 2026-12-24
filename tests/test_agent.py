@@ -2353,7 +2353,7 @@ class Reports(World):
         Asleep.claude(self)
         self.run_agent("start", "--dir", self.home, "go", CLAUDECODE="1", REX_BLOCK="b1")
         self.assertEqual(self.waits()[0]["to"]["session_id"], "aaaa1111")
-        self.assertIn("is idle now", self.run_agent("idle", "calendar"))
+        self.assertIn("sleeps now", self.run_agent("idle", "calendar"))
         self.earlier()
         self.done("b2")
         self.run_agent("report")
@@ -2533,12 +2533,12 @@ class Asleep(World):
         except OSError:
             return []
 
-    def claude(self, state="done", sid="aaaa1111", title="Calendar repair", block=1, **more):
+    def claude(self, state="idle", sid="aaaa1111", title="Calendar repair", block=1, tty=False, **more):
         """An agent of Claude Code that runs as a process, with a conversation that the history holds."""
         self.saved(sid, title, 0)
         with open(os.path.join(self.home, ".claude", "projects", "-p", sid + ".jsonl"), "a") as f:
             f.write('{"type":"user","message":{"role":"user","content":"hello"}}\n')
-        pid = self.process()
+        pid = self.process(tty)
         world = self.get()
         world["panes"][block].update(dict(state=state, pid=pid, title=title, exits=True), **more)
         self.put(world)
@@ -2547,7 +2547,7 @@ class Asleep(World):
             json.dump({"pid": pid, "sessionId": sid, "cwd": self.home, "status": "idle"}, f)
         return pid
 
-    def codex(self, state="done"):
+    def codex(self, state="idle"):
         """An agent of Codex with a conversation that the history holds."""
         shop = Places.repository(self, "shop")
         self.saved(List.CODEX_ID, "Fix the cart", 0, folder=shop, agent="codex")
@@ -2563,14 +2563,25 @@ class Asleep(World):
         db.close()
         return shop
 
-    def test_i_puts_an_agent_to_sleep_and_enter_wakes_it(self):
+    def test_i_makes_an_agent_idle_and_a_second_i_lets_it_sleep(self):
         self.world(2)
-        self.claude()
+        pid = self.claude(state="done", tty=True)
         master = self.open()
         self.wait_for(master, "Calendar repair")
         self.wait_for(master, "2 open")
         os.write(master, b"\x1b[B")
         time.sleep(0.3)
+        os.write(master, b"i")
+        # The first i writes the idle report to the terminal of the agent. The agent keeps its process and its tab.
+        self.until(lambda: b"\033]7501;state=idle:app=claude-code\033\\" in self.reported(pid), master=master)
+        self.wait_for(master, "It sleeps in 2 hours")
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (2, [], []))
+        # Rex keeps that report, so the agent is idle now. The second i lets it sleep.
+        world = self.get()
+        world["panes"][1]["state"] = "idle"
+        self.put(world)
+        os.write(master, b"r")
+        self.until(lambda: "DONE" not in self.settle(master, 0.3), master=master)
         os.write(master, b"i")
         self.until(lambda: [p["block"] for p in self.claudes()] == ["b2"], master=master)
         self.assertEqual(self.get()["sent"][:2], [["send", "b1", "/exit"], ["send-key", "b1", "enter"]])
@@ -2584,9 +2595,25 @@ class Asleep(World):
         self.assertEqual(self.claudes()[-1]["command"], ["claude", "--resume", "aaaa1111"])
         self.until(lambda: self.asleep() == [], master=master)
 
+    def test_a_done_agent_becomes_idle_and_keeps_its_tab(self):
+        self.world(1)
+        pid = self.claude(state="done", tty=True)
+        self.assertIn("It sleeps in 2 hours, or now when you make it idle again.", self.run_agent("idle", "calendar"))
+        self.assertIn(b"state=idle:app=claude-code", self.reported(pid))
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+        # Codex in the same way.
+        self.codex(state="done")
+        pid = self.process(tty=True)
+        world = self.get()
+        world["panes"][1]["pid"] = pid
+        self.put(world)
+        self.assertIn("It sleeps in 2 hours, or now when you make it idle again.", self.run_agent("idle", "fix the cart"))
+        self.assertIn(b"state=idle:app=codex", self.reported(pid))
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+
     def test_codex_sleeps_and_wakes_too(self):
         shop = self.codex()
-        self.assertIn("is idle now. It sleeps", self.run_agent("idle", "fix the cart"))
+        self.assertIn("sleeps now: no process runs", self.run_agent("idle", "fix the cart"))
         self.assertEqual((self.claudes(), self.asleep()), ([], [List.CODEX_ID]))
         row = self.rows()[0]
         self.assertEqual((row["topic"], row["agent"], row["state"], row["asleep"], row["rex"]), ("Fix the cart", "codex", "idle", True, None))
@@ -2625,23 +2652,27 @@ class Asleep(World):
         self.assertIn("Only a done agent can go idle.", self.run_agent("idle", "calendar", code=3))
         self.assertEqual((len(self.claudes()), self.asleep()), (1, []))
 
-    def test_an_agent_sleeps_after_one_day_of_rest(self):
-        self.world(2)
-        day = lambda hours: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
-        self.claude(state="done", at=day(30))
-        self.claude(state="done", sid="bbbb2222", title="Pricing page", block=2, at=day(3))
+    def test_an_idle_agent_sleeps_after_two_hours(self):
+        self.world(4)
+        ago = lambda hours: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
+        # Done for more than a day and two hours, and idle for more than two hours: these two sleep.
+        self.claude(state="done", at=ago(27))
+        self.claude(state="idle", sid="cccc3333", title="Wrong key", block=3, at=ago(3))
+        # Done for a day and one hour is idle for one hour, and idle for one hour is the same: these two stay.
+        self.claude(state="done", sid="bbbb2222", title="Pricing page", block=2, at=ago(25))
+        self.claude(state="idle", sid="dddd4444", title="After Esc", block=4, at=ago(1))
         master = self.open()
-        self.until(lambda: [p["block"] for p in self.claudes()] == ["b2"], seconds=40, master=master)
-        self.assertEqual(self.asleep(), ["aaaa1111"])
-        self.until(lambda: "1 open" in self.settle(master, 0.3), master=master)
+        self.until(lambda: [p["block"] for p in self.claudes()] == ["b2", "b4"], seconds=60, master=master)
+        self.assertEqual(sorted(self.asleep()), ["aaaa1111", "cccc3333"])
+        self.until(lambda: "2 open" in self.settle(master, 0.3), master=master)
         shown = self.settle(master)
-        self.assertIn("Calendar repair", shown)
-        self.assertIn("Pricing page", shown)
-        self.assertEqual([p["block"] for p in self.claudes()], ["b2"])
+        for title in ("Calendar repair", "Wrong key", "Pricing page", "After Esc"):
+            self.assertIn(title, shown)
+        self.assertEqual([p["block"] for p in self.claudes()], ["b2", "b4"])
 
     def test_the_agent_on_the_screen_does_not_sleep_by_itself(self):
         self.world(1)
-        self.claude(at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 30 * 3600)))
+        self.claude(state="done", at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 30 * 3600)))
         world = self.get()
         world.update(sessions=[{"id": "session:aa", "label": "general"}], active="w1")
         for pane in world["panes"]:
@@ -2671,7 +2702,7 @@ class Asleep(World):
         self.assertEqual((self.rows(), self.asleep()), ([], []))
         self.world(1, screen="› ")
         world = self.get()
-        world["panes"][1].update(runs="codex", title="Fix the cart | shop", dir=os.path.join(self.home, "shop"), state="done")
+        world["panes"][1].update(runs="codex", title="Fix the cart | shop", dir=os.path.join(self.home, "shop"), state="idle")
         self.put(world)
         self.run_agent("idle", "fix the cart")
         master = self.open()

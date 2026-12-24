@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.41.0"
+VERSION = "1.42.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -134,6 +134,7 @@ ALERTS = ("done", "needs you", "reminder")
 AT_REST = ("done", "idle")
 ACTIVE = ("reminder", "needs you", "error", "done", "working")
 READ_AFTER = 86400
+IDLE_KEEP = 7200
 LIMITS_EVERY = 600
 LIMITS_CWD = os.path.realpath(STATE_DIR)
 IDLE_REPORT = {"claude": b"\033]7501;state=idle:app=claude-code\033\\", "codex": b"\033]7501;state=idle:app=codex\033\\"}
@@ -1470,8 +1471,10 @@ def collect(with_detail=False):
         since = parse_time(told.get("updated_at")) if told else None
         if since is None and entry.get("statusUpdatedAt"):
             since = entry["statusUpdatedAt"] / 1000
+        rested = since
         if state == "done" and since and now - since > READ_AFTER:
-            state = "idle"
+            # It is idle from the end of that day on.
+            state, rested = "idle", since + READ_AFTER
         cwd = entry.get("cwd") or fg.get("cwd") or ""
         topic = (i.get("title") or {}).get("title") or ""
         topic = codex_topic(topic, cwd) if codex else topic
@@ -1493,7 +1496,7 @@ def collect(with_detail=False):
             "age": age_text(now - since if since else None),
             "age_seconds": int(now - since) if since else None,
             "since": since,
-            "state_since": since,
+            "state_since": rested,
             "subtasks": subtasks,
             "project": project_of(cwd),
             "cwd": cwd,
@@ -2396,10 +2399,11 @@ def make_idle(row):
 
 
 def rests(row, now=None):
-    """True for an open agent that was done or idle for one day. It goes to sleep then. The day starts again when the
-    conversation opens, so an agent that the user woke stays."""
+    """True for an open agent that was idle for two hours. It goes to sleep then. An agent can become idle by mistake,
+    such as after Esc, so it keeps its process and its tab for that time. The time starts again when the conversation
+    opens, so an agent that the user woke stays."""
     return bool(row["rex"] and row["state"] == "idle" and not row["me"] and row.get("state_since")
-                and (now or time.time()) - row["state_since"] > READ_AFTER)
+                and (now or time.time()) - row["state_since"] > IDLE_KEEP)
 
 
 def stays_awake(row):
@@ -2427,9 +2431,13 @@ def stays_awake(row):
     return None
 
 
+IDLE_HOURS = "%d hours" % (IDLE_KEEP // 3600)
+
+
 def go_idle(row, asked=True):
-    """Idle means asleep. The agent exits, its tab closes, and its line stays in the list. Enter on the line opens
-    the conversation again. An agent that the user did not make idle themselves keeps a tab that has no message yet.
+    """A done agent becomes idle. It keeps its process and its tab for two hours, and then it sleeps: it exits, its tab
+    closes, and its line stays in the list. Enter on the line opens the conversation again. An agent that is idle
+    already sleeps now. An agent that the user did not make idle themselves keeps a tab that has no message yet.
     Returns a problem and a note. One of them is None."""
     if row.get("asleep"):
         return "%s is idle already." % row["name"], None
@@ -2444,10 +2452,12 @@ def go_idle(row, asked=True):
             return None, None
         problem = end_agent(row)
         return problem, None if problem else "Closed %s. It had no message yet." % row["name"]
+    if row["state"] == "done":
+        problem = make_idle(row) if asked else None
+        return problem, None if problem or not asked else "%s is idle. It sleeps in %s, or now when you make it idle again." % (row["name"], IDLE_HOURS)
     why = stays_awake(row)
     if why:
-        problem = make_idle(row) if row["state"] == "done" else None
-        return problem, None if problem else "%s is idle. It stays open, because %s." % (row["name"], why)
+        return None, "%s is idle. It stays open, because %s." % (row["name"], why)
     item = {"id": row["session_id"], "agent": row["agent"], "name": row["name"], "topic": row["topic"], "cwd": row["cwd"],
             "since": row["since"], "at": int(time.time())}
     change_asleep(lambda items: items.__setitem__(slice(None), [x for x in items if x["id"] != item["id"]] + [item]))
@@ -2458,11 +2468,11 @@ def go_idle(row, asked=True):
     if problem:
         wake_up(item["id"])
         return problem, None
-    return None, "%s %s · %s" % (MARK["idle"], row["name"], row["topic"])
+    return None, "%s sleeps now: no process runs, and its line stays in the list. Enter on that line or `rex-agent go %s` opens it again." % (row["name"], row["name"])
 
 
 def idle_after_turn(row, limit=3600):
-    """The agent of this pane asked to go idle. It exits when its turn is over, so this waits in a process of its own."""
+    """The agent of this pane asked to go idle. It becomes idle when its turn is over, so this waits in a process of its own."""
     p = need_pane(row)
 
     def rest():
@@ -2518,14 +2528,14 @@ def cmd_idle(args):
         p = need_pane(row)
         subprocess.Popen([sys.executable, PROGRAM, "idle", p["block_id"], "--after-turn"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        print("%s goes idle %s. It sleeps then: its tab closes, and its line stays in the list. Enter on that line opens it again."
-              % (row["name"], "now" if row["state"] in AT_REST else "when this turn ends"))
+        print("%s %s. It sleeps then: its tab closes, and its line stays in the list. Enter on that line opens it again."
+              % (row["name"], "is idle already, so it sleeps now" if row["state"] == "idle" else
+                 "goes idle %s, and keeps its tab for %s" % ("now" if row["state"] == "done" else "when this turn ends", IDLE_HOURS)))
         return
     problem, note = go_idle(row)
     if problem:
         die(problem, 3)
-    print(note if note and not note.startswith(MARK["idle"]) else
-          "%s (%s) is idle now. It sleeps: no process runs, and its line stays in the list. `rex-agent go %s` opens it again." % (row["name"], row["topic"], row["name"]))
+    print(note)
 
 
 def label_of(row):
@@ -4820,7 +4830,7 @@ SHORTCUTS = (
     ("o", "orchestrator: tell your agents what to do"),
     ("Tab", "Claude Code or Codex for both"),
     ("l", "closed conversations: continue one, or open a copy"),
-    ("i", "make the selected agent idle: it sleeps, and Enter wakes it"),
+    ("i", "make the selected agent idle: it sleeps in 2 hours; i again: now"),
     ("m", "remind me: bring the selected agent back later"),
     ("x", "remove the reminder of the selected agent, or the line of an idle one"),
     ("y e n", "set, change or dismiss a reminder that an agent proposes"),
@@ -6629,7 +6639,7 @@ def main():
     close.add_argument("session", metavar="agent")
     close.add_argument("--force", action="store_true")
     close.set_defaults(func=cmd_close)
-    idle = sub.add_parser("idle", help="make a done agent idle: it exits and its line stays in the list; a done agent also goes idle after one day")
+    idle = sub.add_parser("idle", help="make a done agent idle: it sleeps after 2 hours, and its line stays in the list; an idle agent sleeps now; a done agent goes idle by itself after one day")
     idle.add_argument("session", metavar="agent", nargs="?", help="the agent; when omitted, the one in this pane, at the end of its turn")
     idle.add_argument("--after-turn", action="store_true", help=argparse.SUPPRESS)
     idle.add_argument("--every", action="store_true", help=argparse.SUPPRESS)

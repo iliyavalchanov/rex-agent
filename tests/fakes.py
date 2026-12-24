@@ -173,6 +173,18 @@ print(json.dumps(out))
 
 CLAUDE = "#!/bin/sh\nexit 1\n"
 
+TERMINAL = r'''import fcntl, os, sys, termios
+fd = int(sys.argv[1])
+pid = os.fork()
+if pid == 0:
+    os.setsid()
+    fcntl.ioctl(fd, termios.TIOCSCTTY, 0)
+    for n in (0, 1, 2):
+        os.dup2(fd, n)
+    os.execv("/bin/sleep", ["sleep", "600"])
+print(pid)
+'''
+
 CODEX = "#!/bin/sh\necho codex-cli 0.177.3\n"
 
 AFPLAY = '#!/bin/sh\necho "$*" >> "$HOME/played"\n'
@@ -287,9 +299,20 @@ class World(unittest.TestCase):
     def claudes(self):
         return [p for p in self.get()["panes"] if p["block"] != "b0"]
 
-    def process(self):
-        """The process ID of an agent that runs until /exit comes to its pane, or until the test ends."""
-        pid = int(subprocess.run(["/bin/sh", "-c", "/bin/sleep 600 >/dev/null 2>&1 & echo $!"], capture_output=True, text=True).stdout)
+    def process(self, tty=False):
+        """The process ID of an agent that runs until /exit comes to its pane, or until the test ends. With `tty` it has
+        a terminal of its own, and `reported` gives what was written to that terminal."""
+        if tty:
+            import pty
+
+            ours, theirs = pty.openpty()
+            pid = int(subprocess.run([sys.executable, "-c", TERMINAL, str(theirs)], capture_output=True, text=True, pass_fds=(theirs,)).stdout)
+            os.close(theirs)
+            self.addCleanup(os.close, ours)
+            self.terminals = getattr(self, "terminals", {})
+            self.terminals[pid] = [ours, b""]
+        else:
+            pid = int(subprocess.run(["/bin/sh", "-c", "/bin/sleep 600 >/dev/null 2>&1 & echo $!"], capture_output=True, text=True).stdout)
 
         def end():
             try:
@@ -299,6 +322,15 @@ class World(unittest.TestCase):
 
         self.addCleanup(end)
         return pid
+
+    def reported(self, pid):
+        """What was written to the terminal of an agent that `process` started with one."""
+        import select
+
+        one = self.terminals[pid]
+        while select.select([one[0]], [], [], 0)[0]:
+            one[1] += os.read(one[0], 4096)
+        return one[1]
 
     def picture(self, name):
         path = os.path.join(self.home, name)
