@@ -3,21 +3,65 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rex-agent: turn Rex into an agent orchestrator</title>
+<title>rex-agent: Claude Code and Codex orchestrator for the Rex terminal</title>
 <meta name="description" content="Run Claude Code and Codex side by side in the Rex terminal. See every agent in one list, jump to the one that needs you, and tell one orchestrator what the others must do.">
 <meta property="og:title" content="Rex is the best terminal. rex-agent makes it an orchestrator.">
 <meta property="og:description" content="Claude Code and Codex, side by side. One list in every tab, and one orchestrator that knows every agent. Open source, one command to install.">
 <meta property="og:image" content="https://rex.iliya.ai/assets/og.png">
-<meta property="og:url" content="https://rex.iliya.ai">
+<meta property="og:url" content="https://rex.iliya.ai/">
+<meta property="og:site_name" content="rex-agent">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://rex.iliya.ai/">
 <meta name="theme-color" content="#ffffff">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23020617'/%3E%3Cpath d='M8 9l4 4-4 4' fill='none' stroke='%23f2c55c' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M15 10h9M15 16h9M8 23h16' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600&family=Spectral:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/site.css">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="rex-agent for AI agents">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://rex.iliya.ai/#website",
+      "url": "https://rex.iliya.ai/",
+      "name": "rex-agent",
+      "inLanguage": "en",
+      "publisher": { "@id": "https://iliya.ai/#person" }
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://rex.iliya.ai/#software",
+      "name": "rex-agent",
+      "description": "rex-agent turns the Rex terminal on macOS into an orchestrator for coding agents. It shows every open Claude Code and Codex agent in one list, takes you to the one that needs you, and gives you one agent that starts, instructs and closes the others.",
+      "url": "https://rex.iliya.ai/",
+      "image": "https://rex.iliya.ai/assets/og.png",
+      "screenshot": "https://rex.iliya.ai/assets/screenshot.png",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS",
+      "softwareRequirements": "The Rex terminal, and Claude Code or Codex",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "license": "https://opensource.org/license/mit",
+      "downloadUrl": "https://rex.iliya.ai/install.sh",
+      "installUrl": "https://rex.iliya.ai/#install",
+      "releaseNotes": "https://rex.iliya.ai/releases",
+      "sameAs": ["https://github.com/iliyavalchanov/rex-agent"],
+      "author": {
+        "@type": "Person",
+        "@id": "https://iliya.ai/#person",
+        "name": "Iliya Valchanov",
+        "url": "https://iliya.ai"
+      }
+    }
+  ]
+}
+</script>
 </head>
 <body>
 <div class="bar">
@@ -31,6 +75,7 @@
   </div>
 </div>
 
+<main>
 <div class="col hero">
   <p class="eyebrow">For the Rex terminal · Open source</p>
   <h1>Rex is the best terminal. <span style="white-space: nowrap">rex-agent</span> makes it an orchestrator.</h1>
@@ -223,39 +268,91 @@
     </table>
   </section>
 
-  <section>
+  <section id="questions" itemscope itemtype="https://schema.org/FAQPage">
     <h2>Questions</h2>
-    <div class="qa">
-      <h3>Which agents does it work with?</h3>
-      <p>Claude Code and Codex. Codex must be version 0.163 or newer, because older versions do not report their state. Run <code>codex update</code> to get it.</p>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">What is rex-agent?</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">rex-agent is a free, open-source tool that turns the <a href="https://rex.superlogical.com">Rex terminal</a> on macOS into an orchestrator for coding agents. It shows every open Claude Code and Codex agent in one list, takes you to the one that needs you, and gives you one agent that starts, instructs and closes the others.</p>
+      </div>
     </div>
-    <div class="qa">
-      <h3>Does everything work with Codex too?</h3>
-      <p>Yes. Two things differ. A new Claude Code agent shows the list above its prompt. Codex cannot draw it, so the list pane stands above a new Codex agent until your first message. In both, a button moves the list to the side. And Codex runs a hook only after you trust it, so a Codex agent that you start yourself gets the system prompt after you said yes once.</p>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">How do I run several Claude Code or Codex agents at once?</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">With rex-agent in the Rex terminal, each agent runs in a tab of its own. Press <code>n</code> in the list for a new agent, or tell the orchestrator "start three agents in the shop repo" and it opens them. The list shows which agent works, which one is done and which one waits for you. At most 25 agents run at once, and the rest wait in a queue.</p>
+      </div>
     </div>
-    <div class="qa">
-      <h3>Does it work in other terminals?</h3>
-      <p>No. Rex provides the panes, the states and the jump between tabs.</p>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">Can Claude Code and Codex work together?</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">Yes. With rex-agent, both stand in one list in the Rex terminal, each on its own subscription. The orchestrator can pass work from one to the other, for example "let Codex review what Claude just wrote".</p>
+      </div>
     </div>
-    <div class="qa">
-      <h3>Linux or Windows?</h3>
-      <p>Not now. The jump between tabs uses AppleScript, so it needs the Mac app.</p>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">Is it free?</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">Yes. rex-agent is open source under the MIT license, and it needs no new account and no API key. The agents use your own Claude or ChatGPT plan, as they would without it.</p>
+      </div>
     </div>
-    <div class="qa">
-      <h3>Where do the states come from?</h3>
-      <p>Claude Code and Codex report their state to the terminal. Rex keeps it, and the list reads it from Rex.</p>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">What does it send from my Mac?</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">rex-agent runs on your Mac and has no analytics. Once an hour it asks GitHub for the number of the newest version, and it sends nothing else to a server itself. The agents are normal Claude Code and Codex agents. They send Anthropic or OpenAI your messages, and an agent that you open from the list also sends the state of your other agents and what it reads in your conversation history.</p>
+      </div>
     </div>
-    <div class="qa">
-      <h3>The list is gone. How do I get it back?</h3>
-      <p>Run <code>rex-agent dock</code>, or open the Rex command palette and choose "Rex Agent: Open List".</p>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">How is it different from subagents?</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">Subagents live inside one agent and report to it. rex-agent works with full, separate agents that you can open, read and talk to yourself, also across Claude Code and Codex.</p>
+      </div>
     </div>
-    <div class="qa">
-      <h3>Cmd+J is taken on my Mac.</h3>
-      <p>Put <code>REX_AGENT_KEY = "cmd+shift+j"</code> in your init.lua, above the rex-agent line. Use <code>false</code> for no key.</p>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">Which agents does it work with?</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">Claude Code and Codex. Codex must be version 0.163 or newer, because older versions do not report their state. Run <code>codex update</code> to get it.</p>
+      </div>
     </div>
-    <div class="qa">
-      <h3>Something does not work.</h3>
-      <p>Run <code>rex-agent doctor</code>. If that does not help, <a href="https://github.com/iliyavalchanov/rex-agent/issues">open an issue</a>.</p>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">Does everything work with Codex too?</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">Yes. Two things differ. A new Claude Code agent shows the list above its prompt. Codex cannot draw it, so the list pane stands above a new Codex agent until your first message. In both, a button moves the list to the side. And Codex runs a hook only after you trust it, so a Codex agent that you start yourself gets the system prompt after you said yes once.</p>
+      </div>
+    </div>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">Does it work in other terminals?</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">No. Rex provides the panes, the states and the jump between tabs.</p>
+      </div>
+    </div>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">Linux or Windows?</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">Not now. The jump between tabs uses AppleScript, so it needs the Mac app.</p>
+      </div>
+    </div>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">Where do the states come from?</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">Claude Code and Codex report their state to the terminal. Rex keeps it, and the list reads it from Rex.</p>
+      </div>
+    </div>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">The list is gone. How do I get it back?</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">Run <code>rex-agent dock</code>, or open the Rex command palette and choose "Rex Agent: Open List".</p>
+      </div>
+    </div>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">Cmd+J is taken on my Mac.</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">Put <code>REX_AGENT_KEY = "cmd+shift+j"</code> in your init.lua, above the rex-agent line. Use <code>false</code> for no key.</p>
+      </div>
+    </div>
+    <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
+      <h3 itemprop="name">Something does not work.</h3>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <p itemprop="text">Run <code>rex-agent doctor</code>. If that does not help, <a href="https://github.com/iliyavalchanov/rex-agent/issues">open an issue</a>.</p>
+      </div>
     </div>
   </section>
 
@@ -267,6 +364,7 @@
     <p class="note">It runs in the browser, on a computer or a phone. It has sound.</p>
   </section>
 </div>
+</main>
 
 <footer>
   <div class="foot">
