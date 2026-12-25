@@ -34,6 +34,8 @@ Everything that rex-agent does for Claude Code, it must also do for Codex. A fea
 
 `/usr/bin/python3 -m unittest discover -s tests`
 
+`claude plugin test skill` runs the tests of the list inside Claude Code, in `skill/tests`. Run it when you change `skill/hooks/register.tsx`.
+
 ## Releases
 
 When the user says "ship", that includes the public release. Do not ask again. After the merge, finish these steps before you say that it is done:
