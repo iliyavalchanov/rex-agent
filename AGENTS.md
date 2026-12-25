@@ -35,6 +35,8 @@ Search engines and AI agents read the site too. `tests/test_site.py` checks thes
 - The linked data in the head of `site/index.html` says what rex-agent is, what it needs and who made it. Change it when one of those facts changes. It holds no version number.
 - The site follows the light or dark setting of the system. A colour that differs between the two is a variable at the top of `site/assets/site.css`, with a light and a dark value. Check new text in both: small grey text needs a contrast of 4.5 to 1.
 
+The windows on the home page are text in `site/index.html`, so they stay sharp and follow the theme. They show the real list with made-up agents. When the list, its marks or its keys change, change them too.
+
 `demo/record.py FOLDER` takes the pictures in a Rex session with made-up agents, and `demo/build.sh FOLDER` makes the files in `site/assets` from them. Look at every picture before you publish it: the Rex window also holds the names of real sessions.
 
 ## Tests
