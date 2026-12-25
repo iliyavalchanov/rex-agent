@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.42.1"
+VERSION = "1.43.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -76,6 +76,7 @@ SORT_LOCK = os.path.join(STATE_DIR, "sort.lock")
 GENERAL = "general"
 INPUT_PLACE = "orchestrator"
 NEW_AGENT = os.path.join(STATE_DIR, "new-agent.json")
+THERE_LOCK = os.path.join(STATE_DIR, "there.lock")
 SPARE_OFF = os.path.join(STATE_DIR, "spare-off")
 SPARE_LOCK = os.path.join(STATE_DIR, "spare.lock")
 SPARE_LABEL = "rex-agent spare"
@@ -3676,7 +3677,7 @@ def cmd_ui(args):
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
              "help": False, "feet": [], "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
              "button": None, "codex": None, "aside": False, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "shape": "default",
-             "picker": None, "proposals": [], "asked": None}
+             "picker": None, "proposals": [], "asked": None, "there": None}
     agents = [a for a in AGENTS if installed(a)]
     usage = {"running": False}
     home = my_rex_session()
@@ -3754,6 +3755,8 @@ def cmd_ui(args):
         state["beside"] = tab["input"]
         alone = [r for r in rows if r["rex"] and r["rex"]["window_id"] == tab["window_id"]]
         state["codex"] = here[0] if docked and len(alone) == 1 and fresh(alone[0]) and not os.path.exists(ROW_OFF) else None
+        origin = offered(alone[0]) if len(alone) == 1 else None
+        state["there"] = (alone[0]["rex"]["block_id"], os.path.basename(origin)) if origin else None
         state["aside"] = state["codex"] in load(ASIDE, [])
         place = (tab["active"], current)
         state["window"], state["current"] = tab["window_id"], current
@@ -4153,6 +4156,27 @@ def cmd_ui(args):
             return ""
         return "[↑ above]" if state["aside"] else "[→ side]"
 
+    def go_there():
+        """The new agent of this tab starts again in the project that the user came from."""
+        there = state["there"]
+        with lock:
+            if not there or state["starting"] or state["opening"]:
+                return
+            state["starting"], state["note"] = True, "Opening an agent in %s…" % there[1]
+        redraw.set()
+
+        def run():
+            try:
+                note = to_project(there[0]) or ""
+            except (Exception, SystemExit) as e:
+                note = str(e) if isinstance(e, RexError) else "The agent did not open. Try again."
+            with lock:
+                state["starting"], state["note"] = False, note
+            dirty.set()
+            redraw.set()
+
+        threading.Thread(target=run, daemon=True).start()
+
     def change_side():
         block, aside = state["codex"], not state["aside"]
         if not side_button(shutil.get_terminal_size((80, 24))[0]):
@@ -4223,6 +4247,9 @@ def cmd_ui(args):
             if side and cols > 8 + len(head) + len(side):
                 x = cols - len(side)
                 lines = [("\033[1m Agents\033[0m\033[2m%s%s%s\033[0m" % (head, " " * (x - 8 - len(head)), side), [(x, cols - 1, SIDE)])]
+            if state["there"]:
+                offer = "Start in %s instead" % clip(state["there"][1], max(4, cols - 22))
+                lines.append(("\033[2m t  \033[0m\033[4m%s\033[0m" % offer, [(0, len(offer) + 3, THERE)]))
             if not loaded:
                 lines.append(("\033[2m loading…\033[0m", []))
             group, mixed, wide = None, len({r["agent"] for r in rows}) > 1, 1 if waits else 0
@@ -4415,7 +4442,7 @@ def cmd_ui(args):
 
         def run():
             try:
-                pane, note = new_agent(agent, home)
+                pane, note = new_agent(agent, home, me)
                 if pane:
                     note = focus_pane(pane, home) or ""
             except (Exception, SystemExit) as e:
@@ -4799,7 +4826,7 @@ def cmd_ui(args):
                 return None, None
             key = next((k for x0, x1, k in state["hit"].get(y, []) if x0 <= x <= x1), None)
             if key:
-                return ("side", None) if key == SIDE else ("go", key)
+                return (key, None) if key in (SIDE, THERE) else ("go", key)
             if y in state["taps"][0]:
                 return next((name for x0, x1, name in state["taps"][1] if x0 <= x <= x1), None), None
             if button and y == button[0] and button[1] <= x <= button[2]:
@@ -4932,6 +4959,8 @@ def cmd_ui(args):
                         update()
                     elif does == "side":
                         change_side()
+                    elif does == "there":
+                        go_there()
                     elif does == "go":
                         go(key)
                     elif does in ("accept", "change", "dismiss"):
@@ -5001,6 +5030,8 @@ def cmd_ui(args):
                 update()
             elif token == "p":
                 change_side()
+            elif token == "t":
+                go_there()
             elif token == "g":
                 view = (project_view() + 1) % 3
                 try:
@@ -5109,11 +5140,13 @@ SHORTCUTS = (
     ("y e n", "set, change or dismiss a reminder that an agent proposes"),
     ("g", "show or hide project names"),
     ("p", "above a new Codex agent: move this list to the side"),
+    ("t", "beside a new agent: start it in the project that you came from"),
     ("r", "refresh"),
     ("u", "update rex-agent"),
     ("q", "quit"),
 )
 SIDE = "side"
+THERE = "there"
 FOOTER = "Cmd+R focus · l conversations · s shortcuts"
 # A narrow pane, such as one on a phone, has no Cmd key and room for the start of the line only.
 NARROW_FOOTER = "s shortcuts · l conversations"
@@ -5322,6 +5355,8 @@ def fill(new=()):
         awake.update((r["session_id"], r["rex"] and r["rex"]["block_id"]) for r in rows if r.get("session_id"))
         line = waiting()
         queued = {once(item) for item in line if once(item)}
+        # An agent that opens in place of another one needs no room: the other one closes when it is there.
+        places = {item["instead"] for item in new if item.get("instead")} & there
         begun, failed, rest = [], [], []
         for item in new:
             if once(item) and once(item) in awake:
@@ -5332,10 +5367,14 @@ def fill(new=()):
                 queued.update(filter(None, [once(item)]))
                 line.append(dict(item, at=now))
         for item in line:
-            if free <= 0 or (once(item) and once(item) in awake):
+            swap = item.get("instead") in places
+            if not (free > 0 or swap) or (once(item) and once(item) in awake):
                 rest.append(item)
                 continue
-            free -= 1
+            if swap:
+                places.discard(item["instead"])
+            else:
+                free -= 1
             try:
                 item["block"] = launch(item, rows)
                 if item.get("for"):
@@ -5358,12 +5397,17 @@ def fill(new=()):
 
 
 def cmd_start(args):
+    if args.there:
+        problem = to_project(args.there)
+        if problem:
+            die(problem, 4)
+        return
     if args.here:
         agent = args.agent or input_agent()
         if not installed(agent):
             die("%s is not installed on this Mac. Nothing was started." % TITLES[agent], 2)
         home = next((p["session_id"] for p in panes() if p["block_id"] == args.here), None)
-        pane, note = new_agent(agent, home)
+        pane, note = new_agent(agent, home, args.here)
         if pane is None:
             die(note, 4)
         note = focus_pane(pane)
@@ -5791,15 +5835,27 @@ def open_tab(item):
     return pane, "" if pane else "The new tab closed."
 
 
-def new_agent(agent, home):
+def project_at(block, rows):
+    """The project of the tab that holds this pane: the folder of its repository. None when the agents of the tab are in
+    no project, or in more than one."""
+    window = next((p["window_id"] for p in LAST["panes"] if p["block_id"] == block), None)
+    places = {place_of(r["cwd"]) for r in rows if r["rex"] and r["rex"]["window_id"] == window}
+    return places.pop() if window and len(places) == 1 and GENERAL not in places else None
+
+
+def new_agent(agent, home, block=None):
     """The New agent button: a session in a tab of its own, in ~/rex-agents, because its work can be about anything.
-    While the last one has no message yet, the button goes back to it. Returns its pane, or the reason why there is none."""
+    While the last one has no message yet, the button goes back to it. The new agent offers to start in the project of
+    the tab that the user came from, the one of `block`. Returns its pane, or the reason why there is none."""
     rows = open_sessions(collect()[0])
-    last = load(NEW_AGENT, {})
+    last = newest_agent()
+    origin = project_at(block, rows)
     pane = next((p for p in LAST["panes"] if p["block_id"] == last.get("block")), None)
     if pane and (last.get("agent"), last.get("dir")) == (agent, HISTORY):
         row = next((r for r in rows if r["rex"] and r["rex"]["block_id"] == pane["block_id"]), None)
         if (unused(row) if row else time.time() - last.get("at", 0) < 20) and not came_back(pane):
+            if origin and origin != last.get("from"):
+                save(NEW_AGENT, dict(last, **{"from": origin}))
             return pane, ""
     if len(rows) >= MAX_SESSIONS:
         return None, "%d agents run. Close one first." % len(rows)
@@ -5808,8 +5864,53 @@ def new_agent(agent, home):
     if not pane:
         pane, note = open_tab({"agent": agent, "dir": HISTORY, "session": home, "note": True})
     if pane:
-        save(NEW_AGENT, {"block": pane["block_id"], "agent": agent, "dir": HISTORY, "at": time.time()})
+        save(NEW_AGENT, {"block": pane["block_id"], "agent": agent, "dir": HISTORY, "at": time.time(), "from": origin})
     return pane, note
+
+
+def newest_agent():
+    """The note of the last agent that the button opened. A file with other content counts as empty."""
+    last = load(NEW_AGENT, {})
+    return last if isinstance(last, dict) else {}
+
+
+def offered(row):
+    """The project that the new agent of this row offers to start in, or None. The offer ends with its first message."""
+    last = newest_agent()
+    origin = last.get("from")
+    if not (origin and row and row["rex"] and row["rex"]["block_id"] == last.get("block") and os.path.isdir(origin)):
+        return None
+    return origin if unused(row) else None
+
+
+def to_project(block):
+    """The new agent of this pane starts again in the project that the user came from: an agent of the same kind opens
+    there, in the Rex session of that project, the view of the user goes to it, and the empty one closes.
+    Returns the reason when it did not."""
+    with locked(THERE_LOCK, wait=False) as mine:
+        if not mine:
+            # A second press of the button, while the first one still opens the agent.
+            return None
+        rows = open_sessions(collect()[0])
+        row = next((r for r in rows if r["rex"] and r["rex"]["block_id"] == block), None)
+        origin = offered(row)
+        if not origin:
+            return "This agent has no project to start in: it has a message already, or you did not come from a project."
+        try:
+            pending = unsent_text(row)
+        except RexError:
+            pending = None
+        if pending:
+            return "The prompt holds text. Send it here, or clear it first."
+        # The new agent opens first, in the place of this one. So nothing is lost when it does not open, and the command
+        # of Claude Code, which runs inside the agent that closes, has done all its work by then.
+        pane, note = open_tab({"agent": row["agent"], "dir": origin, "session": None, "instead": block})
+        if not pane:
+            return note
+        save(NEW_AGENT, {})
+        note = focus_pane(pane)
+        end_agent(row, force=True)
+        return note
 
 
 def can_write(pane, agent):
@@ -7055,6 +7156,7 @@ def main():
     start.add_argument("--beside", metavar="AGENT", help="open a pane next to this agent, not a tab")
     start.add_argument("--image", metavar="FILE", action="append", help="a picture for the first prompt; repeat it for more")
     start.add_argument("--here", metavar="BLOCK", help=argparse.SUPPRESS)
+    start.add_argument("--there", metavar="BLOCK", help=argparse.SUPPRESS)
     start.add_argument("--batch", metavar="JSON", help="start many: a JSON list of objects with dir, name, prompt and images, or - for stdin")
     start.set_defaults(func=cmd_start)
     queue = sub.add_parser("queue", help="print the agents that wait for a place")

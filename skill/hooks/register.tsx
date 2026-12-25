@@ -33,6 +33,9 @@ const isBeside = atom({ plugin: 'rex-agent', key: 'isBeside' } as const, false)
 // The user moved the list to a pane at the side, so here it is one line.
 const isAside = atom({ plugin: 'rex-agent', key: 'isAside' } as const, false)
 
+// The name of the project that the user came from, when this is the new agent that offers to start there.
+const there = atom({ plugin: 'rex-agent', key: 'there' } as const, null)
+
 const EVERY_MS = 2000
 const STALE_MS = 30_000
 const ASK_MS = 10_000
@@ -59,6 +62,7 @@ const GROUP: Record<string, string> = {
 let seen = 0
 let asked = 0
 let drawn = ''
+let offered: string | null = null
 let timer: Timer | null = null
 let band = ''
 let isInput = false
@@ -66,6 +70,7 @@ let isInput = false
 let hasPane: boolean | undefined
 let wasAside = false
 let isBusy = false
+let isLeaving = false
 
 const clip = (text: string, width: number) => (text.length > width ? `${text.slice(0, Math.max(1, width - 1))}…` : text)
 const rank = (state: string) => (ORDER.includes(state) ? ORDER.indexOf(state) : ORDER.length)
@@ -173,6 +178,21 @@ async function followPane($: EngineInterface) {
   }
 }
 
+// The New agent button notes the project of the tab that the user pressed it in.
+async function offerNow($: EngineInterface, dir: string) {
+  const noted = await $.fs
+    .read(`${dir}/new-agent.json`)
+    .then(text => JSON.parse(text) as { block?: string; from?: string | null })
+    .catch(() => null)
+  const isMine = Boolean(noted?.block) && noted?.block === (await $.env.get('REX_BLOCK'))
+  const next = isMine && noted?.from ? noted.from.split('/').filter(Boolean).pop() ?? null : null
+
+  if (next !== offered) {
+    offered = next
+    await update($, there, () => next)
+  }
+}
+
 async function refresh($: EngineInterface) {
   const home = await $.env.get('HOME')
 
@@ -184,6 +204,7 @@ async function refresh($: EngineInterface) {
   const now = await $.clock.now()
   last = (await rowsNow($, dir, home, now).catch(() => undefined)) ?? last
   await followPane($)
+  await offerNow($, dir)
   const chosen = await $.fs.read(`${dir}/project-view`).catch(() => '')
   const view = chosen.trim() === 'off' ? 0 : chosen.trim() === 'all' ? 2 : 1
   const next = toBoard(last, await $.env.get('REX_BLOCK'), view)
@@ -226,6 +247,29 @@ async function makeIdle($: EngineInterface, agent: Agent) {
 
   if (exitCode !== 0) {
     $.ui.toast(clip((stderr || stdout).trim() || 'Could not make that agent idle.', 120))
+  }
+}
+
+// This agent has no message yet. An agent of the same kind opens in the project, and this one closes.
+async function startThere($: EngineInterface) {
+  const home = await $.env.get('HOME')
+  const block = await $.env.get('REX_BLOCK')
+
+  // A second press while the first one still opens the agent must not open another one.
+  if (!home || !block || isLeaving) {
+    return
+  }
+
+  isLeaving = true
+
+  const { exitCode, stdout, stderr } = await $.process
+    .run([await pathOf($, home), 'start', '--there', block], { timeoutMs: 60_000 })
+    .catch(() => ({ exitCode: 1, stdout: '', stderr: '' }))
+
+  isLeaving = false
+
+  if (exitCode !== 0) {
+    $.ui.toast(clip((stderr || stdout).trim() || 'Could not start in that project.', 120))
   }
 }
 
@@ -373,6 +417,8 @@ export const register: Register = on => {
     await update($, isStarted, () => false)
     await update($, isBeside, () => false)
     await update($, isAside, () => false)
+    offered = null
+    await update($, there, () => null)
     await refresh($)
     timer = $.clock.every(EVERY_MS, () => void refresh($))
 
@@ -554,6 +600,18 @@ export const register: Register = on => {
 
     if (isTight && e.props.scroll.bodyRows < 4) {
       rows.pop()
+    }
+
+    const project = await read($, there)
+
+    if (project !== null) {
+      rows.push(
+        <Box>
+          <Button key="there" plain hotkey="0" onPress={() => startThere($)}>
+            <Text underline>{`Start in ${clip(project, 30)} instead`}</Text>
+          </Button>
+        </Box>,
+      )
     }
 
     // The text after the topic, the project before it, and the cells that are left for the topic.
