@@ -38,6 +38,14 @@
 </div>
 
 <div class="col releases">
+    <article class="release" id="v1.36">
+      <div class="when"><b>1.36</b>24 December 2026</div>
+      <div>
+        <h2>A Rex session for each project</h2>
+        <p>A new agent now opens in the Rex session of its project. The project is the repository of the folder, and a worktree counts as its repository. rex-agent makes the Rex session when the first agent of a project starts, and gives it the name of the repository. So the sidebar of Rex shows your agents by project. Agents in no repository, such as those of the New agent button, open in the Rex session <code>general</code>. That is the Rex session that you had before. The list still shows every agent, and takes you to each of them. Tabs that are open already stay where they are.</p>
+        <p>The orchestrator has a place of its own. Press <code>o</code> in the list or Cmd+Shift+J in any pane, and Rex takes you to its tab in the Rex session <code>orchestrator</code>, with the list beside it. Press the key again and you are back in the pane that you came from. The whole Mac has one orchestrator. Before, each Rex session had one, under the list, and it left the tab when you hid it. One that is open moves to the new place with its conversation. One agent waits for the New agent button for the whole Mac. Before, one waited in each Rex session. It works the same with Claude Code and with Codex.</p>
+      </div>
+    </article>
     <article class="release" id="v1.35">
       <div class="when"><b>1.35</b>19 December 2026</div>
       <div>

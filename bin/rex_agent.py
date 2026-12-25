@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.35.10"
+VERSION = "1.36.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -63,6 +63,11 @@ BRIEFS = os.path.join(STATE_DIR, "briefs")
 INPUT_AGENT = os.path.join(STATE_DIR, "input-agent")
 INPUT_SEEN = os.path.join(STATE_DIR, "orchestrator-seen")
 INPUT_FROM = os.path.join(STATE_DIR, "orchestrator-from.json")
+INPUT_LOCK = os.path.join(STATE_DIR, "orchestrator.lock")
+PLACES = os.path.join(STATE_DIR, "places.json")
+PLACES_LOCK = os.path.join(STATE_DIR, "places.lock")
+GENERAL = "general"
+INPUT_PLACE = "orchestrator"
 NEW_AGENT = os.path.join(STATE_DIR, "new-agent.json")
 SPARE_OFF = os.path.join(STATE_DIR, "spare-off")
 SPARE_LOCK = os.path.join(STATE_DIR, "spare.lock")
@@ -81,7 +86,6 @@ HISTORY_TRIED = os.path.join(STATE_DIR, "history-tried")
 HISTORY_LOCK = os.path.join(STATE_DIR, "history.lock")
 HISTORY_EVERY = 600
 HISTORY_BODY = 1500
-INPUT_KEY = "\033[97~"
 ALERT = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), NAME, "alert")
 PROGRAM = os.path.join(os.path.dirname(os.path.abspath(__file__)), NAME)
 SOUND = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "sounds", "jobs-done.mp3")
@@ -500,15 +504,71 @@ def side_by_side(rows, view):
 PROJECT_OF = {}
 
 
+def repository_of(cwd):
+    """The main folder of the repository that holds a folder, also from one of its worktrees. None outside a repository."""
+    folder = cwd
+    while folder and not os.path.isdir(folder):
+        folder = os.path.dirname(folder)
+    common = git("-C", folder, "rev-parse", "--git-common-dir") if folder else None
+    common = os.path.normpath(os.path.join(folder, common)) if common else ""
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else None
+
+
 def project_of(cwd):
     if cwd not in PROJECT_OF:
-        folder = cwd
-        while folder and not os.path.isdir(folder):
-            folder = os.path.dirname(folder)
-        common = git("-C", folder, "rev-parse", "--git-common-dir") if folder else None
-        common = os.path.normpath(os.path.join(folder, common)) if common else ""
-        PROJECT_OF[cwd] = os.path.basename(os.path.dirname(common) if os.path.basename(common) == ".git" else cwd)
+        PROJECT_OF[cwd] = os.path.basename(repository_of(cwd) or cwd)
     return PROJECT_OF[cwd]
+
+
+def place_of(folder):
+    """What a folder belongs to: its repository, or the general place outside a repository and in the home folders."""
+    root = repository_of(folder) if folder else None
+    root = os.path.realpath(root) if root else None
+    return GENERAL if root in (None, os.path.realpath(HOME), os.path.realpath(HISTORY)) else root
+
+
+def rex_sessions():
+    """The ID and the name of every Rex session, also of one with no tab."""
+    found = rex_json("ls", "--json").get("sessions") or []
+    return {s["session_id"]: s.get("label") or "" for s in found if isinstance(s, dict) and s.get("session_id")}
+
+
+NAMED_BY_REX = re.compile(r"[a-z]+-[a-z]+")
+PLACED = {}
+
+
+def session_of(place, mine=None, fresh=0):
+    """The Rex session of a repository, of the general place or of the orchestrator. A missing one is made here.
+
+    The user can rename a Rex session, and two repositories can have one name, so the ID is kept with the place.
+    Before there was a session for each project, every agent ran in one. That one stays the general place: `mine`
+    names it, the Rex session of the caller."""
+    known = PLACED.get(place)
+    if known and time.time() - known[1] < fresh:
+        return known[0]
+    with locked(PLACES_LOCK):
+        places, there = load(PLACES, {}), rex_sessions()
+        found = places.get(place)
+        if found not in there:
+            taken = {sid for other, sid in places.items() if other != place}
+            name, n = os.path.basename(place), 1
+            while any(label == name and sid in taken for sid, label in there.items()):
+                n += 1
+                name = "%s-%d" % (os.path.basename(place), n)
+            found = next((sid for sid, label in there.items() if label == name and sid not in taken), None)
+            if not found and place == GENERAL and GENERAL not in places:
+                found = mine if mine in there and mine not in taken else next((sid for sid in there if sid not in taken), None)
+                if found and NAMED_BY_REX.fullmatch(there[found]):
+                    rex("api", "call", "-s", found, "session.set_label", json.dumps({"label": GENERAL}), check=False)
+            if not found:
+                found = json.loads(rex("api", "call", "session.create", json.dumps({"label": name})))["session_id"]
+            save(PLACES, dict(places, **{place: found}))
+    PLACED[place] = (found, time.time())
+    return found
+
+
+def session_for(folder, mine=None, fresh=0):
+    return session_of(place_of(folder), mine, fresh)
 
 
 def transcript(session_id):
@@ -2343,12 +2403,12 @@ def top_right(tiled):
     return min(tiled, key=lambda p: (-round(p["rect"][0] + p["rect"][2], 3), p["rect"][1]))
 
 
-def dock(only=None, above=False):
+def dock(only=None, above=False, inputs=False):
     with locked(DOCK_LOCK):
-        return dock_now(only, above)
+        return dock_now(only, above, inputs)
 
 
-def dock_now(only, above=False):
+def dock_now(only, above=False, inputs=False):
     """The number of new lists, or None when Rex does not show the asked tabs yet.
     The layout stays out of LAST, because the refresh of a list can replace that at the same time."""
     found = gather()
@@ -2367,8 +2427,8 @@ def dock_now(only, above=False):
         # The session of this tab is still on its way, so ask again later.
         if HOLD_LABEL in w["labels"]:
             continue
-        # The orchestrator fills its own tab on a phone. A list there would halve it.
-        if set(BAR_LABELS) & set(w["labels"]) or (w["labels"] and set(w["labels"]) <= set(INPUT_LABELS)):
+        # The orchestrator fills its own tab on a phone. A list there would halve it. On the Mac, the caller asks for one.
+        if set(BAR_LABELS) & set(w["labels"]) or (not inputs and w["labels"] and set(w["labels"]) <= set(INPUT_LABELS)):
             seen = True
             continue
         tiled = [p for p in everything if p["window_id"] == w["window_id"] and p["tiled"] and p.get("rect")]
@@ -2821,7 +2881,7 @@ def cmd_share(args):
         if rows is not None:
             kept = json.dumps([owned, settled, lifted])
             hosted.update(r["rex"]["window_id"] for r in rows if r["rex"])
-            inputs = [one for one in (input_of(i.get("session_id")) for i in LAST["inputs"] or []) if one]
+            inputs = [one for one in (input_of([i]) for i in LAST["inputs"] or []) if one]
             jobs = (lambda: announce(rows + [{"rex": {"block_id": one["block"]}, "pid": one["block"], "state": one["state"], "since": one["since"],
                                               "goal": None, "name": INPUT_LABEL, "topic": ""} for one in inputs]),
                     lambda: follow_labels(rows, owned), lift, lambda: leave_lists(rows, worked), rename_lists, lambda: keep_history(rows), start_waiting)
@@ -3130,7 +3190,7 @@ def cmd_ui(args):
         with lock:
             if rows is not None:
                 state["rows"] = rows
-                state["orchestrator"] = input_of(home, inputs) if home else None
+                state["orchestrator"] = input_of(inputs) if home else None
                 if tab:
                     track(tab, rows)
             state["problem"], state["loaded"] = problem, True
@@ -3560,7 +3620,7 @@ def cmd_ui(args):
 
     def entering(one):
         if one["asks"]:
-            return "Answer the orchestrator below first · your text waits here"
+            return "Answer the orchestrator first · your text waits here"
         tab = "" if len(agents) < 2 or one["raw"] else " · Tab %s" % TITLES[next(a for a in agents if a != one["agent"])]
         return "Starting %s · you can write now%s · Esc leave" % (TITLES[one["agent"]], tab)
 
@@ -3620,7 +3680,7 @@ def cmd_ui(args):
         threading.Thread(target=run, daemon=True).start()
 
     def write():
-        """The Orchestrate button: one agent session that stays open. It comes under this list, and the list keeps
+        """The Orchestrate button: one agent session that stays open, in a tab of its own. Rex goes there, and the list keeps
         what the user types until the agent can read it."""
         agent = state["agent"] = input_agent()
         with lock:
@@ -3633,7 +3693,7 @@ def cmd_ui(args):
                 state["note"] = problem
                 redraw.set()
                 return
-            one = state["opening"] = {"agent": agent, "raw": "", "held": "", "asks": False, "block": None, "left": False, "again": False}
+            one = state["opening"] = {"agent": agent, "raw": "", "held": "", "asks": False, "block": None, "left": False, "again": False, "note": ""}
         redraw.set()
 
         def run():
@@ -3643,7 +3703,7 @@ def cmd_ui(args):
             except (Exception, SystemExit) as e:
                 note = str(e) if isinstance(e, RexError) else "The orchestrator did not open. Try again."
             with lock:
-                state["opening"], state["note"] = None, note
+                state["opening"], state["note"] = None, note or one["note"]
                 again = one["again"]
             dirty.set()
             redraw.set()
@@ -3653,39 +3713,26 @@ def cmd_ui(args):
         threading.Thread(target=run, daemon=True).start()
 
     def open_agent(one, agent):
-        here = pane_of(me)
-        found = find_input(home)
-        if found:
-            block, shows = found["block_id"], found.get("window_id") == here["window_id"]
-        else:
-            block, shows = new_input(home, agent), False
-        pane, begun, since = {"session_id": home, "block_id": block}, time.time(), None
+        pane, found = orchestrator(agent)
+        block, begun, since = pane["block_id"], time.time(), None
+        phone = remote_app()
 
-        def place():
-            high = max(shutil.get_terminal_size((80, 24)).lines, 1)
-            with lock:
-                need = min(32, len(state["rows"]) + 11)
-            part = min(0.7, max(0.45, INPUT_ROWS / high, 1 - need / high))
-            rex("api", "call", "-s", home, "session.move_block", json.dumps({
-                "block_id": block, "anchor_block_id": me, "direction": "vertical", "side": "after", "ratio": round(1 - part, 4)}))
-            state["beside"] = True
+        def show():
+            problem = show_input(pane, phone)
+            if problem:
+                with lock:
+                    one["note"] = problem
 
         def asks():
             """True while the agent shows a question and no prompt box. An orchestrator that was open already can be of the other agent."""
             boxes = [can_write(pane, a) for a in (AGENTS if found else (agent,))]
             return None not in boxes and not any(boxes)
 
-        phone = remote_app()
-        if phone:
-            # A phone shows one pane at a time, and a pane beside others keeps the size that the Mac gives it.
-            alone = found and any(w["window_id"] == found.get("window_id") and w["blocks"] == 1 for w in LAST["windows"])
-            window = found["window_id"] if alone else own_tab(home, block)
-            problem = focus_remote(dict(pane, window_id=window), phone)
-            if problem:
-                raise RexError(problem)
-        # The pane shows at once, and the agent starts in it. The focus stays here until the agent can read the text.
-        elif not shows:
-            place()
+        # One that ran already shows at once. On a phone a new one does too, because the list fills the screen there.
+        shown = bool(found or phone)
+        if shown:
+            show()
+        # A new one starts while the list stays on screen and keeps what the user types, until the agent can read it.
         while not (found or phone) and not stop.is_set():
             ready = can_write(pane, agent)
             # Codex shows its prompt box for a moment before it asks about the folder or a new hook. In its first second
@@ -3694,20 +3741,20 @@ def cmd_ui(args):
             if ready:
                 ready = time.time() - since >= SETTLED[agent]
             if one["left"] or ready is None:
-                rex("block", "close", "-s", home, block, check=False)
+                rex("block", "close", "-s", pane["session_id"], block, check=False)
                 if not one["left"]:
                     raise RexError("%s ended before it could read your message." % TITLES[agent])
                 return
             # Without a prompt it asks something first, such as if the folder is trusted. The user must see that.
             if not (ready or one["asks"]) and time.time() - begun > 4:
-                one["asks"] = True
+                one["asks"] = shown = True
                 redraw.set()
-                rex("focus", "-s", home, block)
+                show()
             if ready:
                 break
             time.sleep(0.05)
-        if not phone:
-            rex("focus", "-s", home, block)
+        if not shown:
+            show()
         see_input()
         # Keys can still reach the list until Rex has moved the focus, so it looks again before it stops.
         quiet = time.time()
@@ -3729,7 +3776,7 @@ def cmd_ui(args):
                     if part == "\r":
                         press(pane, "enter")
                     else:
-                        rex("send", "-s", home, "-b", block, stdin=part)
+                        rex("send", "-s", pane["session_id"], "-b", block, stdin=part)
                 quiet = time.time()
             time.sleep(0.05)
 
@@ -4066,7 +4113,7 @@ def cmd_ui(args):
         with lock:
             one = state["opening"]
             if one:
-                data = re.sub(r"\x1b\[<\d+;\d+;\d+[Mm]", "", data.replace(INPUT_KEY, ""))
+                data = re.sub(r"\x1b\[<\d+;\d+;\d+[Mm]", "", data)
                 if data in ("\x1b", "\x03"):
                     one["left"] = True
                 elif data == "\t" and not one["raw"] and len(agents) > 1:
@@ -4079,13 +4126,13 @@ def cmd_ui(args):
                 return
         for token in re.findall(r"\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[A-D]|\x1bO[A-D]|\x1b\[[\d;]*~|.", data, re.S):
             mouse = re.match(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])", token)
-            if state["picker"] and token != INPUT_KEY:
+            if state["picker"]:
                 if mouse:
                     tap_picker(int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3)), mouse.group(4) == "M")
                 elif token != "\x1b" or data == token:
                     type_picker(token)
                 continue
-            if state["past"] and token != INPUT_KEY:
+            if state["past"]:
                 if mouse:
                     tap_past(int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3)), mouse.group(4) == "M")
                 elif token != "\x1b" or data == token:
@@ -4125,9 +4172,8 @@ def cmd_ui(args):
                         go(key)
                     elif does in ("accept", "change", "dismiss"):
                         answer(does)
-            elif token in (INPUT_KEY, "/", "o") and not state["pasting"]:
-                if token != INPUT_KEY:
-                    came_from(me)
+            elif token in ("/", "o") and not state["pasting"]:
+                came_from(me)
                 write()
                 rest = data[data.index(token) + len(token):]
                 if rest and state["opening"]:
@@ -4311,7 +4357,6 @@ BUTTONS = (("n", "New agent", "New", "new"), ("o", "Orchestrate", "Orchestrate",
 PAST_BUTTONS = (("Enter", "Continue", "Continue", "continue"), ("Tab", "Open a copy", "Copy", "copy"), ("^R", "Remind me", "Remind", "remind"))
 INPUT_MARKS = {"working": ("36", "● working"), "needs you": ("1;33", "▲ needs you"), "error": ("1;31", "✖ failed"), "done": ("32", "✔ answered")}
 MAX_SESSIONS = 25
-INPUT_ROWS = 12
 FRAMED = 36
 SETTLED = {"claude": 0, "codex": 1.5}
 IMAGE = re.compile(r"\.(png|jpe?g|gif|webp)$", re.I)
@@ -4321,7 +4366,7 @@ STARTING = 90
 INDEX_MOST = 1000
 FROM_LIST = "They wrote their first message to you in the list that shows all of them, and it opened this session in a new tab."
 FROM_REX = """They typed `rex` in a terminal, and it opened this session in ~/rex-sessions. That folder keeps a copy of every Claude Code and Codex session, and INDEX.md in it lists them all. The index is below, so you know what the user worked on and where. A line that ends with "codex" is a Codex session. `rex-agent history` searches, reads and opens the sessions of both. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project."""
-FROM_BUTTON = """They opened you with the Orchestrate button of the list that shows all of them, to tell their agents what to do. You are their orchestrator: one session that stays open under that list for many requests. The user hides you and calls you again, in any tab, so do not rely on the tab that you are in. You run in ~/rex-sessions. That folder keeps a copy of every Claude Code and Codex session, and INDEX.md in it lists them all. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project, or start a session there with `rex-agent start`. The state below gets old while you stay open, so before each answer about the sessions, run `rex-agent --json --detail`. Your pane is narrow, so keep your answers short and use no wide tables."""
+FROM_BUTTON = """They opened you with the Orchestrate button of the list that shows all of them, to tell their agents what to do. You are their orchestrator: one session that stays open for many requests, in a tab and a Rex session of its own. The user leaves you and comes back. You run in ~/rex-sessions. That folder keeps a copy of every Claude Code and Codex session, and INDEX.md in it lists them all. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project, or start a session there with `rex-agent start`. The state below gets old while you stay open, so before each answer about the sessions, run `rex-agent --json --detail`."""
 NOTE = """# The user's other agents
 
 The user runs several agents at once in the Rex terminal, Claude Code and Codex, each in its own pane. They opened you with the New agent button of the list that shows all of them. You are a normal session, and its work is yours.
@@ -4435,9 +4480,8 @@ def launch(item, rows):
     if beside:
         out = rex("split", "-s", beside["session_id"], "-b", beside["block_id"], "--split=right", *place)
     else:
-        sessions = [w["session_id"] for w in LAST["windows"]]
-        home = item.get("session") if item.get("session") in sessions else next(iter(sessions), None)
-        out = rex("window", "new", *(["-s", home] if home else []), *place)
+        # The tab opens in the Rex session of the project, and not in the one of the caller.
+        out = rex("window", "new", "-s", session_for(item["dir"], item.get("session")), *place)
     try:
         block = next(b for b in json.loads(out)["block_ids"] if not beside or b != beside["block_id"])
     except (ValueError, KeyError, TypeError, StopIteration):
@@ -4699,11 +4743,12 @@ def home_command(agent, opened=FROM_REX, every=True, text=None):
 
 
 def new_input(session_id, agent):
-    """Start the orchestrator in no tab at all. The list puts it on screen."""
-    made = json.loads(rex("api", "call", "-s", session_id, "session.new_block", json.dumps({
-        "flavor": TERMINAL + ".shell", "label": INPUT_LABEL,
-        "options": {"command": home_command(agent, FROM_BUTTON, False), "cwd": HISTORY, "interactive": True, "env": {"REX_AGENT_ORCHESTRATOR": "1"}}})))
-    return made["block_id"]
+    """Start the orchestrator in a tab that holds nothing else."""
+    made = json.loads(rex("api", "call", "-s", session_id, "session.new_window", json.dumps({
+        "focus": False, "window_label": INPUT_LABEL, "layout": {"block": {
+            "flavor": TERMINAL + ".shell", "label": INPUT_LABEL,
+            "options": {"command": home_command(agent, FROM_BUTTON, False), "cwd": HISTORY, "interactive": True, "env": {"REX_AGENT_ORCHESTRATOR": "1"}}}}})))
+    return made["block_ids"][0]
 
 
 def into_tab(session_id, block, label=None):
@@ -4719,10 +4764,51 @@ def into_tab(session_id, block, label=None):
         rex("block", "close", "-s", session_id, first, check=False)
 
 
-def own_tab(session_id, block):
-    """Give the orchestrator a tab that holds nothing else."""
-    into_tab(session_id, block, INPUT_LABEL)
-    return find_input(session_id)["window_id"]
+def orchestrator(agent):
+    """The one orchestrator of this Mac: a pane in a tab of its own, in the Rex session that it has for itself.
+    Returns the pane, and True when it ran already.
+
+    An older version kept one orchestrator in each Rex session, in no tab while it was hidden. The first one
+    that is found moves to the new place with its conversation, and the others close."""
+    with locked(INPUT_LOCK):
+        place = session_of(INPUT_PLACE, fresh=600)
+        there = next((b for b in list_blocks(place) if b.get("label") in INPUT_LABELS and b.get("window_id")), None)
+        if there:
+            return {"session_id": place, "window_id": there["window_id"], "block_id": there["block_id"]}, True
+        place = session_of(INPUT_PLACE)
+        found = find_inputs(place)
+        for extra in found[1:]:
+            rex("block", "close", "-s", extra["session_id"], extra["block_id"], check=False)
+        one, ran = (found[0], True) if found else (None, False)
+        if one is None:
+            one = {"session_id": place, "block_id": new_input(place, agent)}
+        elif not one.get("window_id") or one["session_id"] != place:
+            # Rex moves a whole tab to another Rex session, so the orchestrator leaves the panes that it stood beside first.
+            if one.get("window_id") and any(b.get("window_id") == one["window_id"] and b["block_id"] != one["block_id"] for b in list_blocks(one["session_id"])):
+                rex("api", "call", "-s", one["session_id"], "session.detach_block", json.dumps({"block_id": one["block_id"]}))
+                one = dict(one, window_id=None)
+            if not one.get("window_id"):
+                into_tab(one["session_id"], one["block_id"], INPUT_LABEL)
+            if one["session_id"] != place:
+                window = next(b for b in list_blocks(one["session_id"]) if b["block_id"] == one["block_id"])["window_id"]
+                rex("api", "call", "-s", one["session_id"], "session.transfer_window", json.dumps({
+                    "session_id": one["session_id"], "window_id": window, "to_session_id": place}))
+        window = next((b.get("window_id") for b in list_blocks(place) if b["block_id"] == one["block_id"]), None)
+        if not window:
+            raise RexError("The orchestrator has no tab.")
+        return {"session_id": place, "window_id": window, "block_id": one["block_id"]}, ran
+
+
+def show_input(pane, phone):
+    """Rex goes to the tab of the orchestrator. On the Mac a list stands beside it there. A phone shows one pane
+    at a time, and a pane beside others keeps the size that the Mac gives it, so the orchestrator is alone there."""
+    if not phone:
+        dock({pane["window_id"]}, inputs=True)
+        return focus_pane(pane)
+    for b in list_blocks(pane["session_id"]):
+        if b.get("window_id") == pane["window_id"] and b.get("label") in BAR_LABELS:
+            rex("block", "close", "-s", pane["session_id"], b["block_id"], check=False)
+    return focus_remote(pane, phone)
 
 
 def spares(session_id):
@@ -4763,6 +4849,7 @@ def keep_spare(session_id, agent):
     again after SPARE_AGE, so that its note of the other sessions and its version of the agent do not get old."""
     if not (session_id and installed(agent)) or DEMO or os.path.exists(SPARE_OFF):
         return
+    session_id = session_of(GENERAL, session_id, fresh=60)
     found = spares(session_id)
     if len(found) == 1 and fresh_spare(session_id, found[0], agent):
         return
@@ -4777,6 +4864,7 @@ def keep_spare(session_id, agent):
             else:
                 rex("block", "close", "-s", session_id, one["block"], check=False)
         if kept is None:
+            close_spares(but=session_id)
             rex("api", "call", "-s", session_id, "session.new_block", json.dumps({
                 "flavor": TERMINAL + ".shell", "label": "%s %s %d" % (SPARE_LABEL, agent, time.time()),
                 "options": {"command": note_command(agent, rows), "cwd": HISTORY, "interactive": True}}))
@@ -4786,6 +4874,7 @@ def take_spare(session_id, agent):
     """Show the session that waits in no tab, in a tab of its own. Returns its pane, or None when none waits."""
     if not session_id or DEMO or os.path.exists(SPARE_OFF):
         return None
+    session_id = session_of(GENERAL, session_id)
     with locked(SPARE_LOCK):
         one = next((s for s in spares(session_id) if fresh_spare(session_id, s, agent)), None)
         if one is None:
@@ -4805,24 +4894,31 @@ def take_spare(session_id, agent):
     return next((p for p in panes() if p["block_id"] == one["block"]), None)
 
 
-def close_spares():
+def close_spares(but=None):
+    """Close the sessions that wait in no tab. An older version kept one in each Rex session: `but` names the one place that keeps its own."""
     for s in rex_json("ls", "--json", check=False).get("sessions", []):
+        if s["session_id"] == but:
+            continue
         for one in spares(s["session_id"]):
             rex("block", "close", "-s", s["session_id"], one["block"], check=False)
 
 
-def find_input(session_id):
-    """The orchestrator of a Rex session now, also while it is in no tab."""
+def list_blocks(session_id):
     try:
-        blocks = json.loads(rex("api", "call", "-s", session_id, "session.list_blocks", "{}")).get("blocks") or []
+        return json.loads(rex("api", "call", "-s", session_id, "session.list_blocks", "{}")).get("blocks") or []
     except (RexError, ValueError, AttributeError):
-        blocks = []
-    return next((b for b in blocks if b.get("label") in INPUT_LABELS), None)
+        return []
 
 
-def input_of(session_id, found=None):
-    """The orchestrator of a Rex session as the last refresh saw it: its pane, its tab or None while it is hidden, and its state."""
-    one = next((i for i in (LAST["inputs"] if found is None else found) if i.get("session_id") == session_id), None)
+def find_inputs(place):
+    """Every orchestrator that runs now, also one in no tab. The one in its own Rex session comes first."""
+    return [dict(b, session_id=sid) for sid in sorted(rex_sessions(), key=lambda sid: sid != place)
+            for b in list_blocks(sid) if b.get("label") in INPUT_LABELS]
+
+
+def input_of(found=None):
+    """The orchestrator as the last refresh saw it: its pane, its tab and its state."""
+    one = next(iter(LAST["inputs"] if found is None else found), None)
     if one is None:
         return None
     records = (one.get("status") or {}).get("records") or []
@@ -4850,7 +4946,7 @@ def seen_input():
 
 
 def came_from(block):
-    """The pane that had the focus when the user called the orchestrator. The focus goes back there when they hide it."""
+    """The pane that had the focus when the user called the orchestrator. The same key brings them back to it."""
     try:
         save(INPUT_FROM, {"block": block})
     except OSError:
@@ -4937,36 +5033,25 @@ def echo(raw):
 
 
 def open_input(block):
-    """Bring the orchestrator under the list of the tab that holds this pane. From the orchestrator itself, hide it and go back."""
-    for again in (False, True):
-        panes()
-        here = next((p for p in LAST["panes"] if p["block_id"] == block), None)
-        if here is None:
-            die("No pane %s." % block, 2)
-        bar = next((p for p in LAST["panes"] if p["window_id"] == here["window_id"] and p["pane_label"] in BAR_LABELS), None)
-        if not bar and here["pane_label"] in INPUT_LABELS:
-            back = next((p for p in LAST["panes"] if p["block_id"] == load(INPUT_FROM, {}).get("block")), None)
-            if back:
-                focus_pane(back)
-            rex("api", "call", "-s", here["session_id"], "session.detach_block", json.dumps({"block_id": block}))
-            see_input()
-            return
-        if bar or again:
-            break
-        dock({here["window_id"]})
-        time.sleep(1)
-    if not bar:
-        die("No list opened in this tab. Run `rex-agent doctor`.")
+    """Go to the orchestrator, in the tab that it has for itself. From the orchestrator, go back to the pane that the user came from."""
+    panes()
+    here = next((p for p in LAST["panes"] if p["block_id"] == block), None)
+    if here is None:
+        die("No pane %s." % block, 2)
     if here["pane_label"] in INPUT_LABELS:
-        # It keeps running in no tab, with the text that is in its prompt box. The button of the list shows its state.
-        back = next((p for p in LAST["panes"] if p["block_id"] == load(INPUT_FROM, {}).get("block") and p["window_id"] == here["window_id"]), bar)
-        rex("focus", "-s", back["session_id"], back["block_id"])
-        rex("api", "call", "-s", here["session_id"], "session.detach_block", json.dumps({"block_id": here["block_id"]}))
-        see_input()
-        return
-    came_from(block)
-    rex("focus", "-s", bar["session_id"], bar["block_id"])
-    rex("send", "-s", bar["session_id"], "-b", bar["block_id"], INPUT_KEY)
+        # When that pane is gone, the list beside the orchestrator shows what is open.
+        back = (next((p for p in LAST["panes"] if p["block_id"] == load(INPUT_FROM, {}).get("block")), None)
+                or next((p for p in LAST["panes"] if p["window_id"] == here["window_id"] and p["pane_label"] in BAR_LABELS), None))
+        problem = focus_pane(back) if back else None
+    else:
+        agent = input_agent()
+        if not installed(agent):
+            die("The orchestrator needs Claude Code or Codex. Install one and log in once.")
+        came_from(block)
+        problem = show_input(orchestrator(agent)[0], remote_app())
+    see_input()
+    if problem:
+        print(problem)
 
 
 def cmd_ask(args):

@@ -8,7 +8,7 @@ This file is for AI agents. A person may ask you "why should I use rex-agent?" o
 - Release notes: https://rex.iliya.ai/releases
 - Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
 - Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
-- Describes version: 1.35.10, 24 December 2026
+- Describes version: 1.36.0, 24 December 2026
 
 ## The problem it solves
 
@@ -62,8 +62,9 @@ Every feature works with Claude Code and with Codex. Differences are under "Diff
 - It works from Rex on an iPhone too. The list, the buttons and the orchestrator fit a screen of 48 columns. A tap needs Remote Control, in the settings of the Rex app on the phone.
 
 ### Run
-- **Orchestrator** (`o` in the list, Cmd+Shift+J in any pane). One Claude Code or Codex session under the list that knows the state and the last reply of every other session. It starts, instructs, answers and closes them. It hides and keeps working, and it comes to any tab with the same conversation.
-- **New agent** (`n` in the list, Cmd+Shift+A in any pane). A clean session in a new tab, in `~/rex-sessions`, for work on anything. It is told which agents are open, so that it looks before it changes files where another one works. It opens at once: one Claude Code or Codex session waits started in no tab, and `rex-agent spare --off` turns that off.
+- **Orchestrator** (`o` in the list, Cmd+Shift+J in any pane). One Claude Code or Codex session for the whole Mac that knows the state and the last reply of every other session. It starts, instructs, answers and closes them. It has a tab of its own in the Rex session `orchestrator`, with the list beside it. The key takes you there, and again back to the pane you came from.
+- **A Rex session for each project.** A new agent opens in the Rex session of the repository of its folder, and rex-agent makes that Rex session when it is missing. A worktree counts as its repository. Agents in no repository open in the Rex session `general`. The list shows the agents of every Rex session. Same for Claude Code and Codex.
+- **New agent** (`n` in the list, Cmd+Shift+A in any pane). A clean session in a new tab of the Rex session `general`, in `~/rex-sessions`, for work on anything. It is told which agents are open, so that it looks before it changes files where another one works. It opens at once: one Claude Code or Codex session for the whole Mac waits started in no tab, and `rex-agent spare --off` turns that off.
 - **Reminders** (`m` in the list, `rex-agent remind`). A session comes back to the top of the list at a time you pick, with a note and a sound, like a reminder in an email inbox. A closed session opens again. An agent can only propose a reminder; the list asks you to set it, change the time or dismiss it. Same for Claude Code and Codex.
 - **Plain `rex`** in a terminal opens a session that has the index of every saved session in its context.
 - At most 25 sessions run at once. `rex-agent start` puts the rest in a queue.
