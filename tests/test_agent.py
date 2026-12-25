@@ -2892,6 +2892,52 @@ class Sorted(World):
         self.run_agent("sort")
         self.assertEqual(self.placed()["b2"], "beta")
 
+    def test_a_sorted_tab_stays_when_its_folder_is_gone(self):
+        alpha, beta = self.two()
+        self.run_agent("sort")
+        self.assertEqual(self.placed(), {"b1": "alpha", "b2": "beta", "b3": "alpha"})
+        # A worktree that is removed after its merge, for Claude Code and for Codex: the place of the agent is another one now.
+        shutil.rmtree(alpha)
+        shutil.rmtree(beta)
+        self.run_agent("sort")
+        self.assertEqual(self.placed(), {"b1": "alpha", "b2": "beta", "b3": "alpha"})
+        self.assertEqual([s["label"] for s in self.get()["sessions"]], ["s1", "alpha", "beta"])
+
+    def test_a_new_pane_does_not_move_a_tab_that_the_user_moved(self):
+        alpha, beta = self.two()
+        self.run_agent("sort")
+        # The user puts both tabs in the first Rex session again. Then an agent opens beside each one.
+        world = self.get()
+        for pane, new, runs in ((world["panes"][1], "b7", "codex"), (world["panes"][2], "b8", "claude")):
+            pane["session"] = "s1"
+            world["panes"].append({"block": new, "window": pane["window"], "label": "shell", "pid": 900000 + int(new[1:]), "runs": runs, "dir": pane["dir"],
+                                   "title": "beside", "state": "working", "session": "s1"})
+        self.put(world)
+        self.run_agent("sort")
+        self.assertEqual((self.placed()["b1"], self.placed()["b2"]), ("s1", "s1"))
+        self.assertEqual(set(self.sorted()), {"b1", "b2", "b7", "b8"})
+        # The first pane of each tab closes. The tab still stays.
+        world = self.get()
+        world["panes"] = [p for p in world["panes"] if p["block"] not in ("b1", "b2")]
+        self.put(world)
+        self.run_agent("sort")
+        self.assertEqual((self.placed()["b7"], self.placed()["b8"]), ("s1", "s1"))
+
+    def test_without_an_answer_of_rex_every_active_tab_stays(self):
+        self.two(active="w1", deaf=True)
+        self.run_agent("sort")
+        self.assertEqual(self.placed(), {"b1": "s1", "b2": "beta", "b3": "s1"})
+        self.put(dict(self.get(), deaf=False))
+        self.run_agent("sort")
+        self.assertEqual(self.placed()["b1"], "alpha")
+
+    def test_a_file_with_other_content_counts_as_empty(self):
+        self.two()
+        with open(self.cache("sorted.json"), "w") as f:
+            f.write("[1, 2]")
+        self.run_agent("sort")
+        self.assertEqual(self.placed(), {"b1": "alpha", "b2": "beta", "b3": "alpha"})
+
     def test_a_tab_with_agents_of_two_projects_stays(self):
         alpha, beta = self.two()
         world = self.get()
@@ -2921,6 +2967,17 @@ class Sorted(World):
         self.assertEqual([s["label"] for s in self.get()["sessions"]], ["s1", "mine", "delta", "alpha", "beta"])
         with open(self.cache("places.json")) as f:
             self.assertEqual(json.load(f), {"general": "s1", "/code/delta": "s5", "/code/gone": "s8", alpha: "s6", beta: "s7"})
+
+    def test_only_a_clear_answer_closes_a_rex_session(self):
+        self.two(labels=("s1", "gamma"), blank=True)
+        with open(self.cache("places.json"), "w") as f:
+            json.dump({"general": "s1", "/code/gamma": "s2"}, f)
+        # Rex answers with no list of panes, for example for a Rex session that it did not load yet.
+        self.run_agent("sort")
+        self.assertIn("gamma", [s["label"] for s in self.get()["sessions"]])
+        self.put(dict(self.get(), blank=False))
+        self.run_agent("sort")
+        self.assertNotIn("gamma", [s["label"] for s in self.get()["sessions"]])
 
     def test_the_list_sorts_the_tabs_by_itself(self):
         self.two()

@@ -632,7 +632,11 @@ def on_screen(careful=False):
     """The tabs that a Rex app shows now: the active tab of the Rex session that the Mac app shows. Rex does not say
     which Rex session an app on another device shows, and the Mac app can give no answer. `careful` then counts the
     active tab of every Rex session that such an app holds."""
-    apps = [c for c in rex_json("client", "ls", "--json", check=False).get("clients") or []
+    clients = rex_json("client", "ls", "--json", check=False).get("clients")
+    if careful and not isinstance(clients, list):
+        # Rex gave no answer, so nobody knows what is on screen: every active tab counts.
+        return {w["window_id"] for w in LAST["windows"] if w["active"]}
+    apps = [c for c in clients or []
             if (c.get("info") or {}).get("kind") == "app" and c.get("connection_state", "connected") == "connected"]
     near = [c for c in apps if (c.get("principal") or {}).get("transport") == "unix"]
     mac = shown_session() if near else None
@@ -651,21 +655,30 @@ def agent_tabs(rows):
     return tabs
 
 
+def sorted_before():
+    """The panes of the tabs that were sorted, as the file holds them. A file with other content counts as empty."""
+    found = load(SORTED, {})
+    return found if isinstance(found, dict) else {}
+
+
 def sort_tabs(rows):
     """Each agent runs in the Rex session of its project. A tab that started in another one moves there, with every
-    pane in it. It moves once: a tab that the user moved themselves stays where they put it. A tab with agents of two
-    projects stays too. The tab on screen moves when the user leaves it, because a Rex app does not follow a tab to
-    another Rex session. Returns how many tabs moved."""
-    placed, moved, watched = load(SORTED, {}), 0, None
+    pane in it. It moves once: a tab that the user moved themselves stays where they put it, also when a new pane opens
+    in it, or when the folder of its agent is gone. A tab with agents of two projects stays too. The tab on screen moves
+    when the user leaves it, because a Rex app does not follow a tab to another Rex session. Returns how many tabs moved."""
+    placed, moved = sorted_before(), 0
     open_panes = {p["block_id"] for p in LAST["panes"]}
     known = {block: place for block, place in placed.items() if block in open_panes}
     for (session_id, window_id), want in agent_tabs(rows).items():
-        if all(known.get(block) == place for block, place in want.items()):
+        if any(block in known for block in want):
+            # The tab was sorted before. A new pane of it is noted, so that the tab stays when the first pane closes.
+            known.update((block, place) for block, place in want.items() if block not in known)
             continue
         place = next(iter(want.values())) if len(set(want.values())) == 1 else None
         if place is not None and known_places().get(place) != session_id:
-            watched = on_screen(careful=True) if watched is None else watched
-            if window_id in watched:
+            # The user can go to this tab while the other tabs move, so the screen is read again for each one.
+            panes()
+            if window_id in on_screen(careful=True):
                 continue
             try:
                 target = session_of(place, session_id)
@@ -692,14 +705,16 @@ def close_empty():
             return 0
         with locked(PLACES_LOCK):
             places, there, closed = known_places(), rex_sessions(), []
+            held = {p["session_id"] for p in panes()}
             for place, sid in places.items():
-                if place == GENERAL or sid not in there:
+                if place == GENERAL or sid not in there or sid in held:
                     continue
                 try:
                     found = json.loads(rex("api", "call", "-s", sid, "session.list_blocks", "{}"))
                 except (RexError, ValueError):
                     continue
-                if isinstance(found, dict) and not found.get("blocks"):
+                # Only a clear answer closes a Rex session: an empty list here, and no pane in the layout that Rex gave just now.
+                if isinstance(found, dict) and found.get("blocks") == []:
                     rex("session", "kill", sid, check=False)
                     closed.append(place)
             if closed:
@@ -3465,11 +3480,13 @@ def cmd_share(args):
         now = time.time()
         if DEMO or (usage["sort"] and usage["sort"].poll() is None):
             return
-        placed, places = load(SORTED, {}), known_places()
+        placed, places = sorted_before(), known_places()
         active = {w["window_id"] for w in LAST["windows"] if w["active"]}
         todo = sorted([session_id, window_id, window_id in active] for (session_id, window_id), want in agent_tabs(rows).items()
-                      if any(placed.get(block) != place for block, place in want.items()))
-        empty = sorted(sid for place, sid in places.items() if place != GENERAL and sid not in {w["session_id"] for w in LAST["windows"]})
+                      if any(block not in placed for block in want))
+        # A Rex session that is gone has nothing to close.
+        empty = sorted(sid for place, sid in places.items() if place != GENERAL and sid in LAST["sessions"]
+                       and sid not in {w["session_id"] for w in LAST["windows"]})
         if not (todo or empty) or ([todo, empty] == usage["sorted"][0] and now - usage["sorted"][1] < (60 if todo else 600)):
             return
         usage["sorted"] = ([todo, empty], now)

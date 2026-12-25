@@ -79,6 +79,8 @@ elif args[:2] == ["do", "-e"]:
         out = {"sessions": [{"session_id": s["id"], "view": view(s["id"]), "info": {p["block"]: info(p) for p in world["panes"] if at(p) == s["id"]}, "inputs": [
             {"session_id": s["id"], "block_id": p["block"], "window_id": p["window"], "status": info(p)["program_status"]}
             for p in world["panes"] if p["label"] == "Orchestrator" and at(p) == s["id"]]} for s in sessions]}
+elif args[:2] == ["client", "ls"] and world.get("deaf"):
+    sys.exit(1)
 elif args[:2] == ["client", "ls"]:
     out = {"clients": [{"client_id": "c1", "info": {"kind": "app", "label": "iPhone"}, "principal": {"transport": "tailscale" if world.get("phone") else "unix"},
                         "session_ids": world.get("sees") or []}]}
@@ -132,6 +134,8 @@ elif args[:2] == ["api", "call"] and args[-2] == "session.new_block":
     world["panes"].append({"block": "b%%d" %% world["count"], "window": None, "label": made["label"], "pid": 900000 + world["count"], "runs": command[0], "session": here,
                            "dir": made["options"]["cwd"], "title": "new %%d" %% world["count"], "state": "idle", "command": command, "env": made["options"].get("env")})
     out = {"block_id": "b%%d" %% world["count"]}
+elif args[:2] == ["api", "call"] and args[-2] == "session.list_blocks" and world.get("blank"):
+    out = {}
 elif args[:2] == ["api", "call"] and args[-2] == "session.list_blocks":
     out = {"blocks": [dict({"block_id": p["block"], "label": p["label"], "placement": "placed" if p["window"] else "detached"},
                            **({"window_id": p["window"]} if p["window"] else {})) for p in world["panes"] if at(p) == here]}
