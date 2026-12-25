@@ -43,6 +43,15 @@
 </div>
 
 <div class="col releases">
+    <article class="release" id="v1.44">
+      <div class="when"><b>1.44</b>26 December 2026</div>
+      <div>
+        <h2>Tell an agent where its tab belongs</h2>
+        <p>rex-agent puts each tab in the Rex session of its project. Sometimes you want an agent in another one, such as a research task that you started in the folder of a project. Tell the agent "move this to general", or give the name of a project. The agent runs one command, <code>rex-agent move general</code>, and the tab moves with its list. Your view goes with it.</p>
+        <p>The tab stays where you put it. rex-agent does not move it back, and when the agent sleeps and opens again, it opens in that Rex session. You can also run the command yourself, with the name of an agent: <code>rex-agent move general NAME</code>. This is the same for Claude Code and Codex.</p>
+        <p class="fixes"><b>1.44.0:</b> An agent that goes to sleep at the moment that its tab moves to another Rex session no longer leaves an empty pane behind. This is the same for Claude Code and Codex.</p>
+      </div>
+    </article>
     <article class="release" id="v1.43">
       <div class="when"><b>1.43</b>25 December 2026</div>
       <div>

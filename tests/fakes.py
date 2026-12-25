@@ -171,6 +171,10 @@ elif args[0] == "focus":
 elif args[:2] == ["block", "call"]:
     out = info(next(p for p in world["panes"] if p["block"] == after("-b"))).get(args[-1]) or {}
 elif args[:2] == ["block", "close"]:
+    if "-s" in args and any(p["block"] == args[-1] and at(p) != here for p in world["panes"]):
+        # As Rex does: a pane is found only in the Rex session that holds it now.
+        sys.stderr.write('Error: block target "' + args[-1] + '" not found\n')
+        sys.exit(3)
     world["panes"] = [p for p in world["panes"] if p["block"] != args[-1]]
 elif args[0] == "capture":
     print(world["screen"])
@@ -183,6 +187,9 @@ elif args[0] == "capture":
         os.replace(path + ".tmp", path)
     sys.exit()
 elif args[0] in ("send", "send-key"):
+    if "-s" in args and any(p["block"] == after("-b") and at(p) != here for p in world["panes"]):
+        sys.stderr.write('Error: block target "' + after("-b") + '" not found\n')
+        sys.exit(3)
     if args[0] == "send" and args[-1].startswith("-") and "--" not in args:
         # As Rex does: without -- before it, a text that begins with - is an option.
         sys.stderr.write("Error: unknown shorthand flag in " + args[-1] + "\n")

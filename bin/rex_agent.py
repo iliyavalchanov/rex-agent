@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.43.0"
+VERSION = "1.44.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -72,6 +72,7 @@ INPUT_LOCK = os.path.join(STATE_DIR, "orchestrator.lock")
 PLACES = os.path.join(STATE_DIR, "places.json")
 PLACES_LOCK = os.path.join(STATE_DIR, "places.lock")
 SORTED = os.path.join(STATE_DIR, "sorted.json")
+CHOSEN = os.path.join(STATE_DIR, "chosen.json")
 SORT_LOCK = os.path.join(STATE_DIR, "sort.lock")
 GENERAL = "general"
 INPUT_PLACE = "orchestrator"
@@ -645,14 +646,21 @@ def on_screen(careful=False):
     return {w["window_id"] for w in LAST["windows"] if w["active"] and (w["session_id"] == mac or w["session_id"] in held)}
 
 
+def chosen_places():
+    """The place that the user chose for a conversation with `rex-agent move`, by the ID of the conversation. A place
+    that is gone does not count."""
+    found = load(CHOSEN, {})
+    return {one: place for one, place in found.items() if isinstance(place, str) and still_there(place)} if isinstance(found, dict) else {}
+
+
 def agent_tabs(rows):
     """The tabs that hold an agent, each with the place of every agent pane in it. The tab of the orchestrator is not one of them."""
     apart = {w["window_id"] for w in LAST["windows"] if w["input"]}
-    tabs = {}
+    tabs, chosen = {}, chosen_places()
     for r in rows:
         p = r["rex"]
         if p and not r.get("closed") and p["window_id"] not in apart:
-            tabs.setdefault((p["session_id"], p["window_id"]), {})[p["block_id"]] = place_of(r["cwd"])
+            tabs.setdefault((p["session_id"], p["window_id"]), {})[p["block_id"]] = chosen.get(r.get("session_id")) or place_of(r["cwd"])
     return tabs
 
 
@@ -721,6 +729,63 @@ def close_empty():
             if closed:
                 save(PLACES, {place: sid for place, sid in places.items() if place not in closed})
             return len(closed)
+
+
+def place_named(name, rows):
+    """The place that the user names: the general one, a folder, or a project by the name of its repository or of its
+    Rex session. None when no place or more than one has that name."""
+    folder = os.path.abspath(os.path.expanduser(name))
+    if os.sep in name and os.path.isdir(folder):
+        return place_of(folder)
+    places, there = known_places(), rex_sessions()
+    found = [place for place in {GENERAL} | set(places) | {place_of(r["cwd"]) for r in rows if r["cwd"]}
+             if place != INPUT_PLACE and name.lower() in (name_of(place).lower(), (there.get(places.get(place)) or name_of(place)).lower())]
+    return found[0] if len(found) == 1 else None
+
+
+def cmd_move(args):
+    """What the user asks for by hand: the tab of an agent goes to another Rex session, with every pane in it, and
+    stays there. The view of the user goes with a tab that is on screen, because a Rex app does not follow a tab."""
+    rows, _ = collect()
+    if args.agent:
+        row = find(rows, args.agent)
+    else:
+        row = next((r for r in rows if r["me"]), None)
+        if row is None:
+            die("No agent runs in this pane. Name the agent: `rex-agent move %s NAME`." % args.place, 2)
+    p = need_pane(row)
+    if any(w["window_id"] == p["window_id"] and w["input"] for w in LAST["windows"]):
+        die("The orchestrator has a Rex session of its own, and it stays there.", 2)
+    place = place_named(args.place, rows)
+    if place is None:
+        names = sorted({name_of(x) for x in set(known_places()) | {place_of(r["cwd"]) for r in rows if r["cwd"]} if x not in (GENERAL, INPUT_PLACE)})
+        die("No project has the name '%s'. Use `general`, a folder, or one of: %s." % (args.place, ", ".join(names) or "none"), 2)
+    target = session_of(place, my_rex_session())
+    label = rex_sessions().get(target) or name_of(place)
+    with locked(SORT_LOCK):
+        seen = p["window_id"] in on_screen() or bool(row["me"] and remote_app())
+        if target != p["session_id"]:
+            closes()
+            rex("api", "call", "-s", p["session_id"], "session.transfer_window", json.dumps({
+                "session_id": p["session_id"], "window_id": p["window_id"], "to_session_id": target}))
+        # The notes keep the tab where the user put it: the sort leaves a tab alone that was sorted before, and a
+        # conversation that sleeps opens again in the place that the user chose for it.
+        there = agent_tabs(rows).get((p["session_id"], p["window_id"])) or {p["block_id"]: place}
+        save(SORTED, dict(sorted_before(), **{block: place for block in there}))
+        chosen = chosen_places()
+        for r in rows:
+            if r["rex"] and r["rex"]["block_id"] in there and r.get("session_id"):
+                chosen.pop(r["session_id"], None)
+                if place != place_of(r["cwd"]):
+                    chosen[r["session_id"]] = place
+        save(CHOSEN, chosen)
+    if target == p["session_id"]:
+        print("%s (%s) is in the Rex session %s already, and it stays there." % (row["name"], row["topic"], label))
+        return
+    problem = focus_pane(dict(p, session_id=target)) if seen else None
+    close_empty()
+    print("Moved the tab of %s (%s) to the Rex session %s. It stays there.%s"
+          % (row["name"], row["topic"], label, " But %s" % problem if problem else ""))
 
 
 def cmd_sort(args):
@@ -2568,7 +2633,8 @@ def closes():
 
 def end_agent(row, force=False, wait=20):
     """Exit an agent and close its pane. Returns the reason when it did not exit."""
-    p = row["rex"]
+    # The tab can move to another Rex session while the agent exits. Rex finds a pane by its own ID in every Rex session.
+    p = dict(row["rex"], session_id=row["rex"]["block_id"])
     if not force:
         rex("send", "-s", p["session_id"], "-b", p["block_id"], "/exit")
         time.sleep(0.3)
@@ -5263,15 +5329,26 @@ def launch(item, rows):
         command += ["--", prompt]
     place = ["--cwd", item["dir"], "--interactive", "--focus=false", "--json", "--"] + command
     beside = next((r["rex"] for r in rows if r["rex"] and item.get("beside") in (r["name"], r["rex"]["block_id"])), None)
+
+    def opened(out):
+        try:
+            return next(b for b in json.loads(out)["block_ids"] if not beside or b != beside["block_id"])
+        except (ValueError, KeyError, TypeError, StopIteration):
+            raise RexError("Rex did not say which pane it opened.")
+
+    # The tab opens in the Rex session of the project, and not in the one of the caller. A conversation that the user
+    # moved to another place opens there again.
+    chosen = None if beside or item.get("fork") else chosen_places().get(item.get("resume"))
     if beside:
-        out = rex("split", "-s", beside["session_id"], "-b", beside["block_id"], "--split=right", *place)
+        block = opened(rex("split", "-s", beside["session_id"], "-b", beside["block_id"], "--split=right", *place))
+    elif chosen:
+        target = session_of(chosen, item.get("session"))
+        # The sort waits until the new tab is noted. Without the note it takes the tab to the Rex session of its folder.
+        with locked(SORT_LOCK):
+            block = opened(rex("window", "new", "-s", target, *place))
+            save(SORTED, dict(sorted_before(), **{block: chosen}))
     else:
-        # The tab opens in the Rex session of the project, and not in the one of the caller.
-        out = rex("window", "new", "-s", session_for(item["dir"], item.get("session")), *place)
-    try:
-        block = next(b for b in json.loads(out)["block_ids"] if not beside or b != beside["block_id"])
-    except (ValueError, KeyError, TypeError, StopIteration):
-        raise RexError("Rex did not say which pane it opened.")
+        block = opened(rex("window", "new", "-s", session_for(item["dir"], item.get("session")), *place))
     name = item.get("name")
     if agent == "codex" and not name and once(item):
         # Codex keeps no name of its own. An agent that wakes gets the name back that it had when it went to sleep.
@@ -7243,6 +7320,10 @@ def main():
     sub.add_parser("share").set_defaults(func=cmd_share)
     sub.add_parser("report").set_defaults(func=cmd_report)
     sub.add_parser("sort").set_defaults(func=cmd_sort)
+    move = sub.add_parser("move", help="move the tab of an agent to another Rex session, where it stays")
+    move.add_argument("place", help="general, the name of a project, or a folder")
+    move.add_argument("agent", nargs="?", help="the agent; when omitted, the one in this pane")
+    move.set_defaults(func=cmd_move)
     sub.add_parser("doctor", help="check the installation").set_defaults(func=cmd_doctor)
     args = ap.parse_args()
     try:

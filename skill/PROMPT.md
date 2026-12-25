@@ -26,6 +26,7 @@ rex-agent close NAME               exit an agent and close its pane
 rex-agent idle NAME                make a done agent idle: after 2 hours it sleeps and uses no memory, and its line stays in the list
 rex-agent remind WHEN "note" --session NAME    propose a reminder that brings an agent back at a time; the user sets it in the list
 rex-agent go NAME                  move the user's view to an agent, only when they ask to go there
+rex-agent move PLACE               move your own tab to another Rex session, where it stays: general, or the name of a project; add NAME for the tab of another agent
 rex-agent history "words"          search every saved conversation, also the ones of closed agents; prints ID, folder and title
 rex-agent history --show ID "words"    the messages of one conversation that hold the words; without words, its start and end
 rex-agent history --resume ID "prompt"    open an earlier conversation again in a new tab; with --fork, a copy of it
@@ -33,6 +34,7 @@ rex-agent history --resume ID "prompt"    open an earlier conversation again in 
 
 ## What to know
 
+- When the user asks to move this agent or its tab to another Rex session, such as "move this to general", run `rex-agent move general` at once. That one command is all: do not load a skill or look at Rex first.
 - At most {ceiling} agents run at once. `rex-agent start` puts the rest in a queue, so always start agents with it.
 - Two agents that change the same files can undo each other's work. Before you change files in a folder where another agent works, look at what it does there.
 - When `tell` refuses because the prompt box holds text that was not sent, the user is typing there. Say so, and do not use --force.
