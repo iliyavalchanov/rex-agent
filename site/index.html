@@ -44,18 +44,18 @@
 
 <div class="wide">
   <div class="stage">
-    <video id="demo" autoplay muted loop playsinline poster="/assets/poster.jpg" aria-label="The view zooms into the sessions list. A click on a line switches Rex to the tab of that session.">
+    <video id="demo" autoplay muted loop playsinline poster="/assets/poster.jpg" aria-label="The view zooms into the agents list. A click on a line switches Rex to the tab of that agent.">
       <source src="/assets/demo.mp4" type="video/mp4">
     </video>
   </div>
-  <p class="caption">The recording uses a demo workspace with made-up sessions.</p>
+  <p class="caption">The recording uses a demo workspace with made-up agents.</p>
 </div>
 
 <div class="col">
   <section>
     <h2>Why I built this</h2>
     <p>I think Claude and GPT do much better work in the terminal than anywhere else. I also think Rex is the best terminal there is. So that is where I run my agents.</p>
-    <p>I keep about 10 sessions open. Some write code. Others write a pitch deck or read a contract. With that many tabs I lost the overview. Which agent waits for my answer? Which one is done?</p>
+    <p>I keep about 10 agents open. Some write code. Others write a pitch deck or read a contract. With that many tabs I lost the overview. Which agent waits for my answer? Which one is done?</p>
     <p>rex-agent started as a list that answers those two questions. Now it also runs the agents. I write what I want, and it starts them, gives them their instructions and closes them when they finish. I no longer open Rex without it.</p>
   </section>
 
@@ -67,30 +67,30 @@
           <h3>A list that moves with you</h3>
           <p>A compact pane sits above your top-right pane, in every tab. It has one line per agent, grouped by state, and it updates when an agent changes state. When Claude Code and Codex both run, each line says which one it is. Open a new tab or a new Rex session and the list comes along. After a restart of Rex or the Mac, it is back in every tab.</p>
         </div>
-        <div class="thumb"><img src="/assets/list.png" alt="The sessions list: eight agents, Claude Code and Codex, grouped under Needs you, Done, Working and Idle. One done session has the ship mark." loading="lazy"></div>
+        <div class="thumb"><img src="/assets/list.png" alt="The agents list: eight agents, Claude Code and Codex, grouped under Needs you, Done, Working and Idle. One done agent has the ship mark." loading="lazy"></div>
       </div>
       <div class="row">
         <h3>Tell one orchestrator, and it runs the others</h3>
-        <p>Press <code>o</code> in the list, or Cmd+Shift+J in any pane, and Rex takes you to the orchestrator, in a tab of its own. Write "start three agents in the shop repo", or "let Codex review what Claude just wrote". It is one Claude Code or Codex session that knows what each of your agents does, so it can start, instruct, answer and close them for you. Press the key again to go back. It keeps working, and the list shows when it has an answer. At most 25 agents run at once, and the rest wait in a queue.</p>
+        <p>Press <code>o</code> in the list, or Cmd+Shift+J in any pane, and Rex takes you to the orchestrator, in a tab of its own. Write "start three agents in the shop repo", or "let Codex review what Claude just wrote". It is one Claude Code or Codex agent that knows what each of your agents does, so it can start, instruct, answer and close them for you. Press the key again to go back. It keeps working, and the list shows when it has an answer. At most 25 agents run at once, and the rest wait in a queue.</p>
         <div class="thumb clip"><video autoplay muted loop playsinline preload="metadata" poster="/assets/orchestrate.jpg" aria-label="The user asks the orchestrator for three agents. They come up in the list and work. Later the orchestrator reports on them, and ships the two that are done."><source src="/assets/orchestrate.mp4" type="video/mp4"></video></div>
       </div>
       <div class="row">
         <h3>A new agent with one key</h3>
-        <p>Press <code>n</code> in the list, or Cmd+Shift+A in any pane. A clean session opens in a new tab at once, already started and ready for work on anything. It knows which agents are open and in which folders, so it looks before it changes files where another one works. Tab switches between Claude Code and Codex.</p>
+        <p>Press <code>n</code> in the list, or Cmd+Shift+A in any pane. A new agent opens in a tab of its own at once, already started and ready for work on anything. It knows which agents are open and in which folders, so it looks before it changes files where another one works. Tab switches between Claude Code and Codex.</p>
       </div>
       <div class="row">
-        <h3>Every old session, one key away</h3>
-        <p>Claude Code deletes a session after about 30 days. rex-agent keeps a copy of each Claude Code and Codex session on your Mac, with an index. Press <code>l</code> in the list and type a few words. It searches the titles, the folders and the conversations. Enter continues the session, and Tab opens a copy of it. You can also ask the orchestrator "what did we decide about the pricing page?".</p>
-        <div class="thumb clip"><video autoplay muted loop playsinline preload="metadata" poster="/assets/sessions.jpg" aria-label="The user presses l in the list and types pricing. Five old sessions match. Enter opens one of them in a new tab, with its whole conversation."><source src="/assets/sessions.mp4" type="video/mp4"></video></div>
+        <h3>Every old conversation, one key away</h3>
+        <p>Claude Code deletes a conversation after about 30 days. rex-agent keeps a copy of each Claude Code and Codex conversation on your Mac, with an index. Press <code>l</code> in the list and type a few words. It searches the titles, the folders and the texts. Enter continues the conversation, and Tab opens a copy of it. You can also ask the orchestrator "what did we decide about the pricing page?".</p>
+        <div class="thumb clip"><video autoplay muted loop playsinline preload="metadata" poster="/assets/sessions.jpg" aria-label="The user presses l in the list and types pricing. Five old conversations match. Enter opens one of them in a new tab, with its whole conversation."><source src="/assets/sessions.mp4" type="video/mp4"></video></div>
       </div>
       <div class="row">
         <h3>Reminders, like in your inbox</h3>
-        <p>Press <code>m</code> on a session and pick a time. At that time it comes back to the top of the list with your note, and a closed session opens again with Enter. An agent can propose a reminder, and you set it, change it or dismiss it with one key.</p>
-        <div class="thumb clip"><img src="/assets/reminders.png" alt="The list with a REMINDERS group at the top: a session came back with its note. Two idle sessions show a clock and the time they come back. At the bottom, an agent proposes a reminder, with y to set it, e to change the time and n to dismiss it." loading="lazy"></div>
+        <p>Press <code>m</code> on an agent and pick a time. At that time it comes back to the top of the list with your note, and a closed conversation opens again with Enter. An agent can propose a reminder, and you set it, change it or dismiss it with one key.</p>
+        <div class="thumb clip"><img src="/assets/reminders.png" alt="The list with a REMINDERS group at the top: an agent came back with its note. Two idle agents show a clock and the time they come back. At the bottom, an agent proposes a reminder, with y to set it, e to change the time and n to dismiss it." loading="lazy"></div>
       </div>
       <div class="row">
         <h3>Each mark tells you something</h3>
-        <p>You see in one line what a session needs, without a visit to its tab. The bottom of the list shows how much of your weekly limits is used and when they reset. A limit turns yellow at 75% and red at 90%.</p>
+        <p>You see in one line what an agent needs, without a visit to its tab. The bottom of the list shows how much of your weekly limits is used and when they reset. A limit turns yellow at 75% and red at 90%.</p>
         <div class="thumb clip"><img src="/assets/marks.png" alt="A list of eight agents with every mark: needs you, a commit to ship, a merged pull request, done, an active goal, the most expensive model and a background task. The weekly limits stand at 78% in yellow and 92% in red." loading="lazy"></div>
         <ul class="legend">
           <li><span class="mark remind">◷</span>a reminder that you set came due, or one waits</li>
@@ -101,16 +101,16 @@
           <li><span class="mark work">●</span>working</li>
           <li><span class="mark idle">○</span>idle</li>
           <li><span class="mark goal">◎</span>works on a goal that you set with <code>/goal</code></li>
-          <li><span class="mark needs">◉</span>a background task of the session still runs</li>
+          <li><span class="mark needs">◉</span>a background task of the agent still runs</li>
           <li><span class="mark idle">$</span>runs on the most expensive kind of model</li>
         </ul>
       </div>
       <div class="row">
         <h3>Your agents on your phone</h3>
-        <p>Open Rex on your iPhone and the same list is there. Tap a line to go to the session. Tap Orchestrate, ask "what waits for me?", and answer from there. The tap needs Remote Control, in the settings of the Rex app.</p>
+        <p>Open Rex on your iPhone and the same list is there. Tap a line to go to the agent. Tap Orchestrate, ask "what waits for me?", and answer from there. The tap needs Remote Control, in the settings of the Rex app.</p>
         <div class="thumb clip"><div class="phones">
           <div class="phone"><img src="/assets/phone-list.png" alt="The list at the size of a phone: eight agents and the two buttons." loading="lazy"></div>
-          <div class="phone"><img src="/assets/phone-orchestrator.png" alt="The orchestrator at the size of a phone. It says which session waits, and passes on the answer." loading="lazy"></div>
+          <div class="phone"><img src="/assets/phone-orchestrator.png" alt="The orchestrator at the size of a phone. It says which agent waits, and passes on the answer." loading="lazy"></div>
         </div></div>
         <p class="small">Recorded in Rex on a Mac, in a pane as narrow as a phone.</p>
       </div>
@@ -120,23 +120,23 @@
       </div>
       <div class="row">
         <h3>One click and you are there</h3>
-        <p>Click a line. Rex switches to that session's tab and puts the cursor in its pane. The arrow keys with Enter do the same, and so do the keys 1 to 9. Cmd+R takes you from any pane to the list of its tab, and back again.</p>
+        <p>Click a line. Rex switches to that agent's tab and puts the cursor in its pane. The arrow keys with Enter do the same, and so do the keys 1 to 9. Cmd+R takes you from any pane to the list of its tab, and back again.</p>
       </div>
       <div class="row">
         <h3>A sound when one wants you</h3>
-        <p>The list plays one short sound when a session is done or needs you. Turn it off, or run a command of your own in its place.</p>
+        <p>The list plays one short sound when an agent is done or needs you. Turn it off, or run a command of your own in its place.</p>
       </div>
       <div class="row">
-        <h3>See the project of each session</h3>
-        <p>Every session that is not idle starts with the name of its project, and sessions of one project stand together. Press <code>g</code> in the list to add the names to the idle sessions too, and press it again to hide all names.</p>
+        <h3>See the project of each agent</h3>
+        <p>Every agent that is not idle starts with the name of its project, and agents of one project stand together. Press <code>g</code> in the list to add the names to the idle agents too, and press it again to hide all names.</p>
       </div>
       <div class="row">
         <h3>Cmd+J from anywhere</h3>
-        <p>Keep your hands on the keyboard. Press Cmd+J in any pane, type a few letters of a session's topic and press Enter.</p>
+        <p>Keep your hands on the keyboard. Press Cmd+J in any pane, type a few letters of an agent's topic and press Enter.</p>
       </div>
       <div class="row">
         <h3>Ask "what waits for me?"</h3>
-        <p>Any Claude Code or Codex session can report on all the others. It can also pass your instruction to another session, or close one. Those two actions go through the normal permission prompt of the agent.</p>
+        <p>Any Claude Code or Codex agent can report on all the others. It can also pass your instruction to another agent, or close one. Those two actions go through the normal permission prompt of the agent.</p>
       </div>
       <div class="row">
         <h3>A command for your scripts</h3>
@@ -168,19 +168,19 @@
     <button class="copylink" data-copy="ask">Copy prompt</button>
 
     <h3 class="sub-h">What the installer changes</h3>
-    <p>Everything runs on your Mac. Once an hour, the list asks GitHub for the number of the newest version. The tool sends nothing else to a server itself. For the plan limits, it runs Claude Code with your own login. A session that you open from the list is a normal session: it sends Anthropic, or OpenAI for Codex, your message, the state of your other sessions, and what it reads in your session history.</p>
+    <p>Everything runs on your Mac. Once an hour, the list asks GitHub for the number of the newest version. The tool sends nothing else to a server itself. For the plan limits, it runs Claude Code with your own login. An agent that you open from the list is a normal Claude Code or Codex agent: it sends Anthropic, or OpenAI for Codex, your message, the state of your other agents, and what it reads in your conversation history.</p>
     <dl class="files">
       <div><dt>~/.local/share/rex-agent</dt><dd>The files.</dd></div>
       <div><dt>~/.local/bin/rex-agent</dt><dd>The command.</dd></div>
       <div><dt>~/.local/bin/sessions</dt><dd>A second name for the command.</dd></div>
-      <div><dt>~/.local/bin/rex</dt><dd>A small wrapper. Plain <code>rex</code> opens a Claude Code or Codex session that knows all your sessions, and <code>rex ui</code> opens the list. Every other command goes to Rex.</dd></div>
+      <div><dt>~/.local/bin/rex</dt><dd>A small wrapper. Plain <code>rex</code> opens a Claude Code or Codex agent that knows all your agents and conversations, and <code>rex ui</code> opens the list. Every other command goes to Rex.</dd></div>
       <div><dt>~/.zshrc</dt><dd>One line at the end, only when you have Codex. It makes <code>codex</code> print the list first on a phone.</dd></div>
       <div><dt>~/.config/rex/init.lua</dt><dd>One line at the end, which loads the picker and the jump.</dd></div>
       <div><dt>~/.claude/skills/rex-agent</dt><dd>The skill for Claude Code.</dd></div>
-      <div><dt>~/.claude/settings.json</dt><dd>One Claude Code hook after Bash commands. It notes each commit that a session makes, for the ship mark.</dd></div>
+      <div><dt>~/.claude/settings.json</dt><dd>One Claude Code hook after Bash commands. It notes each commit that an agent makes, for the ship mark.</dd></div>
       <div><dt>~/.agents/skills/rex-agent</dt><dd>The skill for Codex.</dd></div>
       <div><dt>~/.codex/hooks.json</dt><dd>One Codex hook after shell commands, for the ship mark. Codex asks you once to trust it.</dd></div>
-      <div><dt>~/rex-sessions</dt><dd>A copy of your Claude Code and Codex sessions, for the history. It stays when you remove rex-agent. <code>rex-agent history --off</code> stops the copying.</dd></div>
+      <div><dt>~/rex-agents</dt><dd>A copy of your Claude Code and Codex conversations, for the history. It stays when you remove rex-agent. <code>rex-agent history --off</code> stops the copying.</dd></div>
     </dl>
 
     <h3 class="sub-h">Update it</h3>
@@ -196,20 +196,20 @@
       <tr><td>rex-agent</td><td>Open the list in the pane you are in. rex ui does the same.</td></tr>
       <tr><td>rex-agent | cat</td><td>Print every agent as a table: state, age, tab, pane and topic.</td></tr>
       <tr><td>rex-agent limits</td><td>Print how much of your Claude and ChatGPT plan limits is used. Add --off to hide them.</td></tr>
-      <tr><td>rex-agent sound</td><td>Play the sound for a session that is done or needs you. Add --off to turn it off.</td></tr>
-      <tr><td>rex</td><td>Open a Claude Code or Codex session in this pane that knows every session, open and saved.</td></tr>
-      <tr><td>rex-agent ask "text"</td><td>Open a new session that knows your other sessions, and go to it.</td></tr>
+      <tr><td>rex-agent sound</td><td>Play the sound for an agent that is done or needs you. Add --off to turn it off.</td></tr>
+      <tr><td>rex</td><td>Open a Claude Code or Codex agent in this pane that knows every open agent and every saved conversation.</td></tr>
+      <tr><td>rex-agent ask "text"</td><td>Open a new agent that knows your other agents, and go to it.</td></tr>
       <tr><td>rex-agent start "text"</td><td>Start an agent in a new tab. Add --agent codex for Codex. At most 25 run at once, the rest wait.</td></tr>
-      <tr><td>rex-agent history "words"</td><td>Search every saved session. Add --show ID to read one, or --resume ID to open it again. Add --fork for a copy. Press <code>l</code> in the list for the same on screen.</td></tr>
-      <tr><td>rex-agent remind 2d "note"</td><td>Set a reminder on the session in this pane. Add --session NAME for another one, or --list to see them all.</td></tr>
-      <tr><td>rex-agent queue</td><td>Print the sessions that wait for a place.</td></tr>
+      <tr><td>rex-agent history "words"</td><td>Search every saved conversation. Add --show ID to read one, or --resume ID to open it again. Add --fork for a copy. Press <code>l</code> in the list for the same on screen.</td></tr>
+      <tr><td>rex-agent remind 2d "note"</td><td>Set a reminder on the agent in this pane. Add --session NAME for another one, or --list to see them all.</td></tr>
+      <tr><td>rex-agent queue</td><td>Print the agents that wait for a place.</td></tr>
       <tr><td>rex-agent dock</td><td>Add the list to every tab that has none.</td></tr>
       <tr><td>rex-agent undock</td><td>Close the list in every tab.</td></tr>
-      <tr><td>rex-agent go NAME</td><td>Switch Rex to a session.</td></tr>
-      <tr><td>rex-agent show NAME</td><td>Print the end of a session's screen.</td></tr>
-      <tr><td>rex-agent tell NAME "text"</td><td>Type text into a session's prompt and press Enter. It refuses when that session waits for an answer.</td></tr>
-      <tr><td>rex-agent close NAME</td><td>Exit a session, close its pane and print the command that resumes it.</td></tr>
-      <tr><td>rex-agent idle NAME</td><td>Make a done session idle. Press <code>i</code> in the list for the same.</td></tr>
+      <tr><td>rex-agent go NAME</td><td>Switch Rex to an agent.</td></tr>
+      <tr><td>rex-agent show NAME</td><td>Print the end of an agent's screen.</td></tr>
+      <tr><td>rex-agent tell NAME "text"</td><td>Type text into an agent's prompt and press Enter. It refuses when that agent waits for an answer.</td></tr>
+      <tr><td>rex-agent close NAME</td><td>Exit an agent, close its pane and print the command that resumes its conversation.</td></tr>
+      <tr><td>rex-agent idle NAME</td><td>Make a done agent idle. Press <code>i</code> in the list for the same.</td></tr>
       <tr><td>rex-agent update</td><td>Install the newest version. Add --off to stop the hourly check.</td></tr>
       <tr><td>rex-agent doctor</td><td>Check the installation and say what to fix.</td></tr>
     </table>
@@ -223,7 +223,7 @@
     </div>
     <div class="qa">
       <h3>Does everything work with Codex too?</h3>
-      <p>Yes. One thing looks different. In a new Claude Code session the list shows above the prompt. Codex cannot draw it, so the list pane stands above a new Codex session until your first message. In both, a button moves the list to the side.</p>
+      <p>Yes. One thing looks different. A new Claude Code agent shows the list above its prompt. Codex cannot draw it, so the list pane stands above a new Codex agent until your first message. In both, a button moves the list to the side.</p>
     </div>
     <div class="qa">
       <h3>Does it work in other terminals?</h3>

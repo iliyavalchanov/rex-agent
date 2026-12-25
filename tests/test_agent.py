@@ -692,7 +692,7 @@ class Places(World):
         subprocess.run(["git", "-C", alpha, "worktree", "add", "-q", tree, "-b", "fix"], check=True, capture_output=True, env=self.env)
         inside = os.path.join(beta, "src")
         os.makedirs(inside)
-        history = os.path.join(self.home, "rex-sessions")
+        history = os.path.join(self.home, "rex-agents")
         os.makedirs(history)
         for agent in ("claude", "codex"):
             for name in ("places.json",):
@@ -776,7 +776,7 @@ class Tab(World):
 
     def test_dock_puts_the_list_in_one_tab_only(self):
         self.world(2)
-        self.assertIn("Added the sessions list to this tab.", self.run_agent("dock", "--tab", "b1"))
+        self.assertIn("Added the agents list to this tab.", self.run_agent("dock", "--tab", "b1"))
         self.assertEqual([p["split"] for p in self.lists("w1")], [["horizontal", "after", False]])
         self.assertEqual(self.lists("w2"), [])
         self.assertIn("already has", self.run_agent("dock", "--tab", "b1"))
@@ -823,12 +823,12 @@ class Tab(World):
         world = self.get()
         world["panes"][-1]["child"] = 7
         self.put(world)
-        self.assertIn("Added the sessions list to this tab.", self.run_agent("dock", "--tab", "b1", "--ending"))
+        self.assertIn("Added the agents list to this tab.", self.run_agent("dock", "--tab", "b1", "--ending"))
 
     def test_undock_closes_the_list_of_one_tab(self):
         self.world(2)
         self.run_agent("dock")
-        self.assertIn("Closed 1 sessions list.", self.run_agent("undock", "--tab", "b1"))
+        self.assertIn("Closed 1 agents list.", self.run_agent("undock", "--tab", "b1"))
         self.assertEqual(self.lists("w1"), [])
         self.assertEqual(len(self.lists("w2")), 1)
 
@@ -836,7 +836,7 @@ class Tab(World):
         self.world(1)
         self.run_agent("start", "--beside", "topic 1.", "go")
         self.run_agent("dock")
-        self.assertIn("Kept the sessions list", self.run_agent("undock", "--tab", "b1"))
+        self.assertIn("Kept the agents list", self.run_agent("undock", "--tab", "b1"))
         self.assertEqual(len(self.lists("w1")), 1)
 
     def test_undock_keeps_the_only_list(self):
@@ -845,7 +845,7 @@ class Tab(World):
         world["panes"] = [p for p in world["panes"] if p["block"] != "b0"]
         self.put(world)
         self.run_agent("dock", "--tab", "b1")
-        self.assertIn("Kept the sessions list, because it is the only one", self.run_agent("undock", "--tab", "b1"))
+        self.assertIn("Kept the agents list, because it is the only one", self.run_agent("undock", "--tab", "b1"))
         self.assertEqual(len(self.lists("w1")), 1)
 
     def test_a_pane_that_is_gone(self):
@@ -1424,7 +1424,7 @@ mv "$HOME/next" %s
         self.assertNotIn("╭", self.seen)
 
     def test_new_agent_opens_a_tab_in_rex_sessions(self):
-        folder, history = os.path.join(self.home, "project"), os.path.join(self.home, "rex-sessions")
+        folder, history = os.path.join(self.home, "project"), os.path.join(self.home, "rex-agents")
         os.makedirs(folder)
         self.world(2)
         world = self.get()
@@ -1481,7 +1481,7 @@ mv "$HOME/next" %s
         self.world(1)
         self.assertEqual(self.run_agent("start", "--here", "b1", REX_BLOCK=""), "")
         pane = self.claudes()[-1]
-        self.assertEqual((len(self.claudes()), pane["dir"], pane["command"][0]), (2, os.path.join(self.home, "rex-sessions"), "claude"))
+        self.assertEqual((len(self.claudes()), pane["dir"], pane["command"][0]), (2, os.path.join(self.home, "rex-agents"), "claude"))
         with open(self.cache("go.json")) as f:
             self.assertEqual(json.load(f)["block_id"], pane["block"])
         world = self.get()
@@ -1500,7 +1500,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 1.")
         self.until(lambda: self.spares("claude"), master=master)
         spare = self.spares()[0]
-        self.assertEqual((spare["command"][:2], spare["dir"]), (["claude", "--append-system-prompt-file"], os.path.join(self.home, "rex-sessions")))
+        self.assertEqual((spare["command"][:2], spare["dir"]), (["claude", "--append-system-prompt-file"], os.path.join(self.home, "rex-agents")))
         self.assertIn("New agent button", self.brief(spare))
         self.ready(master)
         os.write(master, b"n")
@@ -1674,7 +1674,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "fix the café /s")
         # It starts in a tab of its own, in a Rex session of its own. The list stays on screen, and the text waits for the agent.
         self.until(lambda: len(self.claudes()) == 3, master=master)
-        pane, history = self.claudes()[-1], os.path.join(self.home, "rex-sessions")
+        pane, history = self.claudes()[-1], os.path.join(self.home, "rex-agents")
         self.assertEqual(self.get()["sessions"], [{"id": "s1", "label": "s1"}, {"id": "s2", "label": "orchestrator"}])
         self.assertEqual((pane["command"][0], pane["dir"], pane["env"], pane["session"], pane["label"]),
                          (agent, history, {"REX_AGENT_ORCHESTRATOR": "1"}, "s2", "Orchestrator"))
@@ -1767,7 +1767,7 @@ mv "$HOME/next" %s
         master = self.open(rows=60)
         self.wait_for(master, "topic 25.")
         os.write(master, b"n")
-        self.wait_for(master, "25 sessions run. Close one first.")
+        self.wait_for(master, "25 agents run. Close one first.")
         self.assertEqual(len(self.claudes()), 25)
         # The orchestrator is no session of the list, so it still opens.
         os.write(master, b"o")
@@ -1886,6 +1886,25 @@ mv "$HOME/next" %s
             self.run_agent("ask", "--focus", "b0")
             self.assertEqual(len([p for p in self.get()["panes"] if p["label"] == "Orchestrator"]), 1)
 
+    def test_the_link_at_the_old_folder_goes_when_its_agents_are_closed(self):
+        old, new = (os.path.join(self.home, name) for name in ("rex-sessions", "rex-agents"))
+        os.makedirs(new)
+        os.symlink(new, old)
+        with open(self.cache("moved.json"), "w") as f:
+            json.dump({"pids": [900001]}, f)
+        self.world(2)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        done = time.time() + 2
+        self.until(lambda: time.time() > done, master=master)
+        self.assertTrue(os.path.islink(old))
+        world = self.get()
+        world["panes"] = [p for p in world["panes"] if p["block"] != "b1"]
+        self.put(world)
+        os.write(master, b"r")
+        self.until(lambda: not os.path.lexists(old) and not os.path.exists(self.cache("moved.json")), master=master)
+        self.assertTrue(os.path.isdir(new))
+
     def test_typed_text_pastes_and_enter_go_to_the_agent_apart(self):
         agent = importlib.util.module_from_spec(importlib.util.spec_from_loader("ra", importlib.machinery.SourceFileLoader("ra", CODE)))
         agent.__loader__.exec_module(agent)
@@ -1900,7 +1919,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 2.")
         self.wait_for(master, "s shortcuts")
         self.assertNotIn("q quit", self.seen)
-        for press, back in ((b"s", b"s"), (b"s", b"\x1b"), (b"\x1b[<0;30;24M", b"\x1b[<0;30;24M")):
+        for press, back in ((b"s", b"s"), (b"s", b"\x1b"), (b"\x1b[<0;36;24M", b"\x1b[<0;36;24M")):
             self.seen = ""
             os.write(master, press)
             self.wait_for(master, "make the selected agent idle")
@@ -1943,7 +1962,7 @@ mv "$HOME/next" %s
         self.world(1)
         master = self.open(**size)
         self.wait_for(master, "topic 1.")
-        self.wait_for(master, "l sessions · s shortcuts")
+        self.wait_for(master, "l conversations · s shortcuts")
         os.write(master, b"l")
         self.wait_for(master, "3 closed")
         self.settle(master)
@@ -1966,7 +1985,7 @@ mv "$HOME/next" %s
         self.assertNotIn("topic 1.", shown)
         # Letters that are keys elsewhere go to the search: n, o, q, s, i, l.
         os.write(master, b"nosqil")
-        self.wait_for(master, "No closed session holds these words.")
+        self.wait_for(master, "No closed conversation holds these words.")
         os.write(master, b"\x15timez")
         self.wait_for(master, "IN THE CONVERSATION")
         self.assertNotIn("Pricing", self.settle(master))
@@ -1980,7 +1999,7 @@ mv "$HOME/next" %s
     def wait_for_list(self, master):
         os.write(master, b"r")
         self.wait_for(master, "topic 1.")
-        self.wait_for(master, "l sessions · s shortcuts")
+        self.wait_for(master, "l conversations · s shortcuts")
 
     def opened(self, master):
         self.until(lambda: len(self.claudes()) == 2 and os.path.exists(self.cache("go.json")), master=master)
@@ -2041,9 +2060,9 @@ mv "$HOME/next" %s
     def test_the_sessions_screen_of_a_new_user(self):
         self.world(0)
         master = self.open()
-        self.wait_for(master, "l sessions")
+        self.wait_for(master, "l conversations")
         os.write(master, b"l")
-        self.wait_for(master, "No closed sessions yet.")
+        self.wait_for(master, "No closed conversations yet.")
         os.write(master, b"\r\t")
         self.settle(master, 0.5)
         self.assertEqual(self.claudes(), [])
@@ -2061,7 +2080,7 @@ mv "$HOME/next" %s
         os.write(master, b"l")
         self.wait_for(master, "Calendar repair")
         os.write(master, b"\r")
-        self.wait_for(master, "25 sessions run. Close one first.")
+        self.wait_for(master, "25 agents run. Close one first.")
         self.assertEqual(len(self.claudes()), 25)
 
     def test_a_jump_leaves_the_shortcuts_line(self):

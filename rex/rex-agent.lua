@@ -10,7 +10,7 @@ end
 
 rex.action{
   name     = "rex_agent_pick",
-  title    = "Rex Agent: Go to Session…",
+  title    = "Rex Agent: Go to Agent…",
   category = "Rex Agent",
   keywords = "claude codex sessions list control center agents jump",
   args     = { dry = "boolean?" },
@@ -58,7 +58,7 @@ rex.action{
 
 rex.action{
   name     = "rex_agent_go",
-  title    = "Rex Agent: Go to Chosen Session",
+  title    = "Rex Agent: Go to Chosen Agent",
   category = "Rex Agent",
   run      = function()
     local f = io.open(go_file, "r")
@@ -74,7 +74,7 @@ rex.action{
   name     = "rex_agent_list",
   title    = "Rex Agent: Open List",
   category = "Rex Agent",
-  keywords = "claude codex sessions control center links list dock",
+  keywords = "claude codex sessions agents control center links list dock",
   run      = function()
     local r, err = rex.exec({ agent, "dock" }, { timeout = 30 })
     if r == nil or not r.ok then
@@ -172,8 +172,8 @@ if focus_key == nil and "cmd+r" ~= key and "cmd+r" ~= input_key and "cmd+r" ~= n
 if focus_key then rex.bind(focus_key, "rex_agent_focus") end
 
 -- After a restart, Rex starts a program again only when its rule lists every option that the program had. The rule for
--- Claude Code does not list this one. The file holds the rules of the session, such as those of the orchestrator, and
--- the user can give a file of their own to a session. So the session comes back with it, as with --append-system-prompt.
+-- Claude Code does not list this one. The file holds the rules of the agent, such as those of the orchestrator, and
+-- the user can give a file of their own to an agent. So the agent comes back with it, as with --append-system-prompt.
 -- Rex does not start Codex again yet, because Codex does not tell Rex how.
 if rawget(_G, "REX_AGENT_RESUME") ~= false then
   rex.set("resume.trust.claude.flags.--append-system-prompt-file", { "keep", values = 1 })

@@ -209,8 +209,8 @@ HISTORY=""
 EARLIER=""
 if [ "${REX_AGENT_HISTORY:-1}" = "0" ]; then "$TARGET" history --off >/dev/null; fi
 if { [ -d "$CLAUDE_HOME/projects" ] || [ -d "$CODEX_HOME/sessions" ]; } && [ ! -e "$CACHE/history-off" ]; then
-  say "Copying your saved sessions to ~/rex-sessions..."
-  EARLIER="$("$TARGET" history --sync)" || say "Some sessions were not copied. Run 'rex-agent doctor' to check."
+  say "Copying your saved conversations to ~/rex-agents..."
+  EARLIER="$("$TARGET" history --sync)" || say "Some conversations were not copied. Run 'rex-agent doctor' to check."
 fi
 if [ ! -e "$CACHE/history-off" ]; then HISTORY=1; fi
 
@@ -219,7 +219,7 @@ say "rex-agent is installed."
 if [ -n "$MOVED" ]; then say "It replaces rex-claude-sessions on this Mac. Your settings moved with it."; fi
 say "  command   $TARGET"
 if [ -n "$SECOND" ]; then say "  also      $SECOND, a second name for the same command"; fi
-if [ -n "$UI" ]; then say "  rex       $UI: plain rex opens a session that knows all your sessions,"
+if [ -n "$UI" ]; then say "  rex       $UI: plain rex opens an agent that knows all your agents and conversations,"
   say "            rex ui opens the list, and every other command goes to Rex"; fi
 say "  files     $DEST"
 say "  Rex       one line added to $CONFIG"
@@ -227,7 +227,7 @@ if [ -n "$PHONE" ]; then say "  zsh       one line in $ZSHRC, so that codex show
 if [ -n "$SKILL" ]; then say "  skill     $SKILL"; fi
 if [ -n "$CODEX" ]; then say "  skill     $CODEX, for Codex"; fi
 if [ -n "$HISTORY" ]; then
-  say "  history   $HOME/rex-sessions keeps a private copy of every Claude Code and Codex session, on this Mac only"
+  say "  history   $HOME/rex-agents keeps a private copy of every Claude Code and Codex conversation, on this Mac only"
   say "            rex-agent history --off stops it"
   if [ -n "$EARLIER" ]; then say "            $EARLIER"; fi
 fi
@@ -242,7 +242,7 @@ if [ "${REX_AGENT_DOCK:-1}" = "0" ]; then
   :
 elif [ -n "${REX_BLOCK:-}" ]; then
   "$TARGET" dock || say "The list did not open. Run 'rex-agent doctor' to see why."
-  say "Click a line in the list to go to that session. Press Cmd+J for the picker."
+  say "Click a line in the list to go to that agent. Press Cmd+J for the picker."
 else
   say "Open a pane in Rex and run: rex-agent dock"
 fi
