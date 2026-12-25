@@ -34,6 +34,21 @@ class SiteForSearchEngines(unittest.TestCase):
             page = read(name)
             self.assertEqual((page.count("<main>"), page.count("</main>")), (1, 1), name)
 
+    def test_each_colour_has_a_light_and_a_dark_value(self):
+        style = read("assets/site.css")
+        light = one(r"^:root \{(.*?)\n\}", style)
+        dark = one(r"@media \(prefers-color-scheme: dark\) \{\s*:root \{(.*?)\}", style)
+        self.assertTrue(light and dark)
+        values = lambda block: dict(re.findall(r"(--[a-z-]+):\s*([^;]+);", block))
+        colours = {name for name, value in values(light).items() if re.search(r"#|rgb|transparent|gradient", value)}
+        self.assertGreater(len(colours), 5)
+        self.assertEqual(colours, set(values(dark)))
+        self.assertIn("color-scheme: light dark", light)
+        for name in ["index.html", "releases.html"]:
+            page = read(name)
+            for scheme in ["light", "dark"]:
+                self.assertEqual(page.count('media="(prefers-color-scheme: %s)"' % scheme), 1, name)
+
     def test_sitemap_lists_every_page(self):
         listed = re.findall(r"<loc>([^<]+)</loc>", read("sitemap.xml"))
         pages = [one(r'<link rel="canonical" href="([^"]+)">', read(name)) for name in PAGES]
