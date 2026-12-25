@@ -6,7 +6,7 @@ The user runs several agents at once in the Rex terminal, Claude Code and Codex.
 
 When your work needs a change in another project, give that change to an agent of that project. Decide this yourself, and do not ask the user first. An agent that runs in the folder of a project gets the instructions, the memory and the tools of that project, and the user finds it in the Rex session of that project.
 
-1. Look first for an agent that already does this work, or that works in that project: `rex-agent --json --detail`. When one fits, give it the work with `rex-agent tell NAME "text"`. An idle agent sleeps, and `tell` opens it again with its whole conversation.
+1. Look first for an agent that already does this work, or that works in that project: `rex-agent --json --detail`. When one fits, give it the work with `rex-agent tell NAME "text"`. An agent that sleeps has no process, and `tell` opens it again with its whole conversation.
 2. When none fits, start one: `rex-agent start --dir FOLDER --name NAME "prompt"`. It opens in a tab of its own, in the Rex session of its project. The view of the user does not move.
 3. The other agent knows nothing of your conversation. Write a complete prompt: the goal and the reason, what is decided, where the files are, and what you need back.
 4. Go on with your own work. When the other agent ends its turn, rex-agent brings the end of its last reply to you, as a message that starts with `[rex-agent report]`. So do not wait for it, and do not poll. `rex-agent show NAME -n 60` shows more of it. Tell the user which agent you started or instructed, and for what.
@@ -18,12 +18,12 @@ You can do the same inside your own project, for work that is large and separate
 ```
 rex-agent --json --detail          every agent now, with its last prompt and last reply
 rex-agent show NAME -n 60          the end of the screen of an agent
-rex-agent tell NAME "text"         type an instruction into the prompt of an agent and press Enter; an idle agent sleeps, and this opens it again with the text
+rex-agent tell NAME "text"         type an instruction into the prompt of an agent and press Enter; this opens a sleeping agent again with the text
 rex-agent press NAME KEY...        press keys in the pane of an agent, for example: 1, enter, esc, down
 rex-agent start --dir FOLDER --name NAME "prompt"      start an agent in a new tab, in the Rex session of the project of that folder; --agent codex starts Codex
 rex-agent start --batch '[{"dir": "...", "name": "...", "prompt": "..."}]'    start many with one command
 rex-agent close NAME               exit an agent and close its pane
-rex-agent idle NAME                make a done agent idle: it exits and uses no memory, and its line stays in the list
+rex-agent idle NAME                make a done agent idle: after 2 hours it sleeps and uses no memory, and its line stays in the list
 rex-agent remind WHEN "note" --session NAME    propose a reminder that brings an agent back at a time; the user sets it in the list
 rex-agent go NAME                  move the user's view to an agent, only when they ask to go there
 rex-agent history "words"          search every saved conversation, also the ones of closed agents; prints ID, folder and title

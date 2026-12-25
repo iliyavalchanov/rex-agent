@@ -38,6 +38,14 @@
 </div>
 
 <div class="col releases">
+    <article class="release" id="v1.42">
+      <div class="when"><b>1.42</b>25 December 2026</div>
+      <div>
+        <h2>An idle agent waits 2 hours before it sleeps</h2>
+        <p>An agent that becomes idle keeps its process and its tab for 2 hours. Then it sleeps, and its line stays in the list. An agent can become idle by mistake, for example when you press Esc in it. In those 2 hours it is still there, with everything on its screen.</p>
+        <p>The <code>i</code> key and <code>rex-agent idle</code> make a done agent idle. Use them again on an idle agent, and it sleeps now. An agent that was done for one day becomes idle by itself, as before, and sleeps 2 hours later. This is the same for Claude Code and Codex.</p>
+      </div>
+    </article>
     <article class="release" id="v1.41">
       <div class="when"><b>1.41</b>25 December 2026</div>
       <div>
@@ -70,7 +78,7 @@
         <h2>Idle means asleep</h2>
         <p>An idle agent now uses no memory. Its process ends and its tab closes, and its line stays in the list where it was. Enter or a click on the line opens the conversation again in a new tab, in the Rex session of its project. <code>rex-agent tell</code> opens it with your message. Before, an idle agent kept its process and its tab, so twenty idle agents used the memory of twenty that work.</p>
         <p>Press <code>i</code> in the list to make the selected agent idle. An agent that was done or idle for one day goes to sleep by itself. An agent stays open when a background task of it still runs, when it has an active goal, when its prompt holds text that you did not send, or when it is the agent on your screen. The limit of 25 counts only the open agents, so idle agents take no place. Press <code>x</code> on an idle line to remove it; the conversation stays under <code>l</code>. This works the same for Claude Code and Codex.</p>
-        <p>After the update, every agent that was idle for more than a day goes to sleep, one after the other. Their tabs close and their lines stay.</p>
+        <p>After the update, every agent that was idle for a long time goes to sleep, one after the other. Their tabs close and their lines stay.</p>
       </div>
     </article>
     <article class="release" id="v1.37">
