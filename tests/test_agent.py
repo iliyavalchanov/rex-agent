@@ -3007,6 +3007,7 @@ class Asleep(World):
     def test_codex_sleeps_and_wakes_too(self):
         shop = self.codex()
         self.assertIn("sleeps now: no process runs", self.run_agent("idle", "fix the cart"))
+        self.assertEqual(self.get()["sent"][:2], [["send", "b1", "/exit"], ["send-key", "b1", "enter"]])
         self.assertEqual((self.claudes(), self.asleep()), ([], [List.CODEX_ID]))
         row = self.rows()[0]
         self.assertEqual((row["topic"], row["agent"], row["state"], row["asleep"], row["rex"]), ("Fix the cart", "codex", "idle", True, None))
@@ -3023,6 +3024,37 @@ class Asleep(World):
         self.claude(state="idle")
         self.assertIn("stays open, because its prompt box holds text", self.run_agent("idle", "calendar"))
         self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+        # A screen with no prompt box, such as a question of the agent, is a reason too.
+        self.put(dict(self.get(), screen="Do you want to proceed?"))
+        self.assertIn("stays open, because its screen shows no prompt box", self.run_agent("idle", "calendar"))
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+
+    def test_an_agent_with_a_goal_or_a_background_task_stays_open(self):
+        self.world(1)
+        self.claude(state="idle")
+        with open(os.path.join(self.home, ".claude", "projects", "-p", "aaaa1111.jsonl"), "a") as f:
+            f.write(json.dumps({"type": "attachment", "attachment": {"type": "goal_status", "met": False, "condition": "all tests pass"}}) + "\n")
+        self.assertIn("stays open, because it has an active goal", self.run_agent("idle", "calendar"))
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+        # Codex shows its background tasks above its prompt.
+        self.codex()
+        self.put(dict(self.get(), screen="\u2022 ok\n  1 background terminal running \u00b7 /ps to view \u00b7 /stop to close\n› "))
+        self.assertIn("stays open, because a background task of it still runs", self.run_agent("idle", "fix the cart"))
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+
+    def test_an_agent_stays_open_while_the_history_is_off(self):
+        self.codex()
+        self.run_agent("history", "--off")
+        self.assertIn("stays open, because the history is off", self.run_agent("idle", "fix the cart"))
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+        # Codex does not say which conversation this is, so rex-agent could not open it again.
+        self.run_agent("history", "--on")
+        db = sqlite3.connect(os.path.join(self.home, ".codex", "state_5.sqlite"))
+        db.execute("DELETE FROM threads")
+        db.commit()
+        db.close()
+        self.assertIn("stays open, because its conversation has no ID yet", self.run_agent("idle", "fix the cart"))
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
 
     def test_an_agent_that_the_history_does_not_hold_stays_open(self):
         self.world(1)
@@ -3033,6 +3065,210 @@ class Asleep(World):
             f.write('{"type":"user","isSidechain":true,"message":{"role":"user","content":"hello"}}\n')
         self.assertIn("stays open, because the history does not hold its conversation yet", self.run_agent("idle", "calendar"))
         self.assertEqual((len(self.claudes()), self.asleep()), (1, []))
+
+    def note(self, agent="claude", sid="aaaa1111", topic="Calendar repair", **more):
+        """An agent that sleeps already: its conversation is in the history, and its note is in the list."""
+        self.saved(sid, topic, 0, folder=more.get("cwd"), agent=agent)
+        os.makedirs(self.cache(""), exist_ok=True)
+        with open(self.cache("asleep.json"), "w") as f:
+            json.dump([dict({"id": sid, "agent": agent, "name": "cal", "topic": topic, "cwd": self.home, "at": 1}, **more)], f)
+
+    def ago(self, hours):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
+
+    EXIT = [["send", "b1", "/exit"], ["send-key", "b1", "enter"]]
+
+    def test_an_agent_makes_itself_idle_when_its_turn_ends(self):
+        self.world(1)
+        pid = self.claude(state="working", tty=True)
+        self.assertIn("goes idle when this turn ends, and keeps its tab for 2 hours", self.run_agent("idle", REX_BLOCK="b1", CLAUDECODE="1"))
+        # The turn ends after the command listens to Rex, and before Rex sends an event. The command reads the state again.
+        self.until(lambda: os.path.exists(os.path.join(self.home, "events.heard")))
+        world = self.get()
+        world["panes"][1]["state"] = "done"
+        self.put(world)
+        self.until(lambda: b"state=idle:app=claude-code" in self.reported(pid))
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+
+    def test_codex_goes_idle_when_rex_reports_the_end_of_its_turn(self):
+        self.codex(state="working")
+        pid = self.process(tty=True)
+        world = self.get()
+        world["panes"][1]["pid"] = pid
+        world.update(events_when="turn.over", events=[{"type": "program_status_changed", "payload": {"block_id": "b1", "payload": {"record": {"state": "done"}}}}])
+        self.put(world)
+        waits = self.spawn("idle", "b1", "--after-turn")
+        self.until(lambda: os.path.exists(os.path.join(self.home, "events.heard")))
+        time.sleep(2)
+        self.assertEqual((waits.poll(), self.reported(pid)), (None, b""))
+        world = self.get()
+        world["panes"][1]["state"] = "done"
+        self.put(world)
+        with open(os.path.join(self.home, "turn.over"), "w"):
+            pass
+        self.until(lambda: b"state=idle:app=codex" in self.reported(pid))
+        self.assertEqual(waits.wait(timeout=20), 0)
+        waits.communicate()
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+
+    def test_a_done_agent_with_a_due_reminder_can_go_idle(self):
+        self.world(1)
+        pid = self.claude(state="done", tty=True)
+        Reminders.due(self, "cal", session_id="aaaa1111")
+        self.assertEqual(self.rows()[0]["state"], "reminder")
+        self.assertIn("It sleeps in 2 hours", self.run_agent("idle", "calendar"))
+        self.assertIn(b"state=idle:app=claude-code", self.reported(pid))
+        # An idle agent with a due reminder sleeps like any other, and its reminder stays at the top of the list.
+        self.codex()
+        world = self.get()
+        world["panes"][1]["at"] = self.ago(3)
+        self.put(world)
+        Reminders.due(self, "cart", session_id=List.CODEX_ID, agent="codex")
+        self.run_agent("idle", "--every")
+        row = self.rows()[0]
+        self.assertEqual((self.claudes(), self.asleep(), row["state"], row["asleep"]), ([], [List.CODEX_ID], "reminder", True))
+
+    def test_an_agent_that_got_a_message_in_the_meantime_gets_no_exit(self):
+        self.world(1)
+        self.claude(state="idle")
+        self.put(dict(self.get(), after_capture={"b1": {"state": "working"}}))
+        self.assertIn("is not at rest any more, so it stays open.", self.run_agent("idle", "calendar", code=3))
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+        # The same for Codex, when the list lets the idle agents sleep. A new report of the same state counts too.
+        self.codex()
+        world = self.get()
+        world["panes"][1]["at"] = self.ago(3)
+        world["after_capture"] = {"b1": {"at": self.ago(0)}}
+        self.put(world)
+        self.run_agent("idle", "--every")
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+
+    def test_an_agent_that_exits_late_keeps_its_line(self):
+        self.world(1)
+        pid = self.claude(state="idle", exits=False)
+        code = "import sys, rex_agent; rex_agent.IDLE_EXIT = 1; sys.argv[1:] = ['idle', 'calendar']; rex_agent.main()"
+        done = subprocess.run([sys.executable, "-c", code], env=dict(self.env, PYTHONPATH=os.path.dirname(CODE)), cwd=self.home,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+        self.assertIn("did not exit within 1 seconds. The pane is still open.", done.stderr)
+        # It got /exit and still runs. Its note stays, and the list shows it as an open agent.
+        self.assertEqual((self.get()["sent"], self.asleep()), (self.EXIT, ["aaaa1111"]))
+        self.assertEqual([(r["topic"], r.get("asleep")) for r in self.rows()], [("Calendar repair", None)])
+        # Then it exits, and its pane goes with it. Its line is in the list.
+        os.kill(pid, signal.SIGKILL)
+        world = self.get()
+        world["panes"] = world["panes"][:1]
+        self.put(world)
+        self.until(lambda: [(r["topic"], r.get("asleep")) for r in self.rows()] == [("Calendar repair", True)])
+
+    def test_an_agent_with_a_lost_transcript_sleeps_and_does_not_close(self):
+        self.world(1)
+        self.claude(state="idle")
+        self.run_agent("history", "--sync")
+        os.remove(os.path.join(self.home, ".claude", "projects", "-p", "aaaa1111.jsonl"))
+        self.assertIn("sleeps now", self.run_agent("idle", "calendar"))
+        self.assertEqual((self.claudes(), self.asleep()), ([], ["aaaa1111"]))
+
+    def test_a_sleeping_agent_keeps_its_ship_mark(self):
+        self.world(1)
+        self.claude()
+        shop = Places.repository(self, "shop")
+        subprocess.run(["git", "-C", shop, "remote", "add", "origin", "/no/such"], check=True, env=self.env)
+        subprocess.run([sys.executable, AGENT, "hook"], env=self.env, text=True, check=True, input=json.dumps(
+            {"hook_event_name": "PostToolUse", "session_id": "aaaa1111", "cwd": shop, "tool_name": "Bash", "tool_input": {"command": "git commit -m x"}}))
+        self.assertEqual(self.rows()[0]["ship"]["folder"], shop)
+        self.assertIn("sleeps now", self.run_agent("idle", "calendar"))
+        row = self.rows()[0]
+        self.assertEqual((row["asleep"], row["ship"]["folder"]), (True, shop))
+
+    def test_idle_every_lets_codex_sleep_too(self):
+        self.codex()
+        world = self.get()
+        world["panes"][1]["at"] = self.ago(1)
+        self.put(world)
+        self.run_agent("idle", "--every")
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+        world = self.get()
+        world["panes"][1]["at"] = self.ago(3)
+        self.put(world)
+        self.run_agent("idle", "--every")
+        self.assertEqual((self.claudes(), self.asleep(), self.get()["sent"][:2]), ([], [List.CODEX_ID], self.EXIT))
+
+    def test_i_lets_an_idle_codex_agent_sleep(self):
+        self.codex()
+        master = self.open()
+        self.wait_for(master, "Fix the cart")
+        self.wait_for(master, "1 open")
+        os.write(master, b"\x1b[B")
+        time.sleep(0.3)
+        os.write(master, b"i")
+        self.until(lambda: self.claudes() == [], master=master)
+        self.assertEqual((self.get()["sent"][:2], self.asleep()), (self.EXIT, [List.CODEX_ID]))
+        self.seen = ""
+        self.wait_for(master, "0 open")
+        self.assertIn("Fix the cart", self.settle(master))
+
+    def test_no_agent_in_an_active_tab_sleeps_by_itself_when_the_mac_app_gives_no_answer(self):
+        self.world(1, sees=["s1"], active="w1")
+        self.claude(state="idle", at=self.ago(3))
+        self.run_agent("idle", "--every")
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+        # The user asked for this one, so it sleeps.
+        self.assertIn("sleeps now", self.run_agent("idle", "calendar"))
+        self.assertEqual((self.claudes(), self.asleep()), ([], ["aaaa1111"]))
+
+    def test_tell_at_the_ceiling_waits_once(self):
+        self.note(agent="codex", sid=List.CODEX_ID, topic="Fix the cart", name="cart")
+        self.world(25)
+        self.assertIn("It waits in the queue", self.run_agent("tell", "fix the cart", "round", "once"))
+        self.assertEqual((len(self.claudes()), self.asleep()), (25, [List.CODEX_ID]))
+        out = self.run_agent("tell", "fix the cart", "and", "twice", code=4)
+        self.assertIn("Did not open it: this conversation waits in the queue already. Your text was not sent.", out)
+        # A place is free. The agent opens once, with the first text, and it has its name again.
+        world = self.get()
+        world["panes"] = world["panes"][:-1]
+        self.put(world)
+        self.run_agent("start", "--dir", self.home, "more")
+        woken = [p for p in self.claudes() if p.get("command", [])[:3] == ["codex", "resume", List.CODEX_ID]]
+        self.assertEqual(([p["command"][-1] for p in woken], self.asleep(), len(self.claudes())), (["round once"], [], 25))
+        self.assertIn("cart", [r["name"] for r in self.rows()])
+
+    def test_two_commands_wake_an_agent_into_one_tab(self):
+        self.note()
+        self.world(0)
+        self.assertIn("Opened Calendar repair again in a new tab.", self.run_agent("go", "calendar"))
+        # A second command read the list before the first one opened the agent, so it still sees the sleeping line.
+        self.note()
+        self.assertIn("Opened Calendar repair again in a new tab.", self.run_agent("go", "calendar"))
+        self.assertEqual(([bare(p["command"]) for p in self.claudes()], self.asleep()), ([["claude", "--resume", "aaaa1111"]], []))
+        # A text for it is not sent then, and the command says so.
+        self.note()
+        out = self.run_agent("tell", "calendar", "go", "on", code=4)
+        self.assertIn("Did not open it: this conversation is open already. Your text was not sent. Try again in a moment.", out)
+        self.assertEqual(len(self.claudes()), 1)
+
+    def test_tell_wakes_an_agent_whose_folder_is_gone(self):
+        work = os.path.join(self.home, "work")
+        os.makedirs(work)
+        self.note(cwd=os.path.join(work, "old"))
+        self.world(0)
+        out = self.run_agent("tell", "calendar", "go", "on")
+        self.assertIn("Opened in a new tab", out)
+        self.assertIn("Its folder is gone, so it opened in ~/work.", out)
+        pane = self.claudes()[-1]
+        self.assertEqual((bare(pane["command"]), pane["dir"], self.asleep()), (["claude", "--resume", "aaaa1111", "--", "go on"], work, []))
+
+    def test_a_sleeping_codex_row_keeps_its_id_and_its_place(self):
+        self.note(agent="codex", sid=List.CODEX_ID, topic="Fix the cart")
+        self.world(0)
+        table = self.run_agent()
+        self.assertRegex(table, r"asleep\s+codex")
+        self.assertNotIn("outside Rex", table)
+        out = self.run_agent("show", "fix the cart", code=2)
+        self.assertIn("sleeps: it is idle", out)
+        self.assertNotIn("outside Rex", out)
+        # Codex has no answer about this conversation. The row keeps its ID.
+        self.assertEqual(json.loads(self.run_agent("--json", "--detail"))["sessions"][0]["session_id"], List.CODEX_ID)
 
     def test_an_agent_with_no_message_closes(self):
         self.world(1)

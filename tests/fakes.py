@@ -52,6 +52,10 @@ if args[0] == "events":
     lock.close()
     import time
     if "-s" in args:
+        # A test can wait until a program listens, and can hold the events back until a file is there.
+        open(os.path.join(home, "events.heard"), "a").close()
+        while world.get("events_when") and not os.path.exists(os.path.join(home, world["events_when"])):
+            time.sleep(0.05)
         for event in world.get("events", []):
             print(json.dumps({"type": "session_event", "payload": {"session_id": "s1", "event": event}}), flush=True)
     # With "live", a listener hears of each tab that opens in its Rex session from now on, as Rex reports it: once, when it opens.
@@ -162,6 +166,13 @@ elif args[:2] == ["block", "close"]:
     world["panes"] = [p for p in world["panes"] if p["block"] != args[-1]]
 elif args[0] == "capture":
     print(world["screen"])
+    # A test can let a pane change while a command works: the change comes when the command reads the screen.
+    for p in world["panes"]:
+        p.update((world.get("after_capture") or {}).get(p["block"]) or {})
+    if world.pop("after_capture", None):
+        with open(path + ".tmp", "w") as f:
+            json.dump(world, f)
+        os.replace(path + ".tmp", path)
     sys.exit()
 elif args[0] in ("send", "send-key"):
     if args[0] == "send" and args[-1].startswith("-") and "--" not in args:

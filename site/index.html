@@ -213,10 +213,10 @@
       <tr><td>rex-agent queue</td><td>Print the agents that wait for a place.</td></tr>
       <tr><td>rex-agent dock</td><td>Add the list to every tab that has none.</td></tr>
       <tr><td>rex-agent undock</td><td>Close the list in every tab.</td></tr>
-      <tr><td>rex-agent go NAME</td><td>Switch Rex to an agent.</td></tr>
+      <tr><td>rex-agent go NAME</td><td>Switch Rex to an agent. An agent that sleeps opens again in a new tab.</td></tr>
       <tr><td>rex-agent show NAME</td><td>Print the end of an agent's screen.</td></tr>
-      <tr><td>rex-agent tell NAME "text"</td><td>Type text into an agent's prompt and press Enter. It refuses when that agent waits for an answer.</td></tr>
-      <tr><td>rex-agent close NAME</td><td>Exit an agent, close its pane and print the command that resumes its conversation.</td></tr>
+      <tr><td>rex-agent tell NAME "text"</td><td>Type text into an agent's prompt and press Enter. It refuses when that agent waits for an answer. An agent that sleeps opens again with the text as its next message.</td></tr>
+      <tr><td>rex-agent close NAME</td><td>Exit an agent, close its pane and print the command that resumes its conversation. For an agent that sleeps: remove its line from the list.</td></tr>
       <tr><td>rex-agent idle NAME</td><td>Make a done agent idle. After 2 hours it sleeps: it exits and its tab closes, and its line stays in the list. An idle agent sleeps now. Press <code>i</code> in the list for the same.</td></tr>
       <tr><td>rex-agent update</td><td>Install the newest version. Add --off to stop the hourly check.</td></tr>
       <tr><td>rex-agent doctor</td><td>Check the installation and say what to fix.</td></tr>
