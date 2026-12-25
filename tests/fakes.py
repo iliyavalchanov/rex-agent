@@ -2,6 +2,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -268,11 +269,19 @@ def in_terminal(command, **more):
     return proc.wait(timeout=60), out.decode("utf-8", "replace").replace("\r\n", "\n")
 
 
+def remove(folder):
+    """A command that the process behind the lists started can still write here for a moment. So the folder goes at a later try."""
+    for _ in range(30):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not os.path.exists(folder):
+            return
+        time.sleep(0.1)
+
+
 class World(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = os.path.realpath(tmp.name)
+        self.home = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(remove, self.home)
         for name, text in (("rex", REX), ("claude", CLAUDE), ("codex", CODEX), ("curl", CURL), ("afplay", AFPLAY)):
             path = os.path.join(self.home, "tools", name)
             os.makedirs(os.path.dirname(path), exist_ok=True)

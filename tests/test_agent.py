@@ -2608,6 +2608,15 @@ class Reports(World):
         self.run_agent("report")
         self.assertEqual((self.typed("b1"), self.typed("b2"), len(self.waits())), ("", "", 1))
 
+    def test_codex_outside_rex_gets_no_promise(self):
+        self.world(1)
+        self.threads(("t8", self.home, "Plan the shop"))
+        self.leads()
+        # The process of Codex started in a pane of Rex once, so REX_BLOCK names that pane also for its app.
+        out = self.run_agent("start", "--dir", self.home, "go", CODEX_THREAD_ID="t8", REX_BLOCK="b1")
+        self.assertNotIn("to you", out)
+        self.assertEqual((self.waits(), len(self.claudes())), ([], 2))
+
     def test_the_result_of_a_started_agent_goes_back(self):
         self.world(1)
         self.leads()
@@ -2703,6 +2712,83 @@ class Reports(World):
         self.assertEqual(command[:3], ["claude", "--resume", "aaaa1111"])
         self.assertIn("The cart is fixed.", command[-1])
         self.assertEqual((self.waits(), Asleep.asleep(self)), ([], []))
+
+    def test_the_result_wakes_a_codex_agent_that_sleeps(self):
+        Asleep.codex(self)
+        self.run_agent("start", "--dir", self.home, "go", CODEX_THREAD_ID=List.CODEX_ID)
+        self.assertEqual(self.waits()[0]["to"]["session_id"], List.CODEX_ID)
+        self.assertIn("sleeps now", self.run_agent("idle", "fix the cart"))
+        self.earlier()
+        self.done("b2")
+        self.run_agent("report")
+        command = self.claudes()[-1]["command"]
+        self.assertEqual(command[:3], ["codex", "resume", List.CODEX_ID])
+        self.assertIn("The cart is fixed.", command[-1])
+        self.assertEqual((self.waits(), Asleep.asleep(self)), ([], []))
+
+    def test_the_result_waits_while_the_agent_asks_the_user(self):
+        for agent in ("claude", "codex"):
+            self.world(1, screen="\u276f " if agent == "claude" else "\u203a ")
+            me = {"CLAUDECODE": "1", "REX_BLOCK": "b1"}
+            if agent == "codex":
+                world = self.get()
+                world["panes"][1].update(runs="codex", title="Plan the shop | %s" % os.path.basename(self.home), state="done")
+                self.put(world)
+                self.threads(("t0", self.home, "Plan the shop"))
+                me = {"CODEX_THREAD_ID": "t0"}
+            self.run_agent("start", "--dir", self.home, "go", **me)
+            self.earlier()
+            self.done("b2")
+            # The agent that waits shows a question to the user. A text would answer that question.
+            world = self.get()
+            before = world["panes"][1]["title"]
+            world["panes"][1].update(state="blocked", title="[ . ] Action Required | " + before if agent == "codex" else before)
+            self.put(world)
+            self.run_agent("report")
+            self.assertEqual((self.get()["sent"], len(self.waits())), ([], 1), agent)
+            world = self.get()
+            world["panes"][1].update(state="done", title=before)
+            self.put(world)
+            self.run_agent("report")
+            self.assertIn("The cart is fixed.", self.typed("b1"), agent)
+            self.assertEqual(self.waits(), [], agent)
+            os.remove(self.cache("started.json"))
+
+    def test_a_codex_agent_gives_the_reply_of_its_own_transcript(self):
+        self.world(2, screen="\u203a ")
+        world = self.get()
+        for pane, title in zip(world["panes"][1:], ("Plan the shop", "Fix the cart")):
+            pane.update(runs="codex", title="%s | %s" % (title, os.path.basename(self.home)), state="done")
+        self.put(world)
+        self.threads(("t0", self.home, "Plan the shop"), ("t9", self.home, "Fix the cart"))
+        path = os.path.join(self.home, ".codex", "rollout-t9.jsonl")
+        db = sqlite3.connect(os.path.join(self.home, ".codex", "state_5.sqlite"))
+        db.execute("UPDATE threads SET rollout_path = ? WHERE id = 't9'", (path,))
+        db.commit()
+        db.close()
+
+        def said(*lines):
+            with open(path, "a") as f:
+                for ago, role, text in lines:
+                    f.write(json.dumps({"type": "response_item", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - ago)),
+                                        "payload": {"type": "message", "role": role,
+                                                    "content": [{"type": "input_text" if role == "user" else "output_text", "text": text}]}}) + "\n")
+
+        self.leads()
+        self.run_agent("tell", "fix the cart", "round", "once", CODEX_THREAD_ID="t0", REX_BLOCK="b2")
+        self.earlier()
+        world = self.get()
+        world["panes"][2]["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 50))
+        world["sent"] = []
+        self.put(world)
+        # The transcript of Codex holds only an older turn: the work is not in it yet.
+        said((500, "user", "an older question"), (400, "assistant", "OLD: the report about last week."))
+        self.run_agent("report")
+        self.assertEqual((self.get()["sent"], len(self.waits())), ([], 1))
+        said((90, "user", "round once"), (60, "assistant", "CODEX: the cart is round."))
+        self.run_agent("report")
+        self.assertTrue("CODEX: the cart is round." in self.typed("b1") and "OLD" not in self.typed("b1"))
+        self.assertEqual(self.waits(), [])
 
     def test_two_results_open_a_sleeping_agent_once(self):
         self.world(1)

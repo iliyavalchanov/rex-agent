@@ -2319,6 +2319,9 @@ def sender(rows, what="started"):
         runs = [r.get("app") for i in LAST["inputs"][:1] for r in (i.get("status") or {}).get("records") or [] if not r.get("id")]
         if one and runs[:1] != ["claude-code"] and folder and os.path.realpath(folder) == os.path.realpath(HISTORY) and not unnamed(rows):
             block = one["block"]
+        elif not unnamed(rows):
+            # Codex outside Rex, such as its app: no pane can take a result, so none is promised.
+            return None
     if not (block or session_id):
         return None
     return {"block": block, "session_id": session_id, "name": me["name"] if me else INPUT_LABEL,
