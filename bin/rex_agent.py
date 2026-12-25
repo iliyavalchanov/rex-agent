@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.42.0"
+VERSION = "1.42.1"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2326,11 +2326,11 @@ def turn_over(x, row, now, settle):
     """True when the agent that owes this result got the work and ended its turn. An agent that got the work while it was
     busy ends the old turn first and starts the new one at once. So a turn counts only after some seconds of rest, and
     only after a message that is newer than the work, when the transcript gives the time of its messages."""
-    since = row.get("state_since") or 0
-    if row["state"] not in AT_REST or now - since < settle:
+    since, state = row.get("state_since") or 0, own_state(row)
+    if state not in AT_REST or now - since < settle:
         return False
     asked = asked_at(row)
-    return asked >= x["at"] if asked else row["state"] == "done" and since > x["at"]
+    return asked >= x["at"] if asked else state == "done" and since > x["at"]
 
 
 def ready_reports(rows, now=None, settle=REPORT_SETTLE):
@@ -2397,24 +2397,26 @@ def deliver(x, rows):
         # The orchestrator is in no row of the list.
         one = next((i for i in LAST.get("inputs") or [] if i.get("block_id") == to.get("block")), None)
         if one is None:
-            return True
+            # An agent that opened again a moment ago has a pane, but its row has no conversation yet. Else nobody waits.
+            return not any(to.get("session_id") and s.get("resume") == to["session_id"] and time.time() - s["at"] < STARTING for s in load(STARTED, []))
         target = {"name": INPUT_LABEL, "agent": to.get("agent") or "claude", "state": (input_of([one]) or {}).get("state"),
                   "rex": {"session_id": one["session_id"], "block_id": one["block_id"]}}
     if target.get("asleep"):
         # The agent that waits sleeps. It opens again with the result as its next message.
         found = saved_by_id(target["session_id"])
-        place = renamed(found["cwd"]) if found else ""
-        if found is None or not os.path.isdir(place):
+        if found is None:
             return True
+        place = place_for(found["cwd"])
         if found.get("agent") == "codex":
             bring_back_codex(found)
         else:
             bring_back(found, place)
-        begun, line, _, _ = fill([{"dir": place, "agent": found.get("agent") or "claude", "resume": found["id"], "fork": False, "prompt": text,
-                                    "topic": found["title"], "session": None}])
-        if begun or line:
-            wake_up(found["id"])
-        return bool(begun or line)
+        item = {"dir": place, "agent": found.get("agent") or "claude", "resume": found["id"], "fork": False, "prompt": text,
+                "topic": found["title"], "session": None, "new": "report %s" % x["id"]}
+        begun, line, _, _ = fill([item])
+        # The result is the first message of the agent when it opened, or when it waits for a place. A conversation that
+        # opens already, for another result, gets this one at a later run.
+        return any(i.get("new") == item["new"] for i in begun + line)
     if not target.get("rex"):
         # The agent that waits is closed, or it runs outside Rex. No pane can take the result.
         return True
@@ -2469,6 +2471,8 @@ def cmd_tell(args):
         resume_history(found, text, place, back=back)
         if place != renamed(found["cwd"]):
             print("Its folder is gone, so it opened in %s." % tilde(place))
+        if back:
+            print(comes_back())
         return
     p = need_pane(row)
     guard(row, args.force, "type into")

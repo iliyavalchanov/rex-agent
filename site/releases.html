@@ -44,6 +44,7 @@
         <h2>An idle agent waits 2 hours before it sleeps</h2>
         <p>An agent that becomes idle keeps its process and its tab for 2 hours. Then it sleeps, and its line stays in the list. An agent can become idle by mistake, for example when you press Esc in it. In those 2 hours it is still there, with everything on its screen.</p>
         <p>The <code>i</code> key and <code>rex-agent idle</code> make a done agent idle. Use them again on an idle agent, and it sleeps now. An agent that was done for one day becomes idle by itself, as before, and sleeps 2 hours later. This is the same for Claude Code and Codex.</p>
+        <p class="fixes"><b>1.42.1:</b> <code>rex-agent tell</code> sends a text with a line that begins with <code>-</code>. Before, Rex refused such a text and nothing arrived. A tab or another control character in a text no longer presses a key in the agent. This is the same for Claude Code and Codex.</p>
       </div>
     </article>
     <article class="release" id="v1.41">

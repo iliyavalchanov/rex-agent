@@ -2105,7 +2105,7 @@ mv "$HOME/next" %s
         # Enter comes in the same moment as the words.
         os.write(master, b"cart\r")
         pane = self.opened(master)
-        self.assertEqual((pane["command"], pane["dir"]), (["codex", "resume", self.CODEX_ID], os.path.join(self.home, "shop")))
+        self.assertEqual((bare(pane["command"]), pane["dir"]), (["codex", "resume", self.CODEX_ID], os.path.join(self.home, "shop")))
         self.seen = ""
         self.wait_for_list(master)
 
@@ -2114,13 +2114,13 @@ mv "$HOME/next" %s
         os.write(master, b"\x1b[B")
         self.settle(master, 0.5)
         os.write(master, b"\t")
-        self.assertEqual(self.opened(master)["command"], ["codex", "fork", self.CODEX_ID])
+        self.assertEqual(bare(self.opened(master)["command"]), ["codex", "fork", self.CODEX_ID])
 
     def test_tab_opens_a_copy_of_claude_code_and_a_gone_folder_is_no_problem(self):
         master = self.past()
         os.write(master, b"pricing\t")
         pane = self.opened(master)
-        self.assertEqual((pane["command"], pane["dir"]), (["claude", "--resume", "bbbb2222", "--fork-session"], self.home))
+        self.assertEqual((bare(pane["command"]), pane["dir"]), (["claude", "--resume", "bbbb2222", "--fork-session"], self.home))
         self.wait_for(master, "Its folder is gone, so it opened in ~.")
 
     def test_two_taps_on_a_phone_continue_a_session(self):
@@ -2135,7 +2135,7 @@ mv "$HOME/next" %s
         self.settle(master, 0.6)
         self.assertEqual(len(self.claudes()), 1)
         os.write(master, tap)
-        self.assertEqual(self.opened(master)["command"], ["codex", "resume", self.CODEX_ID])
+        self.assertEqual(bare(self.opened(master)["command"]), ["codex", "resume", self.CODEX_ID])
 
     def test_the_buttons_and_the_last_line_take_a_tap(self):
         master = self.past()
@@ -2147,7 +2147,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "3 closed")
         self.settle(master)
         os.write(master, b"\x1b[<0;25;21M")
-        self.assertEqual(self.opened(master)["command"], ["claude", "--resume", "aaaa1111", "--fork-session"])
+        self.assertEqual(bare(self.opened(master)["command"]), ["claude", "--resume", "aaaa1111", "--fork-session"])
 
     def test_the_sessions_screen_of_a_new_user(self):
         self.world(0)
@@ -2408,6 +2408,8 @@ class Prompt(World):
         for folder in (".claude", ".codex"):
             os.makedirs(os.path.join(self.home, folder), exist_ok=True)
         self.run_agent("hook", "--install")
+        # The first tab of this conversation opened more than 90 seconds ago and is closed.
+        os.remove(self.cache("started.json"))
         self.run_agent("go", "calendar")
         self.assertEqual(self.claudes()[-1]["command"], ["claude", "--resume", "aaaa1111"])
 
@@ -2578,6 +2580,28 @@ class Reports(World):
         self.assertEqual(command[:3], ["claude", "--resume", "aaaa1111"])
         self.assertIn("The cart is fixed.", command[-1])
         self.assertEqual((self.waits(), Asleep.asleep(self)), ([], []))
+
+    def test_two_results_open_a_sleeping_agent_once(self):
+        self.world(1)
+        Asleep.claude(self)
+        for prompt in ("one", "two"):
+            self.run_agent("start", "--dir", self.home, prompt, CLAUDECODE="1", REX_BLOCK="b1")
+        self.assertIn("sleeps now", self.run_agent("idle", "calendar"))
+        self.earlier()
+        self.done("b2", reply="The first is ready.", sid="cccc3333")
+        self.done("b3", reply="The second is ready.", sid="dddd4444")
+        self.run_agent("report")
+        # One tab with the conversation, with the first result as its message. The second result waits for the open agent.
+        woken = [p for p in self.claudes() if p.get("command", [])[:3] == ["claude", "--resume", "aaaa1111"]]
+        self.assertEqual((len(woken), len(self.waits()), Asleep.asleep(self)), (1, 1, []))
+        self.assertIn("The first is ready.", woken[0]["command"][-1])
+        self.run_agent("report")
+        self.assertEqual((len([p for p in self.claudes() if "--resume" in p.get("command", [])]), len(self.waits())), (1, 1))
+        # The agent is open and has its conversation: the second result is typed into it.
+        self.done(woken[0]["block"], reply="Thanks for the first one.", sid="aaaa1111")
+        self.run_agent("report")
+        self.assertIn("The second is ready.", self.typed(woken[0]["block"]))
+        self.assertEqual(self.waits(), [])
 
     def test_the_orchestrator_gets_its_results_too(self):
         self.world(1)
