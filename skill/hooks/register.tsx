@@ -623,7 +623,7 @@ export const register: Register = on => {
       const age = hasName ? `${agent.agent} · ${agent.age}` : agent.age
       const tail = agent.kind ? `${agent.kind} · ${age}` : age
       const tag = isTagged(agent.state, now.view) && agent.project ? clip(agent.project, TAG) : ''
-      const room = columns - 8 - (agent.marks ? agent.marks.length + 3 : 0) - tail.length - (agent.isCostly ? 4 : 0) - (tag ? tag.length + 3 : 0)
+      const room = columns - 9 - (agent.marks ? agent.marks.length + 3 : 0) - tail.length - (agent.isCostly ? 4 : 0) - (tag ? tag.length + 3 : 0)
 
       return { tail, tag, room }
     }

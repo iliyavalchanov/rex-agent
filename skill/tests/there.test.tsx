@@ -30,7 +30,7 @@ const ROW = {
 
 // A new agent with no message, in a pane of Rex. `note` is what the New agent button wrote for it. The command of the
 // offer ends only after `held`, as it does while Rex opens the new tab.
-const world = (on: On, note: object, held?: Promise<void>) => {
+const world = (on: On, note: object, held?: Promise<void>, row = ROW) => {
   const runs: string[][] = []
 
   mock.clock(on, { now: 1_000_000 })
@@ -44,7 +44,7 @@ const world = (on: On, note: object, held?: Promise<void>) => {
       await held
     }
 
-    const stdout = e.argv[1] === '--json' ? JSON.stringify({ sessions: [ROW] }) : ''
+    const stdout = e.argv[1] === '--json' ? JSON.stringify({ sessions: [row] }) : ''
 
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -114,5 +114,16 @@ test('the list has a title for each group and the age at the right edge', async 
   // Three cells of the line are the number and its space, and one stays empty at the end.
   expect((await ui.find({ type: 'Button', text: /the cart/ }))?.text).toMatch(/^✔ +shop · the cart {2,}2m$/)
   expect((await ui.find({ type: 'Button', text: /the cart/ }))?.text.length).toBe(96)
+  await ui.unmount()
+})
+
+test('a topic that is cut keeps the age at the same edge', async ($, on) => {
+  world(on, { block: 'b2', from: '/code/shop' }, undefined, { ...ROW, topic: 'a long topic '.repeat(12) })
+
+  await $.session.start({ cwd: '/code/shop', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount(BAND)
+
+  expect((await ui.find({ type: 'Button', text: /a long topic/ }))?.text.length).toBe(96)
   await ui.unmount()
 })
