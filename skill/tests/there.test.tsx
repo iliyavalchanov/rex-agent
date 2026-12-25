@@ -102,3 +102,17 @@ test('a second press while the first one still works starts nothing', async ($, 
   expect(starts()).toBe(2)
   await ui.unmount()
 })
+
+test('the list has a title for each group and the age at the right edge', async ($, on) => {
+  world(on, { block: 'b2', from: '/code/shop' })
+
+  await $.session.start({ cwd: '/code/shop', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount(BAND)
+
+  expect((await ui.find({ type: 'Text', text: /^Done/ }))?.text).toBe('Done, not read yet')
+  // Three cells of the line are the number and its space, and one stays empty at the end.
+  expect((await ui.find({ type: 'Button', text: /the cart/ }))?.text).toMatch(/^✔ +shop · the cart {2,}2m$/)
+  expect((await ui.find({ type: 'Button', text: /the cart/ }))?.text.length).toBe(96)
+  await ui.unmount()
+})

@@ -1158,12 +1158,12 @@ mv "$HOME/next" %s
         world["panes"][1]["state"] = "working"
         self.put(world)
         master = self.open()
-        self.wait_for(master, "WORKING")
+        self.wait_for(master, "Working")
         self.until(lambda: glob.glob(self.cache("list-*.json")), master=master)
         world["panes"][1]["state"] = "done"
         self.put(world)
         os.write(master, b"r")
-        self.wait_for(master, "DONE")
+        self.wait_for(master, "Done")
         self.seen = ""
         deadline = time.time() + 6
         while time.time() < deadline and not self.played():
@@ -1408,8 +1408,8 @@ mv "$HOME/next" %s
         self.wait_for(master, "1 to ship")
         self.wait_for(master, "\u2714\x1b[0m  %s" % rows[2]["project"])
         plain = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", self.seen)
-        self.assertIn("1 \U0001f6a2 %s" % rows[0]["project"], plain)
-        self.assertIn("2 \u2714  %s" % rows[1]["project"], plain)
+        self.assertIn(" \U0001f6a2 %s" % rows[0]["project"], plain)
+        self.assertIn(" \u2714  %s" % rows[1]["project"], plain)
         self.assertNotIn("\u2705", plain)
         self.assertNotIn("\u2714 \U0001f6a2", plain)
 
@@ -1434,8 +1434,8 @@ mv "$HOME/next" %s
         self.env["REX_AGENT_DEMO"] = path
         self.wait_for(self.open(), "cheap one")
         plain = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", self.seen)
-        self.assertRegex(plain, r"dear one  \w+ · \$")
-        self.assertNotRegex(plain, r"cheap one  \w+ · \$")
+        self.assertRegex(plain, r"dear one {2,}\w+ · \$")
+        self.assertNotRegex(plain, r"cheap one {2,}\w+ · \$")
 
     def test_no_line_is_wider_than_a_narrow_pane(self):
         rows = [{"name": "a", "topic": "Attached images in the input", "project": "rex-agent", "state": "done", "age_seconds": 5,
@@ -1450,9 +1450,9 @@ mv "$HOME/next" %s
         self.env["REX_AGENT_DEMO"] = path
         for cols in (20, 28, 36, 44, 67):
             master = self.open(rows=30, cols=cols)
-            self.wait_for(master, "IDLE")
+            self.wait_for(master, "Idle")
             self.wait_for(master, "s shortcuts")
-            frame = self.seen[self.seen.rindex("\033[H", 0, self.seen.index("IDLE")):]
+            frame = self.seen[self.seen.rindex("\033[H", 0, self.seen.index("Idle")):]
             lines = frame[:frame.index("\033[J")].split("\r\n")
             for line in lines:
                 plain = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line).rstrip("\r")
@@ -1484,7 +1484,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 2.")
         self.wait_for(master, self.BUTTONS)
         hand, arrow = "\033]22;pointer\033\\", "\033]22;default\033\\"
-        for x, y in ((5, 3), (5, 21), (30, 20), (45, 21), (30, 24)):
+        for x, y in ((5, 4), (5, 21), (30, 20), (45, 21), (30, 24)):
             self.seen = ""
             os.write(master, b"\033[<35;%d;%dM" % (x, y))
             self.wait_for(master, hand)
@@ -1505,6 +1505,32 @@ mv "$HOME/next" %s
         self.wait_for(master, "Claude Code · Tab")
         os.write(master, b"\033[<0;45;21M")
         self.wait_for(master, "Codex · Tab")
+
+    def test_the_selected_line_follows_the_theme_of_rex(self):
+        self.world(2)
+        master = self.open()
+        self.wait_for(master, "topic 2.")
+        self.assertIn("\033[?2031h\033[?996n", self.seen)
+        os.write(master, b"\033[?997")
+        time.sleep(0.3)
+        os.write(master, b";1n")
+        self.wait_for(master, "\033[48;2;32;35;46;2m n\033[0;48;2;32;35;46m New agent \033[0m")
+        os.write(master, b"\033[B")
+        self.wait_for(master, "\033[48;2;46;36;80m ")
+        line = self.seen[self.seen.rindex("\033[48;2;46;36;80m "):].split("\r\n")[0]
+        plain = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line)
+        self.assertEqual((len(plain), plain[-1]), (79, " "))
+        self.seen = ""
+        os.write(master, b"\033[?997;2n")
+        self.wait_for(master, "\033[48;2;236;228;253m ")
+        self.assertFalse(os.path.exists(self.cache("go.json")))
+
+    def test_a_short_pane_has_no_empty_lines_between_the_groups(self):
+        self.world(12)
+        for rows, airy in ((40, True), (18, False)):
+            self.wait_for(self.open(rows=rows), "topic 12.")
+            plain = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", self.seen[self.seen.rindex("12 open"):self.seen.rindex("topic 12.")])
+            self.assertEqual("" in [x.strip() for x in plain.split("\r\n")], airy, plain)
 
     def test_a_long_list_and_a_narrow_pane_get_plain_buttons(self):
         self.world(12)
@@ -2072,15 +2098,15 @@ mv "$HOME/next" %s
     def test_l_shows_the_closed_sessions_of_both_agents(self):
         master = self.past()
         shown = self.settle(master, 0.1)
-        self.assertLess(shown.index("Calendar repair"), shown.index("LAST 7 DAYS"))
-        self.assertLess(shown.index("shop · Fix the cart  codex"), shown.index("Pricing page"))
+        self.assertLess(shown.index("Calendar repair"), shown.index("Last 7 days"))
+        self.assertRegex(shown, r"shop · Fix the cart {2,}codex[^\n]*\n(.*\n)*.*Pricing page")
         self.assertIn("│ Enter Continue │ │ Tab Open a copy │", shown)
         self.assertNotIn("topic 1.", shown)
         # Letters that are keys elsewhere go to the search: n, o, q, s, i, l.
         os.write(master, b"nosqil")
         self.wait_for(master, "No closed conversation holds these words.")
         os.write(master, b"\x15timez")
-        self.wait_for(master, "IN THE CONVERSATION")
+        self.wait_for(master, "In the conversation")
         self.assertNotIn("Pricing", self.settle(master))
         self.seen = ""
         os.write(master, b"\x1b")
@@ -3294,7 +3320,7 @@ class Asleep(World):
         world["panes"][1]["state"] = "idle"
         self.put(world)
         os.write(master, b"r")
-        self.until(lambda: "DONE" not in self.settle(master, 0.3), master=master)
+        self.until(lambda: "Done" not in self.settle(master, 0.3), master=master)
         os.write(master, b"i")
         self.until(lambda: [p["block"] for p in self.claudes()] == ["b2"], master=master)
         self.assertEqual(self.get()["sent"][:2], [["send", "b1", "/exit"], ["send-key", "b1", "enter"]])
@@ -4001,7 +4027,7 @@ class Reminders(World):
     def test_enter_opens_the_closed_session_of_a_due_reminder(self):
         self.closed()
         master = self.open()
-        self.wait_for(master, "REMINDERS")
+        self.wait_for(master, "Reminders")
         self.assertIn("1 open", self.settle(master))
         os.write(master, b"\x1b[B")
         time.sleep(0.3)
@@ -4016,7 +4042,7 @@ class Reminders(World):
         self.world(1)
         self.due("Fix the cart", session_id=List.CODEX_ID, topic="Fix the cart", agent="codex", cwd=shop)
         master = self.open()
-        self.wait_for(master, "REMINDERS")
+        self.wait_for(master, "Reminders")
         row = next(n for n, line in enumerate(self.settle(master).split("\r\n"), 1) if "Fix the cart" in line)
         os.write(master, b"\x1b[<0;10;%dM\x1b[<0;10;%dm" % (row, row))
         pane = self.opened(master)
@@ -4078,7 +4104,7 @@ class Reminders(World):
         self.world(1)
         self.due("claude-900001", note="retry the password")
         master = self.open()
-        self.wait_for(master, "REMINDERS")
+        self.wait_for(master, "Reminders")
         self.wait_for(master, "retry the password")
 
 

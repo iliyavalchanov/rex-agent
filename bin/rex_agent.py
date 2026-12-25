@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.44.0"
+VERSION = "1.45.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2019,6 +2019,18 @@ def crop(text, width):
     return "".join(out)
 
 
+def cells(text):
+    """The cells that a styled line takes."""
+    plain = re.sub(r"\x1b\[[\d;]*m", "", text)
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in plain)
+
+
+def spread(left, right, width, tint=None):
+    """One line with a text at each end. A tint fills the line from end to end."""
+    line = left + " " * max(2, width - cells(left) - cells(right)) + right
+    return "\033[%sm%s\033[0m" % (tint, line.replace("\033[0m", "\033[0;%sm" % tint)) if tint else line
+
+
 def table(rows, other):
     color = sys.stdout.isatty()
     width = shutil.get_terminal_size((120, 24)).columns
@@ -3110,7 +3122,9 @@ def cmd_sound(args):
         subprocess.run(PLAY, check=False)
 
 
-GROUPS = {"reminder": "REMINDERS", "needs you": "NEEDS YOU", "error": "FAILED", "done": "DONE, NOT READ YET", "working": "WORKING", "idle": "IDLE", "unknown": "UNKNOWN"}
+GROUPS = {"reminder": "Reminders", "needs you": "Needs you", "error": "Failed", "done": "Done, not read yet", "working": "Working", "idle": "Idle", "unknown": "Unknown"}
+# The background of the selected line and of a button, for the dark and the light theme of Rex.
+TINTS = {"dark": ("48;2;46;36;80", "48;2;32;35;46"), "light": ("48;2;236;228;253", "48;2;238;235;242")}
 SELF = os.path.join(HOME, ".local", "bin", NAME)
 if not os.path.exists(SELF):
     SELF = PROGRAM
@@ -3742,7 +3756,7 @@ def cmd_ui(args):
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
              "help": False, "feet": [], "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
-             "button": None, "codex": None, "aside": False, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "shape": "default",
+             "button": None, "codex": None, "aside": False, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "shape": "default", "theme": None,
              "picker": None, "proposals": [], "asked": None, "there": None}
     agents = [a for a in AGENTS if installed(a)]
     usage = {"running": False}
@@ -4137,11 +4151,14 @@ def cmd_ui(args):
         x, drawn, found = 2, ["", "", ""], []
         for key, title, short, name in buttons:
             label = title if cols >= FRAMED else short
-            wide = len(key) + len(label) + (5 if framed else 1)
+            chip = TINTS[state["theme"]][1] if state["theme"] else ""
+            wide = len(key) + len(label) + (5 if framed else 3 if chip else 1)
             if framed:
                 drawn[0] += "╭%s╮ " % ("─" * (wide - 2))
                 drawn[1] += "\033[2m│ %s\033[0m %s\033[2m │\033[0m " % (key, label)
                 drawn[2] += "╰%s╯ " % ("─" * (wide - 2))
+            elif chip:
+                drawn[1] += "\033[%s;2m %s\033[0;%sm %s \033[0m  " % (chip, key, chip, label)
             else:
                 drawn[1] += "\033[2m%s\033[0m %s  " % (key, label)
             found.append([x, x + wide, name])
@@ -4152,6 +4169,7 @@ def cmd_ui(args):
         with lock:
             found, picked, text, note, reading = one["found"], one["picked"], one["text"], state["note"], one["reading"]
             fresh = one["for"] == text
+            tint = TINTS[state["theme"]][0] if state["theme"] else None
         sessions = [s for _, s in found or []]
         head = "reading…" if reading and not sessions else "%d found" % len(sessions) if text else "%d closed" % len(sessions)
         hint = "type to search titles and texts"
@@ -4175,7 +4193,7 @@ def cmd_ui(args):
                     group = title
                     lines.append((" \033[2m%s\033[0m" % title, None))
                 then = time.localtime(s["last"] or 0)
-                tail = "-" if not s["last"] else time.strftime("%H:%M", then) if day_of(s["last"]) in ("TODAY", "YESTERDAY") else (
+                tail = "-" if not s["last"] else time.strftime("%H:%M", then) if day_of(s["last"]) in ("Today", "Yesterday") else (
                     "%d %s" % (then.tm_mday, time.strftime("%b" if then.tm_year == year else "%b %Y", then)))
                 if mixed and s.get("agent"):
                     tail = "%s · %s" % (s["agent"], tail)
@@ -4184,10 +4202,11 @@ def cmd_ui(args):
                     tag = ""
                 room -= len(tag) + 3 if tag else 0
                 name = "".join(c if c.isprintable() else " " for c in s["title"])
-                lines.append((" %s\033[%sm%s\033[0m\033[2m  %s\033[0m" % ("%s \033[2m·\033[0m " % tag if tag else "",
-                              "7;4" if s["id"] == picked else "4", clip(name, max(4, room)), tail), s["id"]))
+                here = s["id"] == picked
+                lines.append((spread(" %s\033[%sm%s\033[0m" % ("%s \033[2m·\033[0m " % tag if tag else "", "7" if here and not tint else "0", clip(name, max(4, room))),
+                                     "\033[2m%s\033[0m " % tail, cols - 1, tint if here else None), s["id"]))
         compact = height <= 6
-        framed = not compact and cols >= FRAMED and height >= BOXED
+        framed = not compact and not tint and cols >= FRAMED and height >= BOXED
         body = max(1, height - len(top) - (0 if compact else 6 if framed else 3))
         at = next((n for n, (_, sid) in enumerate(lines) if sid == picked and sid), 0)
         # The list moves only when the selection would leave it, so a tap does not move the lines under the finger.
@@ -4274,6 +4293,7 @@ def cmd_ui(args):
             selected, note, problem, loaded = state["selected"], state["note"], state["problem"], state["loaded"]
             opening, shortcuts = state["opening"], state["help"]
             beside, steers, chosen = state["beside"], state["orchestrator"], state["agent"]
+            tint = TINTS[state["theme"]][0] if state["theme"] else None
             asking = state["proposals"][0] if state["proposals"] and not opening else None
             more = len(state["proposals"]) - 1
 
@@ -4296,7 +4316,7 @@ def cmd_ui(args):
                     goal = GOAL_CELLS if r["goal"] else 0
                     wait = WAIT_CELLS if backgrounded(r) else 0
                     topic = clip(r["topic"] or r["name"], max(4, width - 7 - ship - goal - wait - len(tail)))
-                    style = "7" if key == selected else "1;33;4" if r["state"] == "needs you" else "4"
+                    style = (tint or "7") if key == selected else "1;33" if r["state"] == "needs you" else "0"
                     text += " %s%s%s \033[%sm%s\033[0m\033[2m  %s\033[0m%s" % (
                         mark_of(r), " " + WAIT if wait else "", " " + GOAL if goal else "", style, topic, tail,
                         " " * max(0, width - 5 - ship - goal - wait - len(topic) - len(tail)))
@@ -4305,7 +4325,8 @@ def cmd_ui(args):
                 lines.append((text, spans))
             return lines
 
-        def listing():
+        def listing(airy):
+            """The whole list. An empty line above each group makes it airy."""
             waits = sum(1 for r in rows if to_ship(r))
             head = " · %d open%s" % (len(open_sessions(rows)), " · %d to ship" % waits if waits else "")
             lines = [("\033[1m Agents\033[0m\033[2m%s\033[0m" % head, [])]
@@ -4318,7 +4339,7 @@ def cmd_ui(args):
                 lines.append(("\033[2m t  \033[0m\033[4m%s\033[0m" % offer, [(0, len(offer) + 3, THERE)]))
             if not loaded:
                 lines.append(("\033[2m loading…\033[0m", []))
-            group, mixed, wide = None, len({r["agent"] for r in rows}) > 1, 1 if waits else 0
+            group, mixed = None, len({r["agent"] for r in rows}) > 1
 
             def parts(r, named):
                 """The text after the topic, the project before it, and the cells that are left for the topic."""
@@ -4335,26 +4356,26 @@ def cmd_ui(args):
                 tail += COST if costly(r) else ""
                 goal, wait = GOAL_CELLS if r["goal"] else 0, WAIT_CELLS if backgrounded(r) else 0
                 tag = clip(r["project"], TAG) if tagged(r, projects) else ""
-                return tail, tag, cols - 8 - wide - goal - wait - (2 if goal or wait else 0) - len(tail) - (len(tag) + 3 if tag else 0)
+                return tail, tag, cols - 8 - goal - wait - (2 if goal or wait else 0) - len(tail) - (len(tag) + 3 if tag else 0)
 
             named = mixed and all(parts(r, True)[2] >= TOPIC for r in rows)
-            for n, r in enumerate(rows):
+            for r in rows:
                 if r["state"] != group:
                     group = r["state"]
-                    lines.append((" \033[%sm%s\033[0m" % (COLOR.get(group, "0"), GROUPS.get(group, group.upper())), []))
+                    lines += [("", [])] if airy else []
+                    lines.append((" \033[%sm%s\033[0m" % (COLOR.get(group, "0"), GROUPS.get(group, group.capitalize())), []))
                 key = row_key(r)
-                number = ("%d" % (n + 1)) if n < 9 else " "
                 tail, tag, room = parts(r, named)
                 if tag and room < TOPIC:
                     short = len(tag) - (TOPIC - room)
                     tag, room = (clip(tag, short), TOPIC) if short >= 4 else ("", room + len(tag) + 3)
                 goal, wait = r["goal"], backgrounded(r)
                 topic = clip(r["topic"] or r["name"], max(4, room))
-                style = "7;4" if key == selected else "4"
-                lines.append((" \033[2m%s\033[0m %s%s%s%s %s\033[%sm%s\033[0m\033[2m  %s\033[0m"
-                              % (number, mark_of(r, wide), " " + WAIT if wait else "", " " + GOAL if goal else "",
-                                 " \033[2m·\033[0m" if goal or wait else "", "%s \033[2m·\033[0m " % tag if tag else "", style, topic, tail),
-                              [(1, cols, key)]))
+                here = key == selected
+                left = " %s%s%s%s %s\033[%sm%s\033[0m" % (
+                    mark_of(r, 1), " " + WAIT if wait else "", " " + GOAL if goal else "", " \033[2m·\033[0m" if goal or wait else "",
+                    "%s \033[2m·\033[0m " % tag if tag else "", "7" if here and not tint else "0", topic)
+                lines.append((spread(left, "\033[2m%s\033[0m " % tail, cols - 1, tint if here else None), [(1, cols, key)]))
             return lines
 
         def helped():
@@ -4369,14 +4390,16 @@ def cmd_ui(args):
         if compact:
             lines, body = helped() if shortcuts else grid(), height
         else:
-            lines = helped() if shortcuts else listing()
             boxed = opening and height >= BOXED
             foot = len(usage_lines) + 1 + (1 if tag else 0)
             wide = min(cols - 2, BOX_WIDTH)
             width = max(8, wide - 6 if boxed else cols - 4)
             end = height - foot
+            lines = helped() if shortcuts else listing(True)
+            if not shortcuts and len(lines) + 3 > end:
+                lines = listing(False)
             # The border is for a pane with room. With a long list or on a narrow pane the buttons take one line.
-            framed = not opening and not asking and cols >= FRAMED and len(lines) + 4 <= end
+            framed = not opening and not asking and not tint and cols >= FRAMED and len(lines) + 4 <= end
             body = max(1, end - (5 if asking else 4 if boxed or framed else 2))
         top = 0
         picked = [i for i, (_, spans) in enumerate(lines) if any(k == selected for _, _, k in spans)]
@@ -4967,6 +4990,10 @@ def cmd_ui(args):
                 leave_past()
 
     def handle(data):
+        for theme in re.findall(r"\x1b\[\?997;([12])n", data):
+            state["theme"] = "dark" if theme == "1" else "light"
+            redraw.set()
+        data = re.sub(r"\x1b\[\?997;[12]n", "", data)
         with lock:
             one = state["opening"]
             if one:
@@ -5133,6 +5160,8 @@ def cmd_ui(args):
         termios.tcsetattr(fd, termios.TCSANOW, quiet)
         decoder = codecs.getincrementaldecoder("utf-8")("ignore")
         sys.stdout.write("\033[?1049h\033[?25l\033[?1003h\033[?1006h\033[?2004h\033[2J")
+        # Rex says if its theme is dark or light, now and at each change.
+        sys.stdout.write("\033[?2031h\033[?996n")
         last, title, looked, half = 0, None, 0, ""
         while not stop.is_set():
             again = replaced()
@@ -5167,11 +5196,11 @@ def cmd_ui(args):
             if fd in ready:
                 read = os.read(fd, 4096)
                 data = half + decoder.decode(read)
-                # The rest of a cut mouse report must not count as keys.
-                cut = re.search(r"\x1b\[(<[\d;]*)?$" if len(read) < 1024 else r"\x1b(\[(<[\d;]*)?)?$", data)
+                # The rest of a cut report of the mouse or the theme must not count as keys.
+                cut = re.search(r"\x1b\[([<?][\d;]*)?$" if len(read) < 1024 else r"\x1b(\[([<?][\d;]*)?)?$", data)
                 half = cut.group() if cut else ""
                 data = data[:len(data) - len(half)]
-                if re.sub(r"\x1b\[<3[2-5];\d+;\d+[Mm]", "", data):
+                if re.sub(r"\x1b\[(<3[2-5];\d+;\d+[Mm]|\?997;[12]n)", "", data):
                     started["key"] = time.time()
                 handle(data)
                 point()
@@ -5180,7 +5209,7 @@ def cmd_ui(args):
     finally:
         stop.set()
         dirty.set()
-        sys.stdout.write("\033]22;default\033\\\033[?2004l\033[?1006l\033[?1003l\033[?25h\033[?1049l\033]0;\007")
+        sys.stdout.write("\033]22;default\033\\\033[?2031l\033[?2004l\033[?1006l\033[?1003l\033[?25h\033[?1049l\033]0;\007")
         sys.stdout.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
     if again:
@@ -5195,7 +5224,7 @@ SHORTCUTS = (
     ("Cmd+R", "go to the list, and back to your pane"),
     ("↑ ↓", "select an agent"),
     ("Enter", "go to the selected agent"),
-    ("1-9", "go to the agent with that number"),
+    ("1-9", "go to an agent, counted from the top"),
     ("n", "new agent in a new tab"),
     ("o", "orchestrator: tell your agents what to do"),
     ("Tab", "Claude Code or Codex for both"),
@@ -6510,14 +6539,14 @@ def closed_sessions(text="", there=()):
         words = re.findall(r"\w+", text.lower())
         if not words:
             return [(day_of(s["last"]), s) for s in every]
-        out = [("IN THE TITLE OR FOLDER", s) for s in every if all(w in (s["title"] + " " + tilde(s["cwd"])).lower() for w in words)]
+        out = [("In the title or folder", s) for s in every if all(w in (s["title"] + " " + tilde(s["cwd"])).lower() for w in words)]
         known = {s["id"] for _, s in out}
         if len("".join(words)) > 1:
             allowed = {s["id"] for s in every} - known
             found = search_history(db, text)
             # Sessions that hold only some of the words help when nothing holds all of them.
             if not out or (found and found[0]["all"]):
-                out += [("IN THE CONVERSATION" if s["all"] else "SOME OF THE WORDS", s) for s in found if s["id"] in allowed]
+                out += [("In the conversation" if s["all"] else "Some of the words", s) for s in found if s["id"] in allowed]
         return out
     finally:
         db.close()
@@ -6526,11 +6555,11 @@ def closed_sessions(text="", there=()):
 def day_of(at):
     """The group of a closed session."""
     if not at:
-        return "EARLIER"
+        return "Earlier"
     now, then = time.localtime(), time.localtime(at)
     noon = lambda t: time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 12, 0, 0, 0, 0, -1))
     days = round((noon(now) - noon(then)) / 86400)
-    return "TODAY" if days <= 0 else "YESTERDAY" if days == 1 else "LAST 7 DAYS" if days < 7 else time.strftime("%B %Y", then).upper()
+    return "Today" if days <= 0 else "Yesterday" if days == 1 else "Last 7 days" if days < 7 else time.strftime("%B %Y", then)
 
 
 def moment(at):
