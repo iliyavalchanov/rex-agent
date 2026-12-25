@@ -70,6 +70,7 @@ let isInput = false
 let hasPane: boolean | undefined
 let wasAside = false
 let isBusy = false
+let isLeaving = false
 
 const clip = (text: string, width: number) => (text.length > width ? `${text.slice(0, Math.max(1, width - 1))}…` : text)
 const rank = (state: string) => (ORDER.includes(state) ? ORDER.indexOf(state) : ORDER.length)
@@ -254,13 +255,18 @@ async function startThere($: EngineInterface) {
   const home = await $.env.get('HOME')
   const block = await $.env.get('REX_BLOCK')
 
-  if (!home || !block) {
+  // A second press while the first one still opens the agent must not open another one.
+  if (!home || !block || isLeaving) {
     return
   }
+
+  isLeaving = true
 
   const { exitCode, stdout, stderr } = await $.process
     .run([await pathOf($, home), 'start', '--there', block], { timeoutMs: 60_000 })
     .catch(() => ({ exitCode: 1, stdout: '', stderr: '' }))
+
+  isLeaving = false
 
   if (exitCode !== 0) {
     $.ui.toast(clip((stderr || stdout).trim() || 'Could not start in that project.', 120))

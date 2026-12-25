@@ -107,6 +107,9 @@ elif args[:2] == ["api", "call"] and args[-2] == "session.transfer_window":
         if p["window"] == move["window_id"]:
             p["session"] = move["to_session_id"]
 elif args[:2] == ["window", "new"] or args[0] == "split":
+    if world.get("no_tabs"):
+        sys.stderr.write("Error: the server did not answer\n")
+        sys.exit(1)
     world["count"] += 1
     n = world["count"]
     command = args[args.index("--") + 1:]

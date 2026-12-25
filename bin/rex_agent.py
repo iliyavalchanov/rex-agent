@@ -76,6 +76,7 @@ SORT_LOCK = os.path.join(STATE_DIR, "sort.lock")
 GENERAL = "general"
 INPUT_PLACE = "orchestrator"
 NEW_AGENT = os.path.join(STATE_DIR, "new-agent.json")
+THERE_LOCK = os.path.join(STATE_DIR, "there.lock")
 SPARE_OFF = os.path.join(STATE_DIR, "spare-off")
 SPARE_LOCK = os.path.join(STATE_DIR, "spare.lock")
 SPARE_LABEL = "rex-agent spare"
@@ -5354,6 +5355,8 @@ def fill(new=()):
         awake.update((r["session_id"], r["rex"] and r["rex"]["block_id"]) for r in rows if r.get("session_id"))
         line = waiting()
         queued = {once(item) for item in line if once(item)}
+        # An agent that opens in place of another one needs no room: the other one closes when it is there.
+        places = {item["instead"] for item in new if item.get("instead")} & there
         begun, failed, rest = [], [], []
         for item in new:
             if once(item) and once(item) in awake:
@@ -5364,10 +5367,14 @@ def fill(new=()):
                 queued.update(filter(None, [once(item)]))
                 line.append(dict(item, at=now))
         for item in line:
-            if free <= 0 or (once(item) and once(item) in awake):
+            swap = item.get("instead") in places
+            if not (free > 0 or swap) or (once(item) and once(item) in awake):
                 rest.append(item)
                 continue
-            free -= 1
+            if swap:
+                places.discard(item["instead"])
+            else:
+                free -= 1
             try:
                 item["block"] = launch(item, rows)
                 if item.get("for"):
@@ -5841,7 +5848,7 @@ def new_agent(agent, home, block=None):
     While the last one has no message yet, the button goes back to it. The new agent offers to start in the project of
     the tab that the user came from, the one of `block`. Returns its pane, or the reason why there is none."""
     rows = open_sessions(collect()[0])
-    last = load(NEW_AGENT, {})
+    last = newest_agent()
     origin = project_at(block, rows)
     pane = next((p for p in LAST["panes"] if p["block_id"] == last.get("block")), None)
     if pane and (last.get("agent"), last.get("dir")) == (agent, HISTORY):
@@ -5861,9 +5868,15 @@ def new_agent(agent, home, block=None):
     return pane, note
 
 
+def newest_agent():
+    """The note of the last agent that the button opened. A file with other content counts as empty."""
+    last = load(NEW_AGENT, {})
+    return last if isinstance(last, dict) else {}
+
+
 def offered(row):
     """The project that the new agent of this row offers to start in, or None. The offer ends with its first message."""
-    last = load(NEW_AGENT, {})
+    last = newest_agent()
     origin = last.get("from")
     if not (origin and row and row["rex"] and row["rex"]["block_id"] == last.get("block") and os.path.isdir(origin)):
         return None
@@ -5874,29 +5887,30 @@ def to_project(block):
     """The new agent of this pane starts again in the project that the user came from: an agent of the same kind opens
     there, in the Rex session of that project, the view of the user goes to it, and the empty one closes.
     Returns the reason when it did not."""
-    rows = open_sessions(collect()[0])
-    row = next((r for r in rows if r["rex"] and r["rex"]["block_id"] == block), None)
-    origin = offered(row)
-    if not origin:
-        return "This agent has no project to start in: it has a message already, or you did not come from a project."
-    try:
-        pending = unsent_text(row)
-    except RexError:
-        pending = None
-    if pending:
-        return "The prompt holds text. Send it here, or clear it first."
-    full = len(rows) >= MAX_SESSIONS
-    if full:
-        # At the ceiling the empty agent makes room first.
+    with locked(THERE_LOCK, wait=False) as mine:
+        if not mine:
+            # A second press of the button, while the first one still opens the agent.
+            return None
+        rows = open_sessions(collect()[0])
+        row = next((r for r in rows if r["rex"] and r["rex"]["block_id"] == block), None)
+        origin = offered(row)
+        if not origin:
+            return "This agent has no project to start in: it has a message already, or you did not come from a project."
+        try:
+            pending = unsent_text(row)
+        except RexError:
+            pending = None
+        if pending:
+            return "The prompt holds text. Send it here, or clear it first."
+        # The new agent opens first, in the place of this one. So nothing is lost when it does not open, and the command
+        # of Claude Code, which runs inside the agent that closes, has done all its work by then.
+        pane, note = open_tab({"agent": row["agent"], "dir": origin, "session": None, "instead": block})
+        if not pane:
+            return note
+        save(NEW_AGENT, {})
+        note = focus_pane(pane)
         end_agent(row, force=True)
-    pane, note = open_tab({"agent": row["agent"], "dir": origin, "session": None})
-    if not pane:
         return note
-    save(NEW_AGENT, {})
-    note = focus_pane(pane)
-    if not full:
-        end_agent(row, force=True)
-    return note
 
 
 def can_write(pane, agent):

@@ -3753,13 +3753,56 @@ class Offer(World):
             self.assertIn("has no project to start in", self.run_agent("start", "--there", block, code=4))
         self.assertEqual(([p["dir"] for p in self.claudes()][-1], len(self.claudes())), (os.path.join(self.home, "rex-agents"), 2))
 
-    def test_at_the_ceiling_the_empty_agent_makes_room(self):
+    def test_at_the_ceiling_the_new_agent_takes_the_place_of_the_empty_one(self):
+        for agent in ("claude", "codex"):
+            shop = Places.repository(self, "shop-" + agent)
+            new = self.came_from(shop, agent, sessions=24)
+            self.assertEqual(len(self.claudes()), 25)
+            # Another start waits in the queue. The offer is an exchange, so it does not wait behind it.
+            with open(self.cache("queue.json"), "w") as f:
+                json.dump([{"agent": "claude", "dir": self.home, "prompt": "later", "at": time.time()}], f)
+            # Rex opens no tab now: the empty agent stays, so nothing is lost.
+            self.put(dict(self.get(), no_tabs=True))
+            self.assertIn("No agent opened", self.run_agent("start", "--there", new, code=4))
+            self.assertEqual((len(self.claudes()), [p["block"] for p in self.claudes() if p["block"] == new], self.noted()["block"]), (25, [new], new))
+            self.put(dict(self.get(), no_tabs=False))
+            self.assertEqual(self.run_agent("start", "--there", new), "")
+            panes = self.claudes()
+            self.assertEqual((len(panes), panes[-1]["dir"], panes[-1]["command"][0], [p for p in panes if p["block"] == new]),
+                             (25, os.path.realpath(shop), agent, []))
+            with open(self.cache("queue.json")) as f:
+                self.assertEqual([q["prompt"] for q in json.load(f)], ["later"])
+            for name in ("queue.json", "started.json"):
+                os.remove(self.cache(name))
+
+    def test_a_second_press_opens_no_second_agent(self):
+        import fcntl
+
+        for agent in ("claude", "codex"):
+            shop = Places.repository(self, "shop-" + agent)
+            new = self.came_from(shop, agent)
+            # The first press still opens the agent: it holds the lock.
+            fd = os.open(self.cache("there.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.assertEqual(self.run_agent("start", "--there", new), "")
+            self.assertEqual((len(self.claudes()), self.noted()["block"]), (2, new))
+            os.close(fd)
+            # After the move, the pane is gone and the offer with it.
+            self.assertEqual(self.run_agent("start", "--there", new), "")
+            self.assertEqual(len(self.claudes()), 2)
+            self.assertIn("has no project to start in", self.run_agent("start", "--there", new, code=4))
+            self.assertEqual(len(self.claudes()), 2)
+
+    def test_a_note_with_other_content_counts_as_empty(self):
         shop = Places.repository(self, "shop")
-        new = self.came_from(shop, sessions=24)
-        self.assertEqual(len(self.claudes()), 25)
-        self.assertEqual(self.run_agent("start", "--there", new), "")
-        panes = self.claudes()
-        self.assertEqual((len(panes), panes[-1]["dir"], [p for p in panes if p["block"] == new]), (25, os.path.realpath(shop), []))
+        new = self.came_from(shop)
+        for content in ("[]", '"x"', "{"):
+            with open(self.cache("new-agent.json"), "w") as f:
+                f.write(content)
+            self.assertIn("has no project to start in", self.run_agent("start", "--there", new, code=4))
+        # The button works on: it opens a new agent and writes a new note.
+        self.run_agent("start", "--here", "b1", REX_BLOCK="")
+        self.assertEqual(self.noted()["from"], os.path.realpath(shop))
 
     def in_the_list(self, agent, box, take):
         """The list stands in the tab of the new agent. It shows the offer, and a key or a click takes it."""
