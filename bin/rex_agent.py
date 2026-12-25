@@ -6623,13 +6623,34 @@ def fitting(rows, room):
     return "\n".join(out) or "none"
 
 
+def listed():
+    """The agents as the open lists last shared them, or None when no list is fresh. Rex is not asked here, so that the
+    agent starts at once. The name of the file comes from REX_SERVER, and a hook of Codex can have another value there."""
+    others = sorted(glob.glob(os.path.join(glob.escape(STATE_DIR), "list-*.json")), key=lambda p: os.path.exists(p) and os.path.getmtime(p), reverse=True)
+    for path in [SHARED + ".json"] + others:
+        try:
+            if time.time() - os.path.getmtime(path) < 120:
+                return [r for r in load(path, {}).get("rows") or [] if isinstance(r, dict)]
+        except (OSError, AttributeError):
+            pass
+    return None
+
+
 def start_context(event):
     """What an agent gets when it starts, as the answer of the hook: the system prompt and the agents that are open.
     Nothing outside Rex, nothing for a run with no user, and nothing for an agent that rex-agent started with this text in a file."""
-    if not os.environ.get("REX_BLOCK"):
-        return ""
     agent = "claude" if os.environ.get("CLAUDECODE") else "codex"
     folder = os.path.realpath(event.get("cwd") or os.getcwd())
+    rows, block = listed(), os.environ.get("REX_BLOCK")
+    if agent == "codex":
+        # Codex runs the hooks of all its agents in one background process. So REX_BLOCK is the pane of the agent that
+        # started that process, or it is missing. The event says which conversation starts, and the list says where it runs.
+        me = [r for r in rows or [] if r.get("agent") == "codex" and r.get("session_id") and r.get("session_id") == event.get("session_id")]
+        here = me or [r for r in rows or [] if r.get("agent") == "codex" and r.get("rex") and os.path.realpath(r.get("cwd") or "") == folder]
+    else:
+        me = here = [r for r in rows or [] if block and (r.get("rex") or {}).get("block_id") == block]
+    if not (block or here):
+        return ""
     above = ancestors(os.getpid())
     if any(BRIEFS in line for line in above) or headless(agent, above):
         return ""
@@ -6641,16 +6662,8 @@ def start_context(event):
     if event.get("source") == "resume" and holds(event.get("transcript_path"), text.split("\n", 1)[0]):
         # A conversation that opens again still has the text of its first start. Only the list of the agents is new.
         text = ""
-    lines = NO_STATE
-    try:
-        # The list keeps the agents in a file. Rex is not asked here, so that the agent starts at once.
-        if time.time() - os.path.getmtime(SHARED + ".json") < 120:
-            mine = os.environ["REX_BLOCK"]
-            # Claude Code cuts an answer of more than 10,000 characters to its start, and the rules would be lost.
-            lines = fitting([r for r in load(SHARED + ".json", {}).get("rows") or [] if not (r.get("rex") or {}).get("block_id") == mine],
-                            HOOK_ROOM - len(text) - len(OTHERS))
-    except (OSError, AttributeError, KeyError, TypeError):
-        pass
+    # Claude Code cuts an answer of more than 10,000 characters to its start, and the rules would be lost.
+    lines = NO_STATE if rows is None else fitting([r for r in rows if r not in me], HOOK_ROOM - len(text) - len(OTHERS))
     return text + OTHERS % (time.strftime("%d %b %Y %H:%M"), lines)
 
 

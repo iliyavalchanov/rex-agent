@@ -2311,6 +2311,28 @@ class Prompt(World):
         self.run_agent("start", "--dir", self.home, "go")
         self.assertEqual(self.claudes()[-1]["command"][:2], ["claude", "--append-system-prompt-file"])
 
+    def test_codex_finds_its_agent_without_the_pane_of_the_hook(self):
+        import hashlib
+
+        self.world(1)
+        shop = os.path.join(self.home, "shop")
+        os.makedirs(shop)
+        # Codex runs the hooks of all its agents in one process. That process can have no REX_BLOCK, or the one of another agent.
+        event = {"cwd": shop, "session_id": "t2"}
+        self.assertIsNone(self.hook(event=event, REX_BLOCK=None))
+        with open(self.cache("list-%s.json" % hashlib.sha1(b"1 other server").hexdigest()[:8]), "w") as f:
+            json.dump({"rows": [{"name": "plan", "agent": "codex", "state": "done", "cwd": self.home, "session_id": "t1", "rex": {"block_id": "b1"}},
+                                {"name": "cart", "agent": "codex", "state": "idle", "cwd": shop, "session_id": "t2", "rex": {"block_id": "b2"}}]}, f)
+        # The list shows a Codex agent with this conversation, so the agent is in Rex. Its own line is left out, and not the line of b1.
+        text = self.hook(event=event, REX_BLOCK="b1")
+        self.assertTrue(self.CORE in text and "- plan | codex | done | ~\n" in text and "- cart |" not in text)
+        self.assertEqual(self.hook(event=event, REX_BLOCK=None), text)
+        # A conversation that the list does not know yet: a Codex agent in the same folder is enough.
+        text = self.hook(event={"cwd": shop, "session_id": "t9"}, REX_BLOCK=None)
+        self.assertTrue(self.CORE in text and "- cart | codex | idle | ~/shop\n" in text)
+        # Codex in a folder where the list shows no Codex agent, with no REX_BLOCK: outside Rex.
+        self.assertIsNone(self.hook(event={"cwd": self.home + "/other", "session_id": "t9"}, REX_BLOCK=None))
+
     def test_a_run_with_no_user_gets_nothing(self):
         self.world(1)
         # Claude Code names the kind of run in its environment: `claude -p` is not `cli`.
