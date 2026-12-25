@@ -64,7 +64,8 @@ elif args[:2] == ["do", "-e"]:
             {"session_id": s["id"], "block_id": p["block"], "window_id": p["window"], "status": info(p)["program_status"]}
             for p in world["panes"] if p["label"] == "Orchestrator" and at(p) == s["id"]]} for s in sessions]}
 elif args[:2] == ["client", "ls"]:
-    out = {"clients": [{"client_id": "c1", "info": {"kind": "app", "label": "iPhone"}, "principal": {"transport": "tailscale" if world.get("phone") else "unix"}}]}
+    out = {"clients": [{"client_id": "c1", "info": {"kind": "app", "label": "iPhone"}, "principal": {"transport": "tailscale" if world.get("phone") else "unix"},
+                        "session_ids": world.get("sees") or []}]}
 elif args[0] == "-C":
     world["shown"] = args[-1]
 elif args[0] == "whoami":
@@ -73,6 +74,9 @@ elif args[:2] == ["session", "inspect"]:
     out = view(named(args[2]))
 elif args[0] == "ls":
     out = {"sessions": [{"session_id": s["id"], "label": s["label"]} for s in sessions]}
+elif args[:2] == ["session", "kill"]:
+    world["sessions"] = [s for s in sessions if s["id"] != args[2]]
+    world["panes"] = [p for p in world["panes"] if at(p) != args[2]]
 elif args[:2] == ["api", "call"] and args[-2] == "session.create":
     world["sessions"] = sessions + [{"id": "s%%d" %% (len(sessions) + 1), "label": json.loads(args[-1])["label"]}]
     out = {"session_id": "s%%d" %% (len(sessions) + 1)}

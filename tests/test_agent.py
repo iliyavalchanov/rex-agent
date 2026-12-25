@@ -2395,6 +2395,129 @@ class Reports(World):
         self.assertEqual((self.get()["sent"], self.waits()), ([], []))
 
 
+class Sorted(World):
+    """Each agent tab goes to the Rex session of its project, and a Rex session with no pane closes."""
+    open, wait_for, until = List.open, List.wait_for, List.until
+    repository = Places.repository
+
+    def placed(self):
+        return {p["block"]: next(s["label"] for s in self.get()["sessions"] if s["id"] == p.get("session", "s1")) for p in self.claudes()}
+
+    def sorted(self):
+        try:
+            with open(self.cache("sorted.json")) as f:
+                return json.load(f)
+        except OSError:
+            return {}
+
+    def two(self, labels=("s1",), **more):
+        """An agent of Claude Code and one of Codex, each started by hand in the first Rex session, each in a project."""
+        alpha, beta = self.repository("code", "alpha"), self.repository("code", "beta")
+        self.world(2, **more)
+        world = self.get()
+        world["sessions"] = [{"id": "s%d" % n, "label": label} for n, label in enumerate(labels, 1)]
+        world["panes"][1].update(dir=os.path.join(alpha, "src"))
+        world["panes"][2].update(runs="codex", title="Fix the cart | beta", dir=beta)
+        world["panes"].append({"block": "b3", "window": "w1", "label": "rex-agent", "pid": 1, "runs": "python", "dir": self.home, "title": "", "state": "idle"})
+        os.makedirs(os.path.join(alpha, "src"))
+        self.put(world)
+        return os.path.realpath(alpha), os.path.realpath(beta)
+
+    def test_a_tab_moves_to_the_rex_session_of_its_project(self):
+        alpha, beta = self.two()
+        self.run_agent("sort")
+        # The list of the tab goes with it.
+        self.assertEqual(self.placed(), {"b1": "alpha", "b2": "beta", "b3": "alpha"})
+        self.assertEqual(self.sorted(), {"b1": alpha, "b2": beta})
+        # It moves once. A tab that the user puts in another Rex session stays there.
+        world = self.get()
+        world["panes"][1]["session"] = "s1"
+        self.put(world)
+        self.run_agent("sort")
+        self.assertEqual(self.placed()["b1"], "s1")
+        # An agent that starts in the Rex session of its project needs no move.
+        self.run_agent("start", "--dir", beta, "--agent", "codex", "go")
+        self.run_agent("sort")
+        self.assertEqual([self.placed()[p["block"]] for p in self.claudes()[-1:]], ["beta"])
+
+    def test_the_tab_on_screen_moves_when_the_user_leaves_it(self):
+        self.two(active="w1")
+        world = self.get()
+        world["sessions"][0]["id"] = "session:aa"
+        for pane in world["panes"]:
+            pane["session"] = "session:aa"
+        self.put(world)
+        with open(os.path.join(self.home, "tools", "osascript"), "w") as f:
+            f.write("#!/bin/sh\necho session:aa\n")
+        self.run_agent("sort")
+        self.assertEqual((self.placed(), self.sorted().get("b1")), ({"b1": "s1", "b2": "beta", "b3": "s1"}, None))
+        world = self.get()
+        world["active"] = "w0"
+        self.put(world)
+        self.run_agent("sort")
+        self.assertEqual(self.placed()["b1"], "alpha")
+
+    def test_without_an_answer_of_the_mac_app_every_active_tab_stays(self):
+        self.two(active="w1", sees=["s1"])
+        self.run_agent("sort")
+        self.assertEqual(self.placed(), {"b1": "s1", "b2": "beta", "b3": "s1"})
+        self.put(dict(self.get(), sees=[]))
+        self.run_agent("sort")
+        self.assertEqual(self.placed()["b1"], "alpha")
+
+    def test_a_tab_that_a_phone_shows_stays(self):
+        self.two(active="w2", phone=True, sees=["s1"])
+        self.run_agent("sort")
+        self.assertEqual(self.placed(), {"b1": "alpha", "b2": "s1", "b3": "alpha"})
+        world = self.get()
+        world["sees"] = ["s9"]
+        self.put(world)
+        self.run_agent("sort")
+        self.assertEqual(self.placed()["b2"], "beta")
+
+    def test_a_tab_with_agents_of_two_projects_stays(self):
+        alpha, beta = self.two()
+        world = self.get()
+        world["panes"][2]["window"] = "w1"
+        self.put(world)
+        self.run_agent("sort")
+        self.assertEqual((self.placed(), self.sorted()), ({"b1": "s1", "b2": "s1", "b3": "s1"}, {"b1": alpha, "b2": beta}))
+
+    def test_an_agent_of_no_project_stays_and_its_rex_session_is_the_general_one(self):
+        self.world(1)
+        self.put(dict(self.get(), sessions=[{"id": "s1", "label": "quiet-meadow"}]))
+        self.run_agent("sort")
+        self.assertEqual((self.placed(), self.sorted()), ({"b1": "general"}, {"b1": "general"}))
+        with open(self.cache("places.json")) as f:
+            self.assertEqual(json.load(f), {"general": "s1"})
+
+    def test_a_rex_session_with_no_pane_closes(self):
+        alpha, beta = self.two(labels=("s1", "gamma", "Orchestrator", "mine", "delta"))
+        world = self.get()
+        # One Rex session holds a pane in no tab, so it is not empty.
+        world["panes"].append({"block": "b9", "window": None, "label": "shell", "pid": 1, "runs": "zsh", "dir": self.home, "title": "", "state": "idle", "session": "s5"})
+        self.put(world)
+        with open(self.cache("places.json"), "w") as f:
+            json.dump({"general": "s1", "/code/gamma": "s2", "orchestrator": "s3", "/code/delta": "s5", "/code/gone": "s8"}, f)
+        self.run_agent("sort")
+        # The one of the user and the general one stay. The two projects of the agents got theirs.
+        self.assertEqual([s["label"] for s in self.get()["sessions"]], ["s1", "mine", "delta", "alpha", "beta"])
+        with open(self.cache("places.json")) as f:
+            self.assertEqual(json.load(f), {"general": "s1", "/code/delta": "s5", "/code/gone": "s8", alpha: "s6", beta: "s7"})
+
+    def test_the_list_sorts_the_tabs_by_itself(self):
+        self.two()
+        master = self.open()
+        self.until(lambda: self.placed() == {"b1": "alpha", "b2": "beta", "b3": "alpha"}, master=master)
+        # An agent that the user starts by hand in the wrong Rex session moves too.
+        gamma = self.repository("code", "gamma")
+        world = self.get()
+        world["panes"].append({"block": "b7", "window": "w7", "label": "shell", "pid": 900007, "runs": "claude", "dir": gamma, "title": "by hand", "state": "working",
+                               "session": world["panes"][1]["session"]})
+        self.put(world)
+        self.until(lambda: self.placed().get("b7") == "gamma", seconds=45, master=master)
+
+
 class Asleep(World):
     """Idle means asleep: the agent has no process and no tab, and its line stays in the list."""
     open, wait_for, until = List.open, List.wait_for, List.until
