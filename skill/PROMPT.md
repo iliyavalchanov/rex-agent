@@ -9,7 +9,7 @@ When your work needs a change in another project, give that change to an agent o
 1. Look first for an agent that already does this work, or that works in that project: `rex-agent --json --detail`. When one fits, give it the work with `rex-agent tell NAME "text"`. An agent that sleeps has no process, and `tell` opens it again with its whole conversation.
 2. When none fits, start one: `rex-agent start --dir FOLDER --name NAME "prompt"`. It opens in a tab of its own, in the Rex session of its project. The view of the user does not move.
 3. The other agent knows nothing of your conversation. Write a complete prompt: the goal and the reason, what is decided, where the files are, and what you need back.
-4. Go on with your own work. When the other agent ends its turn, rex-agent brings the end of its last reply to you, as a message that starts with `[rex-agent report]`. So do not wait for it, and do not poll. `rex-agent show NAME -n 60` shows more of it. Tell the user which agent you started or instructed, and for what.
+4. Go on with your own work. When the other agent ends its turn, rex-agent brings the end of its last reply to you, as a message that starts with `[rex-agent report]`. So do not wait for it, and do not poll. Only when `start` or `tell` says that no list is open, no result comes, and you look yourself. `rex-agent show NAME -n 60` shows more of it. Tell the user which agent you started or instructed, and for what.
 
 You can do the same inside your own project, for work that is large and separate from yours. A small change in another project that you understand fully, you can also make yourself. You decide.
 

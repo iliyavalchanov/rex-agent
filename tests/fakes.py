@@ -2,6 +2,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -52,17 +53,35 @@ if args[0] == "events":
     lock.close()
     import time
     if "-s" in args:
+        # A test can wait until a program listens, and can hold the events back until a file is there.
+        open(os.path.join(home, "events.heard"), "a").close()
+        while world.get("events_when") and not os.path.exists(os.path.join(home, world["events_when"])):
+            time.sleep(0.05)
         for event in world.get("events", []):
             print(json.dumps({"type": "session_event", "payload": {"session_id": "s1", "event": event}}), flush=True)
-    time.sleep(60)
+    # With "live", a listener hears of each tab that opens in its Rex session from now on, as Rex reports it: once, when it opens.
+    tabs = lambda now: {p["window"] for p in now["panes"] if p["window"] and at(p) == here}
+    seen, until = tabs(world), time.time() + 60
+    while time.time() < until:
+        time.sleep(0.2)
+        if "-s" in args and world.get("live"):
+            try:
+                now = tabs(json.load(open(path)))
+            except (OSError, ValueError):
+                continue
+            for window in sorted(now - seen):
+                print(json.dumps({"type": "session_event", "payload": {"session_id": here, "event": {"type": "window_created", "payload": {"window_id": window}}}}), flush=True)
+            seen |= now
 elif args[:2] == ["do", "-s"] and "session.close_window" in args[-1]:
     windows = [p["window"] for p in world["panes"]]
     world["panes"] = [p for p in world["panes"] if p["label"] != "rex-agent" or windows.count(p["window"]) > 1]
 elif args[:2] == ["do", "-e"]:
     if "session.list" in args[2]:
-        out = {"sessions": [{"view": view(s["id"]), "info": {p["block"]: info(p) for p in world["panes"] if at(p) == s["id"]}, "inputs": [
+        out = {"sessions": [{"session_id": s["id"], "view": view(s["id"]), "info": {p["block"]: info(p) for p in world["panes"] if at(p) == s["id"]}, "inputs": [
             {"session_id": s["id"], "block_id": p["block"], "window_id": p["window"], "status": info(p)["program_status"]}
             for p in world["panes"] if p["label"] == "Orchestrator" and at(p) == s["id"]]} for s in sessions]}
+elif args[:2] == ["client", "ls"] and world.get("deaf"):
+    sys.exit(1)
 elif args[:2] == ["client", "ls"]:
     out = {"clients": [{"client_id": "c1", "info": {"kind": "app", "label": "iPhone"}, "principal": {"transport": "tailscale" if world.get("phone") else "unix"},
                         "session_ids": world.get("sees") or []}]}
@@ -116,6 +135,8 @@ elif args[:2] == ["api", "call"] and args[-2] == "session.new_block":
     world["panes"].append({"block": "b%%d" %% world["count"], "window": None, "label": made["label"], "pid": 900000 + world["count"], "runs": command[0], "session": here,
                            "dir": made["options"]["cwd"], "title": "new %%d" %% world["count"], "state": "idle", "command": command, "env": made["options"].get("env")})
     out = {"block_id": "b%%d" %% world["count"]}
+elif args[:2] == ["api", "call"] and args[-2] == "session.list_blocks" and world.get("blank"):
+    out = {}
 elif args[:2] == ["api", "call"] and args[-2] == "session.list_blocks":
     out = {"blocks": [dict({"block_id": p["block"], "label": p["label"], "placement": "placed" if p["window"] else "detached"},
                            **({"window_id": p["window"]} if p["window"] else {})) for p in world["panes"] if at(p) == here]}
@@ -150,8 +171,25 @@ elif args[:2] == ["block", "close"]:
     world["panes"] = [p for p in world["panes"] if p["block"] != args[-1]]
 elif args[0] == "capture":
     print(world["screen"])
+    # A test can let a pane change while a command works: the change comes when the command reads the screen.
+    for p in world["panes"]:
+        p.update((world.get("after_capture") or {}).get(p["block"]) or {})
+    if world.pop("after_capture", None):
+        with open(path + ".tmp", "w") as f:
+            json.dump(world, f)
+        os.replace(path + ".tmp", path)
     sys.exit()
 elif args[0] in ("send", "send-key"):
+    if args[0] == "send" and args[-1].startswith("-") and "--" not in args:
+        # As Rex does: without -- before it, a text that begins with - is an option.
+        sys.stderr.write("Error: unknown shorthand flag in " + args[-1] + "\n")
+        sys.exit(2)
+    if args[0] == "send" and world.get("breaks") and world["breaks"] == args[-1]:
+        sys.stderr.write("Error: the server did not answer\n")
+        sys.exit(1)
+    if args[0] == "send-key" and world.get("stuck"):
+        sys.stderr.write("Error: the server did not answer\n")
+        sys.exit(1)
     world["sent"].append([args[0], after("-b"), args[-1]])
     if args[0] == "send" and args[-1] == after("-b"):
         world.setdefault("typed", []).append(sys.stdin.read())
@@ -231,11 +269,19 @@ def in_terminal(command, **more):
     return proc.wait(timeout=60), out.decode("utf-8", "replace").replace("\r\n", "\n")
 
 
+def remove(folder):
+    """A command that the process behind the lists started can still write here for a moment. So the folder goes at a later try."""
+    for _ in range(30):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not os.path.exists(folder):
+            return
+        time.sleep(0.1)
+
+
 class World(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = os.path.realpath(tmp.name)
+        self.home = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(remove, self.home)
         for name, text in (("rex", REX), ("claude", CLAUDE), ("codex", CODEX), ("curl", CURL), ("afplay", AFPLAY)):
             path = os.path.join(self.home, "tools", name)
             os.makedirs(os.path.dirname(path), exist_ok=True)

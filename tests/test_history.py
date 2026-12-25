@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fakes import AGENT, CODE, World, in_terminal
+from fakes import AGENT, CODE, World, bare, in_terminal
 
 ONE, TWO = "aaaa1111-0000", "bbbb2222-0000"
 
@@ -54,7 +54,7 @@ class History(World):
         row = json.loads(self.run_agent("--json"))["sessions"][0]
         self.assertEqual((row["state"], row["closed"], row["topic"], row["reminder"]["note"]), ("reminder", True, "Calendar repair", "check the sync"))
         self.assertIn("Opened in a new tab", self.run_agent("history", "--resume", "aaaa1111"))
-        self.assertEqual(self.claudes()[0]["command"], ["claude", "--resume", ONE])
+        self.assertEqual(bare(self.claudes()[0]["command"]), ["claude", "--resume", ONE])
 
     def test_copies_and_lists_newest_first(self):
         out = self.run_agent("history").splitlines()
@@ -204,7 +204,7 @@ class History(World):
         shutil.rmtree(self.live("-p"))
         self.run_agent("history", "--resume", "aaaa", "go on")
         pane, = self.claudes()
-        self.assertEqual(pane["command"], ["claude", "--resume", ONE, "--", "go on"])
+        self.assertEqual(bare(pane["command"]), ["claude", "--resume", ONE, "--", "go on"])
         self.assertEqual(pane["dir"], self.home)
         self.assertLess(time.time() - os.path.getmtime(self.one), 60)
         self.assertTrue(os.path.isfile(self.live("-p", ONE, "subagents", "a.jsonl")))
@@ -221,7 +221,7 @@ class History(World):
         shutil.rmtree(self.live("-p"))
         self.assertIn("Opened a copy", self.run_agent("history", "--resume", "aaaa", "--fork", "go on"))
         pane, = self.claudes()
-        self.assertEqual(pane["command"], ["claude", "--resume", ONE, "--fork-session", "--", "go on"])
+        self.assertEqual(bare(pane["command"]), ["claude", "--resume", ONE, "--fork-session", "--", "go on"])
         self.assertTrue(os.path.isfile(self.one))
         self.assertIn("--fork needs", self.run_agent("history", "--fork", code=2))
 
@@ -309,13 +309,13 @@ class CodexHistory(World):
         shutil.rmtree(os.path.join(self.home, ".codex"))
         self.run_agent("history", "--resume", "01a26c9b-3c4c", "go on")
         pane, = self.claudes()
-        self.assertEqual(pane["command"], ["codex", "resume", CART, "--", "go on"])
+        self.assertEqual(bare(pane["command"]), ["codex", "resume", CART, "--", "go on"])
         self.assertTrue(os.path.isfile(path))
 
     def test_a_copy_of_a_codex_session(self):
         self.codex()
         self.run_agent("history", "--resume", "01a26c9b-3c4c", "--fork")
-        self.assertEqual(self.claudes()[0]["command"], ["codex", "fork", CART])
+        self.assertEqual(bare(self.claudes()[0]["command"]), ["codex", "fork", CART])
 
     def test_a_run_of_a_script_is_no_session_to_continue(self):
         self.rollout(CART, ("user", "Nightly check"), source="exec")
@@ -325,10 +325,6 @@ class CodexHistory(World):
         self.codex()
         os.rename(os.path.join(self.home, ".codex"), os.path.join(self.home, "backup"))
         self.assertIn("holds 1 conversations", self.run_agent("history", "--import", os.path.join(self.home, "backup")))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class Moved(World):
@@ -361,7 +357,7 @@ class Moved(World):
             # The two agents know the folder by its old name, so a link stays for them.
             self.assertEqual(os.readlink(self.old), self.new)
             with open(self.cache("moved.json")) as f:
-                self.assertEqual(json.load(f), {"pids": [900001, 900002]})
+                self.assertEqual(json.load(f), {"pids": [900001, 900002], "blocks": [], "claude": True})
         # Claude Code finds the conversations and the memory of the folder under both names. So an agent that
         # runs writes on, and after a restart it comes back with its conversation.
         self.assertEqual((os.path.islink(self.claude(self.new)), os.readlink(self.claude(self.old))), (False, self.claude(self.new)))
@@ -373,6 +369,89 @@ class Moved(World):
             projects = json.load(f)["projects"]
         self.assertEqual(projects[self.new], {"hasTrustDialogAccepted": True, "allowedTools": ["Bash(ls)"]})
         self.assertEqual(projects[self.old], projects[self.new])
+
+    def test_the_orchestrator_and_the_waiting_agent_run_in_the_folder_too(self):
+        """They are no lines of the list, so the move notes their panes. The agent that waits has no conversation, and it closes."""
+        for agent in ("claude", "codex"):
+            for path in (self.old, self.cache("moved.json")):
+                if os.path.islink(path) or os.path.isfile(path):
+                    os.remove(path)
+            if os.path.isdir(self.new):
+                os.rename(self.new, self.old)
+            self.world(1)
+            world = self.get()
+            world["sessions"] = [{"id": "s1", "label": "general"}, {"id": "s2", "label": "orchestrator"}]
+            world["panes"] += [{"block": "b5", "window": "w5", "label": "Orchestrator", "pid": 900005, "runs": agent, "dir": self.old, "title": "", "state": "idle", "session": "s2"},
+                               {"block": "b6", "window": None, "label": "rex-agent spare %s %d" % (agent, time.time()), "pid": 900006, "runs": agent,
+                                "dir": self.old, "title": "", "state": "idle", "command": [agent]}]
+            self.put(world)
+            self.assertEqual(len(json.loads(self.run_agent("--json"))["sessions"]), 1)
+            with open(self.cache("moved.json")) as f:
+                self.assertEqual(json.load(f), {"pids": [], "blocks": ["b5", "b6"], "claude": True}, agent)
+            self.assertEqual((os.readlink(self.old), [p["block"] for p in self.get()["panes"]]), (self.new, ["b0", "b1", "b5"]), agent)
+
+    def test_the_link_stays_while_the_orchestrator_from_before_the_move_is_open(self):
+        os.rename(self.old, self.new)
+        with mock.patch.dict(os.environ, self.env):
+            agent = importlib.util.module_from_spec(importlib.util.spec_from_loader("ra", importlib.machinery.SourceFileLoader("ra", CODE)))
+            agent.__loader__.exec_module(agent)
+        pane = lambda block: {"block_id": block, "session_id": "s1", "window_id": "w5"}
+        # The orchestrator is no line of the list. The agent that waited is a pane in a tab, when the New agent button showed it meanwhile.
+        for noted, inputs, panes, stays in ((["b5", "b6"], [pane("b5")], [], True), (["b5", "b6"], [], [pane("b6")], True), (["b5", "b6"], [pane("b7")], [pane("b8")], False),
+                                            # Nobody could note them. Then the link stays while an orchestrator is open.
+                                            (None, [pane("b7")], [], True), (None, [], [], False)):
+            if not os.path.lexists(self.old):
+                os.symlink(self.new, self.old)
+            with open(self.cache("moved.json"), "w") as f:
+                json.dump({"pids": [], "blocks": noted} if noted else {}, f)
+            agent.LAST.update(inputs=inputs, panes=panes)
+            agent.forget_old_history([])
+            self.assertEqual(os.path.islink(self.old), stays, (noted, inputs, panes))
+
+    def test_the_second_part_of_the_move_is_tried_again(self):
+        """The command that moved the folder ended before it, or Claude Code held its file."""
+        state = os.path.join(self.home, ".claude.json")
+        self.write(self.claude(self.old, "memory", "MEMORY.md"), "a note")
+        self.write(state, json.dumps({"projects": {self.old: {"hasTrustDialogAccepted": True}}}))
+        os.rename(self.old, self.new)
+        os.symlink(self.new, self.old)
+        self.write(self.cache("moved.json"), json.dumps({"pids": [], "blocks": []}))
+        os.mkdir(state + ".lock")
+        self.run_agent("--json")
+        with open(self.claude(self.new, "memory", "MEMORY.md")) as f:
+            self.assertEqual((f.read(), os.readlink(self.claude(self.old))), ("a note", self.claude(self.new)))
+        with open(state) as f, open(self.cache("moved.json")) as g:
+            self.assertEqual((list(json.load(f)["projects"]), json.load(g)), ([self.old], {"pids": [], "blocks": []}))
+        # The links stay until this part is done, also when no agent from before the move is open.
+        with mock.patch.dict(os.environ, self.env):
+            agent = importlib.util.module_from_spec(importlib.util.spec_from_loader("ra", importlib.machinery.SourceFileLoader("ra", CODE)))
+            agent.__loader__.exec_module(agent)
+        agent.forget_old_history([])
+        self.assertTrue(os.path.islink(self.old))
+        os.rmdir(state + ".lock")
+        self.run_agent("--json")
+        with open(state) as f, open(self.cache("moved.json")) as g:
+            self.assertEqual((sorted(json.load(f)["projects"]), json.load(g)), (sorted([self.old, self.new]), {"pids": [], "blocks": [], "claude": True}))
+        agent.forget_old_history([])
+        self.assertEqual([os.path.lexists(path) for path in (self.old, self.claude(self.old), self.cache("moved.json"))], [False] * 3)
+        self.assertTrue(os.path.isfile(self.claude(self.new, "memory", "MEMORY.md")))
+
+    def test_a_link_of_the_user_stays_and_the_new_name_leads_to_the_same_folder(self):
+        disk = os.path.join(self.home, "disk", "history")
+        os.makedirs(os.path.dirname(disk))
+        os.rename(self.old, disk)
+        os.symlink(disk, self.old)
+        self.write(self.claude(disk, ONE + ".jsonl"), line("user", "Fix the calendar sync", cwd=disk))
+        self.run_agent("history", "--sync")
+        self.assertEqual((os.readlink(self.new), os.readlink(self.old), os.path.exists(self.cache("moved.json"))), (disk, disk, False))
+        self.assertIn("Fix the calendar sync", self.run_agent("history", "calendar"))
+        self.assertEqual(sorted(os.listdir(os.path.dirname(disk))), ["history"])
+        # The link is not one that rex-agent made, so it is never removed.
+        with mock.patch.dict(os.environ, self.env):
+            agent = importlib.util.module_from_spec(importlib.util.spec_from_loader("ra", importlib.machinery.SourceFileLoader("ra", CODE)))
+            agent.__loader__.exec_module(agent)
+        agent.forget_old_history([])
+        self.assertEqual((os.readlink(self.new), os.readlink(self.old)), (disk, disk))
 
     def test_nothing_moves_when_the_new_folder_is_there(self):
         self.write(os.path.join(self.new, "INDEX.md"), "new")
@@ -393,7 +472,7 @@ class Moved(World):
             for short, command in (("aaaa1111", ["claude", "--resume", ONE]), ("01a26c9b-3c4c", ["codex", "resume", CART])):
                 self.world(0)
                 self.assertIn("Opened in a new tab", self.run_agent("history", "--resume", short))
-                self.assertEqual([(p["command"], p["dir"]) for p in self.claudes()], [(command, self.new)], (link, short))
+                self.assertEqual([(bare(p["command"]), p["dir"]) for p in self.claudes()], [(command, self.new)], (link, short))
             # Claude Code deleted the conversation, and it is back.
             self.assertTrue(os.path.isfile(self.claude(self.new, ONE + ".jsonl")))
             os.remove(self.claude(self.new, ONE + ".jsonl"))
@@ -425,3 +504,6 @@ class Moved(World):
         agent.forget_old_history([])
         self.assertTrue(os.path.isdir(self.old))
 
+
+if __name__ == "__main__":
+    unittest.main()
