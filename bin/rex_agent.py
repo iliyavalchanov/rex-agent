@@ -3123,8 +3123,8 @@ def cmd_sound(args):
 
 
 GROUPS = {"reminder": "Reminders", "needs you": "Needs you", "error": "Failed", "done": "Done, not read yet", "working": "Working", "idle": "Idle", "unknown": "Unknown"}
-# The background of the selected line and of a button, for the dark and the light theme of Rex.
-TINTS = {"dark": ("48;2;46;36;80", "48;2;32;35;46"), "light": ("48;2;236;228;253", "48;2;238;235;242")}
+# The colours of the selected line and of a button, for the dark and the light theme of Rex.
+TINTS = {"dark": ("48;2;46;36;80;38;2;232;230;238", "48;2;32;35;46;38;2;232;230;238"), "light": ("48;2;236;228;253;38;2;23;19;31", "48;2;238;235;242;38;2;23;19;31")}
 SELF = os.path.join(HOME, ".local", "bin", NAME)
 if not os.path.exists(SELF):
     SELF = PROGRAM

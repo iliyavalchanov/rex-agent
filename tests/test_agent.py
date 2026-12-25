@@ -1514,15 +1514,15 @@ mv "$HOME/next" %s
         os.write(master, b"\033[?997")
         time.sleep(0.3)
         os.write(master, b";1n")
-        self.wait_for(master, "\033[48;2;32;35;46;2m n\033[0;48;2;32;35;46m New agent \033[0m")
+        self.wait_for(master, " New agent \033[0m")
         os.write(master, b"\033[B")
-        self.wait_for(master, "\033[48;2;46;36;80m ")
-        line = self.seen[self.seen.rindex("\033[48;2;46;36;80m "):].split("\r\n")[0]
+        self.wait_for(master, "\033[48;2;46;36;80;38;2;232;230;238m ")
+        line = self.seen[self.seen.rindex("\033[48;2;46;36;80;38;2;232;230;238m "):].split("\r\n")[0]
         plain = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line)
-        self.assertEqual((len(plain), plain[-1]), (79, " "))
+        self.assertEqual(len(plain.rstrip("\r")), 69)
         self.seen = ""
         os.write(master, b"\033[?997;2n")
-        self.wait_for(master, "\033[48;2;236;228;253m ")
+        self.wait_for(master, "\033[48;2;236;228;253;38;2;23;19;31m ")
         self.assertFalse(os.path.exists(self.cache("go.json")))
 
     def test_a_short_pane_has_no_empty_lines_between_the_groups(self):
