@@ -221,7 +221,7 @@ async function makeIdle($: EngineInterface, agent: Agent) {
   }
 
   const { exitCode, stdout, stderr } = await $.process.run([await pathOf($, home), 'idle', agent.block], {
-    timeoutMs: 15_000,
+    timeoutMs: 40_000,
   })
 
   if (exitCode !== 0) {

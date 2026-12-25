@@ -2127,6 +2127,189 @@ mv "$HOME/next" %s
         self.assertEqual(len(self.claudes()), 25)
 
 
+class Asleep(World):
+    """Idle means asleep: the agent has no process and no tab, and its line stays in the list."""
+    open, wait_for, until = List.open, List.wait_for, List.until
+    saved, settle = List.saved, List.settle
+
+    def rows(self):
+        return json.loads(self.run_agent("--json"))["sessions"]
+
+    def asleep(self):
+        try:
+            with open(self.cache("asleep.json")) as f:
+                return [x["id"] for x in json.load(f)]
+        except OSError:
+            return []
+
+    def claude(self, state="done", sid="aaaa1111", title="Calendar repair", block=1, **more):
+        """An agent of Claude Code that runs as a process, with a conversation that the history holds."""
+        self.saved(sid, title, 0)
+        with open(os.path.join(self.home, ".claude", "projects", "-p", sid + ".jsonl"), "a") as f:
+            f.write('{"type":"user","message":{"role":"user","content":"hello"}}\n')
+        pid = self.process()
+        world = self.get()
+        world["panes"][block].update(dict(state=state, pid=pid, title=title, exits=True), **more)
+        self.put(world)
+        os.makedirs(os.path.join(self.home, ".claude", "sessions"), exist_ok=True)
+        with open(os.path.join(self.home, ".claude", "sessions", "%d.json" % pid), "w") as f:
+            json.dump({"pid": pid, "sessionId": sid, "cwd": self.home, "status": "idle"}, f)
+        return pid
+
+    def codex(self, state="done"):
+        """An agent of Codex with a conversation that the history holds."""
+        shop = Places.repository(self, "shop")
+        self.saved(List.CODEX_ID, "Fix the cart", 0, folder=shop, agent="codex")
+        self.world(1, screen="› ")
+        world = self.get()
+        world["panes"][1].update(runs="codex", title="Fix the cart | shop", dir=shop, state=state)
+        self.put(world)
+        os.makedirs(os.path.join(self.home, ".codex"), exist_ok=True)
+        db = sqlite3.connect(os.path.join(self.home, ".codex", "state_5.sqlite"))
+        db.execute("CREATE TABLE threads(id TEXT, rollout_path TEXT, archived INTEGER, cwd TEXT, name TEXT, title TEXT, model TEXT)")
+        db.execute("INSERT INTO threads VALUES (?, '', 0, ?, NULL, 'Fix the cart', 'gpt')", (List.CODEX_ID, shop))
+        db.commit()
+        db.close()
+        return shop
+
+    def test_i_puts_an_agent_to_sleep_and_enter_wakes_it(self):
+        self.world(2)
+        self.claude()
+        master = self.open()
+        self.wait_for(master, "Calendar repair")
+        self.wait_for(master, "2 open")
+        os.write(master, b"\x1b[B")
+        time.sleep(0.3)
+        os.write(master, b"i")
+        self.until(lambda: [p["block"] for p in self.claudes()] == ["b2"], master=master)
+        self.assertEqual(self.get()["sent"][:2], [["send", "b1", "/exit"], ["send-key", "b1", "enter"]])
+        self.assertEqual(self.asleep(), ["aaaa1111"])
+        self.seen = ""
+        self.wait_for(master, "1 open")
+        self.assertIn("Calendar repair", self.settle(master))
+        row = next(n for n, line in enumerate(self.settle(master).split("\r\n"), 1) if "Calendar repair" in line)
+        os.write(master, b"\x1b[<0;10;%dM\x1b[<0;10;%dm" % (row, row))
+        self.until(lambda: len(self.claudes()) == 2, master=master)
+        self.assertEqual(self.claudes()[-1]["command"], ["claude", "--resume", "aaaa1111"])
+        self.until(lambda: self.asleep() == [], master=master)
+
+    def test_codex_sleeps_and_wakes_too(self):
+        shop = self.codex()
+        self.assertIn("is idle now. It sleeps", self.run_agent("idle", "fix the cart"))
+        self.assertEqual((self.claudes(), self.asleep()), ([], [List.CODEX_ID]))
+        row = self.rows()[0]
+        self.assertEqual((row["topic"], row["agent"], row["state"], row["asleep"], row["rex"]), ("Fix the cart", "codex", "idle", True, None))
+        self.assertIn("0 open", self.run_agent("above"))
+        self.assertIn("(asleep)", self.run_agent())
+        self.assertIn("Opened Fix the cart again in a new tab.", self.run_agent("go", "fix the cart"))
+        pane = self.claudes()[-1]
+        self.assertEqual((pane["command"], pane["dir"], self.asleep()), (["codex", "resume", List.CODEX_ID], shop, []))
+        # It wakes in the Rex session of its project.
+        self.assertEqual([s["label"] for s in self.get()["sessions"] if s["id"] == pane["session"]], ["shop"])
+
+    def test_an_agent_with_unsent_text_stays_open(self):
+        self.world(1, screen="❯ half a thought")
+        self.claude(state="idle")
+        self.assertIn("stays open, because its prompt box holds text", self.run_agent("idle", "calendar"))
+        self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+
+    def test_an_agent_that_the_history_does_not_hold_stays_open(self):
+        self.world(1)
+        self.claude(state="idle")
+        os.remove(os.path.join(self.home, ".claude", "projects", "-p", "aaaa1111.jsonl"))
+        os.makedirs(os.path.join(self.home, ".claude", "projects", "q"))
+        with open(os.path.join(self.home, ".claude", "projects", "q", "aaaa1111.jsonl"), "w") as f:
+            f.write('{"type":"user","isSidechain":true,"message":{"role":"user","content":"hello"}}\n')
+        self.assertIn("stays open, because the history does not hold its conversation yet", self.run_agent("idle", "calendar"))
+        self.assertEqual((len(self.claudes()), self.asleep()), (1, []))
+
+    def test_an_agent_with_no_message_closes(self):
+        self.world(1)
+        self.assertIn("It had no message yet.", self.run_agent("idle", "topic 1."))
+        self.assertEqual((self.claudes(), self.asleep()), ([], []))
+
+    def test_a_working_agent_does_not_go_idle(self):
+        self.world(1)
+        self.claude(state="working")
+        self.assertIn("Only a done agent can go idle.", self.run_agent("idle", "calendar", code=3))
+        self.assertEqual((len(self.claudes()), self.asleep()), (1, []))
+
+    def test_an_agent_sleeps_after_one_day_of_rest(self):
+        self.world(2)
+        day = lambda hours: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
+        self.claude(state="done", at=day(30))
+        self.claude(state="done", sid="bbbb2222", title="Pricing page", block=2, at=day(3))
+        master = self.open()
+        self.until(lambda: [p["block"] for p in self.claudes()] == ["b2"], seconds=40, master=master)
+        self.assertEqual(self.asleep(), ["aaaa1111"])
+        self.until(lambda: "1 open" in self.settle(master, 0.3), master=master)
+        shown = self.settle(master)
+        self.assertIn("Calendar repair", shown)
+        self.assertIn("Pricing page", shown)
+        self.assertEqual([p["block"] for p in self.claudes()], ["b2"])
+
+    def test_the_agent_on_the_screen_does_not_sleep_by_itself(self):
+        self.world(1)
+        self.claude(at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 30 * 3600)))
+        world = self.get()
+        world.update(sessions=[{"id": "session:aa", "label": "general"}], active="w1")
+        for pane in world["panes"]:
+            pane["session"] = "session:aa"
+        self.put(world)
+        with open(os.path.join(self.home, "tools", "osascript"), "w") as f:
+            f.write("#!/bin/sh\necho session:aa\n")
+        self.run_agent("idle", "--every")
+        self.assertEqual((len(self.claudes()), self.asleep()), (1, []))
+        world = self.get()
+        world["active"] = "w0"
+        self.put(world)
+        self.run_agent("idle", "--every")
+        self.assertEqual((self.claudes(), self.asleep()), ([], ["aaaa1111"]))
+
+    def test_tell_wakes_an_agent_with_the_text(self):
+        self.codex()
+        self.run_agent("idle", "fix the cart")
+        self.assertIn("Opened in a new tab", self.run_agent("tell", "fix the cart", "round", "once"))
+        pane = self.claudes()[-1]
+        self.assertEqual((pane["command"][:3], pane["command"][-1], self.asleep()), (["codex", "resume", List.CODEX_ID], "round once", []))
+
+    def test_close_and_x_remove_the_line(self):
+        self.codex()
+        self.run_agent("idle", "fix the cart")
+        self.assertIn("Its conversation stays in the history.", self.run_agent("close", "fix the cart"))
+        self.assertEqual((self.rows(), self.asleep()), ([], []))
+        self.world(1, screen="› ")
+        world = self.get()
+        world["panes"][1].update(runs="codex", title="Fix the cart | shop", dir=os.path.join(self.home, "shop"), state="done")
+        self.put(world)
+        self.run_agent("idle", "fix the cart")
+        master = self.open()
+        self.wait_for(master, "Fix the cart")
+        os.write(master, b"\x1b[B")
+        time.sleep(0.3)
+        os.write(master, b"x")
+        self.until(lambda: self.asleep() == [], master=master)
+        self.wait_for(master, "Its conversation stays under l.")
+
+    def test_an_agent_that_the_user_opened_by_hand_is_awake(self):
+        self.codex()
+        os.makedirs(self.cache(""), exist_ok=True)
+        with open(self.cache("asleep.json"), "w") as f:
+            json.dump([{"id": List.CODEX_ID, "agent": "codex", "name": "codex-1", "topic": "Fix the cart", "cwd": self.home, "at": 1}], f)
+        self.assertEqual([(r["topic"], r.get("asleep")) for r in self.rows()], [("Fix the cart", None)])
+        self.assertEqual(self.asleep(), [])
+
+    def test_a_sleeping_agent_takes_no_place_under_the_ceiling(self):
+        self.saved("aaaa1111", "Calendar repair", 0)
+        self.world(24)
+        os.makedirs(self.cache(""), exist_ok=True)
+        with open(self.cache("asleep.json"), "w") as f:
+            json.dump([{"id": "aaaa1111", "agent": "claude", "name": "cal", "topic": "Calendar repair", "cwd": self.home, "at": 1}], f)
+        self.assertIn("24 open", self.run_agent("above"))
+        self.run_agent("go", "calendar")
+        self.assertEqual((len(self.claudes()), self.asleep()), (25, []))
+
+
 class Reminders(World):
     open, wait_for, until = List.open, List.wait_for, List.until
     saved, opened, settle = List.saved, List.opened, List.settle

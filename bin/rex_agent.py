@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.37.0"
+VERSION = "1.38.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -41,6 +41,8 @@ LABELS_OFF = os.path.join(STATE_DIR, "labels-off")
 PROJECT_VIEW = os.path.join(STATE_DIR, "project-view")
 LIMITS_OFF = os.path.join(STATE_DIR, "limits-off")
 CLOSING = os.path.join(STATE_DIR, "closing")
+ASLEEP = os.path.join(STATE_DIR, "asleep.json")
+ASLEEP_LOCK = os.path.join(STATE_DIR, "asleep.lock")
 HOOK_OFF = os.path.join(STATE_DIR, "hook-off")
 UPDATE = os.path.join(STATE_DIR, "update.json")
 UPDATE_OFF = os.path.join(STATE_DIR, "update-off")
@@ -1220,6 +1222,49 @@ def clear_due(row):
     return drop_reminders(lambda x: x.get("id") == rid)
 
 
+def asleep():
+    """The agents that sleep. Idle means asleep: the agent has no process and no tab, and its line stays in the list.
+    Each one is a conversation that opens again from that line."""
+    return [x for x in load(ASLEEP, []) if isinstance(x, dict) and x.get("id")]
+
+
+def change_asleep(change):
+    with locked(ASLEEP_LOCK):
+        items = asleep()
+        result = change(items)
+        save(ASLEEP, items)
+    return result
+
+
+def wake_up(session_id):
+    """The conversation is open again, or the user removed its line."""
+    def drop(items):
+        gone = [x for x in items if x["id"] == session_id]
+        items[:] = [x for x in items if x["id"] != session_id]
+        return gone
+
+    return change_asleep(drop) if any(x["id"] == session_id for x in asleep()) else []
+
+
+def add_asleep(rows, now):
+    """Each agent that sleeps is a row with no pane. One that the user opened again by hand is no longer asleep."""
+    items = asleep()
+    there = {r.get("session_id") for r in rows}
+    # A list can read the open agents a moment before one of them goes to sleep.
+    again = {x["id"] for x in items if x["id"] in there and now - (x.get("at") or 0) > 30}
+    if again:
+        change_asleep(lambda found: found.__setitem__(slice(None), [x for x in found if x["id"] not in again]))
+    for x in items:
+        if x["id"] in there:
+            continue
+        since = x.get("since") or x.get("at")
+        rows.append({"name": x.get("name") or x["id"][:8], "agent": x.get("agent") or "claude", "topic": x.get("topic") or "", "state": "idle",
+                     "kind": None, "activity": None, "age": age_text(now - since if since else None), "age_seconds": int(now - since) if since else None,
+                     "since": since, "subtasks": [], "project": project_of(x.get("cwd") or ""), "cwd": x.get("cwd") or "", "pid": "asleep:%s" % x["id"],
+                     "claude_session_id": x["id"] if x.get("agent") != "codex" else None, "session_id": x["id"], "ship": None, "goal": None,
+                     "model": None, "me": False, "rex": None, "closed": True, "asleep": True})
+
+
 def apply_reminders(rows, now=None):
     """A reminder that is due puts its session at the top of the list. A closed session comes back as a row of its own.
     When the user goes to the pane of a due reminder, the reminder is done."""
@@ -1350,6 +1395,7 @@ def collect(with_detail=False):
             "age": age_text(now - since if since else None),
             "age_seconds": int(now - since) if since else None,
             "since": since,
+            "state_since": since,
             "subtasks": subtasks,
             "project": project_of(cwd),
             "cwd": cwd,
@@ -1394,6 +1440,7 @@ def collect(with_detail=False):
     if thread_of_me:
         own_codex_row(rows, thread_of_me)
     try:
+        add_asleep(rows, now)
         apply_reminders(rows, now)
     except OSError:
         pass
@@ -1757,7 +1804,7 @@ def table(rows, other):
             topic += "  [%s %s%s]" % ("reminder" if r["reminder"]["due"] else "remind", when_text(r["reminder"]["at"]),
                                       ": " + r["reminder"]["note"] if r["reminder"]["note"] else "")
         if r.get("closed"):
-            topic += "  (closed)"
+            topic += "  (asleep)" if r.get("asleep") else "  (closed)"
         if r["me"]:
             topic += "  (this pane)"
         state = "%s %s" % (MARK.get(r["state"], "?"), r["state"])
@@ -1788,6 +1835,8 @@ def find(rows, ref):
 
 
 def need_pane(row):
+    if row.get("asleep"):
+        die("%s sleeps: it is idle, with no process and no tab. `rex-agent go %s` opens it again." % (row["name"], row["name"]), 2)
     if not row["rex"]:
         die("%s does not run in a Rex pane." % row["name"], 2)
     return row["rex"]
@@ -1898,8 +1947,9 @@ def cmd_go(args):
     if row.get("closed"):
         pane, note = wake_closed(row, my_rex_session())
         if not pane:
-            die(note or "%s is not in the history, so it cannot open again. `rex-agent remind --cancel %s` removes the reminder."
-                % (row["topic"] or row["name"], row["reminder"]["id"]), 4)
+            die(note or "%s is not in the history, so it cannot open again. %s"
+                % (row["topic"] or row["name"], "`rex-agent close %s` removes its line." % row["name"] if row.get("asleep")
+                   else "`rex-agent remind --cancel %s` removes the reminder." % row["reminder"]["id"]), 4)
         print("Opened %s again in a new tab.%s" % (row["topic"] or row["name"], " " + note if note else ""))
         return
     p = need_pane(row)
@@ -2006,10 +2056,17 @@ def guard(row, force, action):
 def cmd_tell(args):
     rows, _ = collect()
     row = find(rows, args.session)
-    p = need_pane(row)
     text = " ".join(args.text).strip() if args.text else sys.stdin.read().strip()
     if not text:
         die("No text to send.", 2)
+    if row.get("asleep"):
+        # An agent that sleeps opens again with the text as its next message.
+        found = saved_by_id(row["session_id"])
+        if found is None:
+            die("%s is not in the history, so it cannot open again. `rex-agent close %s` removes its line." % (row["topic"] or row["name"], row["name"]), 4)
+        resume_history(found, text, None)
+        return
+    p = need_pane(row)
     guard(row, args.force, "type into")
     lines = text.split("\n")
     for n, line in enumerate(lines):
@@ -2025,18 +2082,10 @@ def cmd_tell(args):
     print("Typed into %s (%s) and pressed Enter.%s" % (row["name"], row["topic"], note))
 
 
-def cmd_close(args):
-    rows, _ = collect()
-    row = find(rows, args.session)
-    p = need_pane(row)
-    if row["me"]:
-        die("%s is this pane. Refusing to close it." % row["name"], 2)
-    if row["state"] == "working" and not args.force:
-        die("%s is working. Add --force to close it anyway." % row["name"], 3)
-    guard(row, args.force, "close")
-    session_id = codex_thread(row)[0] if row["agent"] == "codex" else row["session_id"]
-    resume = "cd %s && %s %s" % (shlex.quote(row["cwd"]), {"claude": "claude --resume", "codex": "codex resume"}[row["agent"]], session_id) if session_id else None
-    if not args.force:
+def end_agent(row, force=False):
+    """Exit an agent and close its pane. Returns the reason when it did not exit."""
+    p = row["rex"]
+    if not force:
         rex("send", "-s", p["session_id"], "-b", p["block_id"], "/exit")
         time.sleep(0.3)
         press(p, "enter")
@@ -2044,14 +2093,35 @@ def cmd_close(args):
         while time.time() < deadline and alive(row["pid"]):
             time.sleep(0.5)
         if alive(row["pid"]):
-            die("%s did not exit within 20 seconds. The pane is still open." % row["name"], 4)
+            return "%s did not exit within 20 seconds. The pane is still open." % row["name"]
     try:
         os.makedirs(STATE_DIR, exist_ok=True)
         with open(CLOSING, "w"):
             pass
     except OSError:
         pass
-    rex("block", "close", "-s", p["session_id"], p["block_id"], check=args.force)
+    rex("block", "close", "-s", p["session_id"], p["block_id"], check=force)
+    return None
+
+
+def cmd_close(args):
+    rows, _ = collect()
+    row = find(rows, args.session)
+    if row.get("asleep"):
+        wake_up(row["session_id"])
+        print("Removed %s (%s) from the list. Its conversation stays in the history." % (row["name"], row["topic"]))
+        return
+    need_pane(row)
+    if row["me"]:
+        die("%s is this pane. Refusing to close it." % row["name"], 2)
+    if row["state"] == "working" and not args.force:
+        die("%s is working. Add --force to close it anyway." % row["name"], 3)
+    guard(row, args.force, "close")
+    session_id = codex_thread(row)[0] if row["agent"] == "codex" else row["session_id"]
+    resume = "cd %s && %s %s" % (shlex.quote(row["cwd"]), {"claude": "claude --resume", "codex": "codex resume"}[row["agent"]], session_id) if session_id else None
+    problem = end_agent(row, args.force)
+    if problem:
+        die(problem, 4)
     print("Closed %s (%s)." % (row["name"], row["topic"]))
     if resume:
         print("To bring it back: %s" % resume)
@@ -2082,8 +2152,84 @@ def make_idle(row):
     return None
 
 
+def rests(row, now=None):
+    """True for an open agent that was done or idle for one day. It goes to sleep then. The day starts again when the
+    conversation opens, so an agent that the user woke stays."""
+    return bool(row["rex"] and row["state"] == "idle" and not row["me"] and row.get("state_since")
+                and (now or time.time()) - row["state_since"] > READ_AFTER)
+
+
+def stays_awake(row):
+    """Why an idle agent keeps its process and its tab, or None when it can sleep."""
+    if not row["rex"]:
+        return "it does not run in a Rex pane"
+    if os.path.exists(HISTORY_OFF):
+        return "the history is off, so it could not open again"
+    if not row.get("session_id"):
+        return "its conversation has no ID yet"
+    if row.get("subtasks"):
+        return "a background task of it still runs"
+    if row.get("goal"):
+        return "it has an active goal"
+    try:
+        pending = unsent_text(row)
+    except RexError:
+        pending = None
+    if pending is None:
+        return "its screen shows no prompt box"
+    if pending:
+        return "its prompt box holds text that you did not send"
+    if saved_by_id(row["session_id"]) is None:
+        return "the history does not hold its conversation yet, so it could not open again"
+    return None
+
+
+def go_idle(row, asked=True):
+    """Idle means asleep. The agent exits, its tab closes, and its line stays in the list. Enter on the line opens
+    the conversation again. An agent that the user did not make idle themselves keeps a tab that has no message yet.
+    Returns a problem and a note. One of them is None."""
+    if row.get("asleep"):
+        return "%s is idle already." % row["name"], None
+    if not row["rex"]:
+        return "%s does not run in a Rex pane." % row["name"], None
+    if row["state"] not in AT_REST:
+        return "%s is %s. Only a done agent can go idle." % (row["name"], row["state"] or "unknown"), None
+    if row["me"]:
+        return "%s is this pane. Run `rex-agent idle` with no name." % row["name"], None
+    if unused(row):
+        if not asked:
+            return None, None
+        problem = end_agent(row)
+        return problem, None if problem else "Closed %s. It had no message yet." % row["name"]
+    why = stays_awake(row)
+    if why:
+        problem = make_idle(row) if row["state"] == "done" else None
+        return problem, None if problem else "%s is idle. It stays open, because %s." % (row["name"], why)
+    item = {"id": row["session_id"], "agent": row["agent"], "name": row["name"], "topic": row["topic"], "cwd": row["cwd"],
+            "since": row["since"], "at": int(time.time())}
+    change_asleep(lambda items: items.__setitem__(slice(None), [x for x in items if x["id"] != item["id"]] + [item]))
+    try:
+        problem = end_agent(row)
+    except RexError as e:
+        problem = str(e)
+    if problem:
+        wake_up(item["id"])
+        return problem, None
+    return None, "%s %s · %s" % (MARK["idle"], row["name"], row["topic"])
+
+
 def idle_after_turn(row, limit=3600):
+    """The agent of this pane asked to go idle. It exits when its turn is over, so this waits in a process of its own."""
     p = need_pane(row)
+
+    def rest():
+        now = next((r for r in collect()[0] if r["rex"] and r["rex"]["block_id"] == p["block_id"]), None)
+        if now:
+            go_idle(dict(now, me=False))
+
+    if row["state"] in AT_REST:
+        time.sleep(1)
+        return rest()
     proc = subprocess.Popen([REX, "events", "-s", p["session_id"], "--json"], stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, text=True)
     timer = threading.Timer(limit, proc.terminate)
@@ -2097,13 +2243,26 @@ def idle_after_turn(row, limit=3600):
         except (ValueError, KeyError, TypeError):
             continue
         if not change.get("id") and (change.get("record") or {}).get("state") == "done":
-            make_idle(row)
+            rest()
             break
     proc.terminate()
 
 
 def cmd_idle(args):
     rows, _ = collect()
+    if args.every:
+        # The list asks for this: every idle agent that can sleep goes to sleep.
+        with locked(ASLEEP_LOCK + ".every", wait=False) as mine:
+            shown = shown_session() if mine else None
+            watched = {w.get("focused") for w in LAST.get("windows") or [] if w.get("active") and w.get("session_id") == shown}
+            for row in rows if mine else []:
+                # The agent that is on the screen stays, also after a day.
+                if rests(row) and row["rex"]["block_id"] not in watched:
+                    try:
+                        go_idle(row, asked=False)
+                    except (RexError, OSError):
+                        pass
+        return
     if args.session:
         row = find(rows, args.session)
     else:
@@ -2113,16 +2272,18 @@ def cmd_idle(args):
     if args.after_turn:
         idle_after_turn(row)
         return
-    if row["me"] and row["state"] == "working":
+    if row["me"] and row["state"] in ACTIVE + AT_REST:
         p = need_pane(row)
         subprocess.Popen([sys.executable, PROGRAM, "idle", p["block_id"], "--after-turn"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        print("%s goes idle when this turn ends." % row["name"])
+        print("%s goes idle %s. It sleeps then: its tab closes, and its line stays in the list. Enter on that line opens it again."
+              % (row["name"], "now" if row["state"] in AT_REST else "when this turn ends"))
         return
-    problem = make_idle(row)
+    problem, note = go_idle(row)
     if problem:
         die(problem, 3)
-    print("%s (%s) is idle now." % (row["name"], row["topic"]))
+    print(note if note and not note.startswith(MARK["idle"]) else
+          "%s (%s) is idle now. It sleeps: no process runs, and its line stays in the list. `rex-agent go %s` opens it again." % (row["name"], row["topic"], row["name"]))
 
 
 def label_of(row):
@@ -2648,7 +2809,7 @@ def cmd_share(args):
     lock, dirty, stop = threading.Lock(), threading.Event(), threading.Event()
     listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
     server, ended, hosted = "server", set(), set()
-    usage = {"busy": time.time(), "running": False, "pids": set(), "closed": False, "copy": None}
+    usage = {"busy": time.time(), "running": False, "pids": set(), "closed": False, "copy": None, "rest": None, "tried": {}}
     mark = source()
 
     def row_key(r):
@@ -2814,6 +2975,22 @@ def cmd_share(args):
 
         threading.Thread(target=run, daemon=True).start()
 
+    def rest_idle(rows):
+        """Idle means asleep: an agent that was done or idle for one day exits, and its line stays. One that cannot sleep,
+        because of a task, a goal or unsent text, is tried again after ten minutes."""
+        now, tried = time.time(), usage["tried"]
+        if DEMO or (usage["rest"] and usage["rest"].poll() is None):
+            return
+        due = [r["rex"]["block_id"] for r in rows if rests(r, now) and now - tried.get(r["rex"]["block_id"], 0) > 600]
+        if not due:
+            return
+        for block in [b for b in tried if now - tried[b] > 3600]:
+            del tried[block]
+        tried.update((block, now) for block in due)
+        usage["rest"] = subprocess.Popen(["/usr/bin/nice", "-n", "10", sys.executable, PROGRAM, "idle", "--every"],
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        threading.Thread(target=lambda proc=usage["rest"]: (proc.wait(), dirty.set()), daemon=True).start()
+
     def keep_history(rows):
         """Another process copies the sessions, so that the list stays quick. A closed session is copied soon."""
         pids = {r["pid"] for r in rows}
@@ -2889,7 +3066,7 @@ def cmd_share(args):
             jobs = (lambda: announce(rows + [{"rex": {"block_id": one["block"]}, "pid": one["block"], "state": one["state"], "since": one["since"],
                                               "goal": None, "name": INPUT_LABEL, "topic": ""} for one in inputs]),
                     lambda: follow_labels(rows, owned), lift, lambda: leave_lists(rows, worked), rename_lists, lambda: keep_history(rows), start_waiting,
-                    lambda: forget_old_history(rows))
+                    lambda: forget_old_history(rows), lambda: rest_idle(rows))
             for job in jobs:
                 try:
                     job()
@@ -3493,7 +3670,7 @@ def cmd_ui(args):
                     tail = "%s %s · %s" % (MARK["reminder"], when_text(rem["at"], now), tail)
                 elif rem and rem["note"]:
                     tail = "%s · %s" % (clip(rem["note"], max(8, cols // 3)), tail)
-                if r.get("closed"):
+                if r.get("closed") and not r.get("asleep"):
                     tail = "closed · %s" % tail
                 tail += COST if costly(r) else ""
                 goal, wait = GOAL_CELLS if r["goal"] else 0, WAIT_CELLS if backgrounded(r) else 0
@@ -3821,8 +3998,22 @@ def cmd_ui(args):
                 state["selected"] = state["current"]
         redraw.set()
 
+    def to_sleep(row):
+        """The i key: the selected agent goes idle. It exits first, and that takes a moment."""
+        def run():
+            try:
+                problem, note = go_idle(row)
+            except (Exception, SystemExit) as e:
+                problem, note = str(e) if isinstance(e, RexError) else "%s did not go idle. Try again." % row["name"], None
+            with lock:
+                state["note"] = problem or note or ""
+            dirty.set()
+            redraw.set()
+
+        threading.Thread(target=run, daemon=True).start()
+
     def wake(row):
-        """A reminder of a closed session: continue it in a new tab, and the reminder is done."""
+        """An agent that sleeps, or the reminder of a closed conversation: continue it in a new tab. A reminder is done then."""
         with lock:
             if state["starting"] or DEMO:
                 return
@@ -3837,7 +4028,8 @@ def cmd_ui(args):
             try:
                 note = wake_closed(row, home)[1]
                 if note is None:
-                    note = "This conversation is not in the history, so it cannot open again. Press x to remove the reminder."
+                    note = "This conversation is not in the history, so it cannot open again. Press x to remove %s." % (
+                        "the reminder" if row.get("reminder") else "its line")
             except (Exception, SystemExit) as e:
                 note = str(e) if isinstance(e, RexError) else "The conversation did not open. Try again."
             with lock:
@@ -4202,10 +4394,14 @@ def cmd_ui(args):
                 pick(row=selected_row())
             elif token == "x":
                 row = selected_row()
-                if row and row.get("reminder"):
+                if row and (row.get("reminder") or row.get("asleep")):
                     try:
-                        gone = drop_reminders(lambda x, row=row: x.get("status") == "set" and belongs(x, row))
-                        note = "Removed the reminder of %s." % (row["topic"] or row["name"]) if gone else ""
+                        if row.get("reminder"):
+                            gone = drop_reminders(lambda x, row=row: x.get("status") == "set" and belongs(x, row))
+                            note = "Removed the reminder of %s." % (row["topic"] or row["name"]) if gone else ""
+                        else:
+                            wake_up(row["session_id"])
+                            note = "Removed %s. Its conversation stays under l." % (row["topic"] or row["name"])
                     except OSError as e:
                         note = str(e)
                     with lock:
@@ -4229,11 +4425,7 @@ def cmd_ui(args):
                 with lock:
                     row = next((r for r in state["rows"] if row_key(r) == state["selected"]), None)
                 if row:
-                    note = make_idle(row) or "%s %s · %s" % (MARK["idle"], row["name"], row["topic"])
-                    with lock:
-                        state["note"] = note
-                    dirty.set()
-                    redraw.set()
+                    to_sleep(row)
             elif token == "r":
                 load_limits(60)
                 look_for_release(60)
@@ -4344,9 +4536,9 @@ SHORTCUTS = (
     ("o", "orchestrator: tell your agents what to do"),
     ("Tab", "Claude Code or Codex for both"),
     ("l", "closed conversations: continue one, or open a copy"),
-    ("i", "make the selected agent idle"),
+    ("i", "make the selected agent idle: it sleeps, and Enter wakes it"),
     ("m", "remind me: bring the selected agent back later"),
-    ("x", "remove the reminder of the selected agent"),
+    ("x", "remove the reminder of the selected agent, or the line of an idle one"),
     ("y e n", "set, change or dismiss a reminder that an agent proposes"),
     ("g", "show or hide project names"),
     ("p", "above a new Codex agent: move this list to the side"),
@@ -4392,12 +4584,12 @@ The message can be about the other agents, about earlier work, or about somethin
 
 rex-agent --json --detail          every open agent now, with its last prompt and last reply
 rex-agent show NAME -n 60          the end of the screen of an agent
-rex-agent tell NAME "text"         type an instruction into the prompt of an agent and press Enter
+rex-agent tell NAME "text"         type an instruction into the prompt of an agent and press Enter; an idle agent sleeps, and this opens it again with the text
 rex-agent press NAME KEY...        press keys in the pane of an agent, for example: 1, enter, esc, down
 rex-agent start --dir FOLDER --name NAME "prompt"      start an agent in a new tab; --agent codex starts Codex
 rex-agent start --batch '[{"dir": "...", "name": "...", "prompt": "..."}]'    start many with one command
 rex-agent close NAME               exit an agent and close its pane
-rex-agent idle NAME                make a done agent idle
+rex-agent idle NAME                make a done agent idle: it exits and uses no memory, and its line stays in the list
 rex-agent remind WHEN "note" --session NAME    propose a reminder that brings an agent back at a time; the user sets it in the list
 rex-agent go NAME                  move the user's view to an agent, only when they ask to go there
 rex-agent history "words"          search every saved conversation, also the ones of closed agents; prints ID, folder and title
@@ -4665,7 +4857,7 @@ def board(rows):
     for r in rows:
         state = r["state"] + (" (%s)" % r["kind"] if r["kind"] else "")
         marks = [m for m, on in (("has a commit to ship", to_ship(r)), ("merged its pull request", merged(r)), ("nothing left to do", nothing_left(r)), ("has a goal", r["goal"]), ("uses %s, the most expensive kind of model" % r["model"], costly(r)), ("background task runs", backgrounded(r))) if on]
-        lines.append("- " + " | ".join([r["name"], r["agent"], state, r["age"], "tab %s" % r["rex"]["tab"] if r["rex"] else "closed" if r.get("closed") else "outside Rex",
+        lines.append("- " + " | ".join([r["name"], r["agent"], state, r["age"], "tab %s" % r["rex"]["tab"] if r["rex"] else "asleep" if r.get("asleep") else "closed" if r.get("closed") else "outside Rex",
                                         tilde(r["cwd"]), clip(r["topic"], 70)] + marks))
         for name, text in (("last prompt", clip(r.get("last_prompt") or "", 200)), ("end of the last reply", (r.get("last_reply") or "")[-500:])):
             if text.strip():
@@ -5700,6 +5892,8 @@ def reopen(s, copy=False, home=None):
     else:
         bring_back(s, place)
     pane, note = open_tab({"agent": agent, "dir": place, "session": home, "resume": s["id"], "fork": copy, "topic": s["title"]})
+    if pane and not copy:
+        wake_up(s["id"])
     if pane and place != renamed(s["cwd"]):
         note = "Its folder is gone, so it opened in %s." % tilde(place)
     return pane, note
@@ -5737,6 +5931,8 @@ def resume_history(s, prompt, folder, copy=False):
     if refused:
         die("The queue is full. It holds at most %d." % MAX_QUEUE, 4)
     waits = any(i.get("resume") == s["id"] and bool(i.get("fork")) == copy for i in line)
+    if not waits and not copy:
+        wake_up(s["id"])
     print("%s: %s." % ("It waits in the queue, because at most %d agents run at once" % MAX_SESSIONS if waits else "Opened a copy in a new tab" if copy else "Opened in a new tab",
                        clip(s["title"], 80)))
 
@@ -6022,6 +6218,7 @@ def cmd_doctor(args):
         check("history: %d saved conversations in %s" % (saved, HISTORY), os.path.exists(HISTORY_DB), "Run `rex-agent history --sync`.")
     if all(checks):
         rows, other = collect()
+        rows = open_sessions(rows)
         print("\n%d agent%s found, %d other pane%s." % (len(rows), "" if len(rows) == 1 else "s", other, "" if other == 1 else "s"))
     sys.exit(0 if all(checks) else 1)
 
@@ -6085,13 +6282,14 @@ def main():
     whole = sub.add_parser("home", help="open an agent here that knows every open agent and every saved conversation; the same as rex")
     whole.add_argument("--agent", choices=AGENTS, help="claude or codex; Claude Code when both are installed")
     whole.set_defaults(func=cmd_home)
-    close = sub.add_parser("close", help="exit an agent and close its pane")
+    close = sub.add_parser("close", help="exit an agent and close its pane; for an idle agent, remove its line")
     close.add_argument("session", metavar="agent")
     close.add_argument("--force", action="store_true")
     close.set_defaults(func=cmd_close)
-    idle = sub.add_parser("idle", help="make a done agent idle; a done agent also goes idle after one day")
+    idle = sub.add_parser("idle", help="make a done agent idle: it exits and its line stays in the list; a done agent also goes idle after one day")
     idle.add_argument("session", metavar="agent", nargs="?", help="the agent; when omitted, the one in this pane, at the end of its turn")
     idle.add_argument("--after-turn", action="store_true", help=argparse.SUPPRESS)
+    idle.add_argument("--every", action="store_true", help=argparse.SUPPRESS)
     idle.set_defaults(func=cmd_idle)
     remind = sub.add_parser("remind", help="bring an agent back to the top of the list at a time; from an agent, a proposal that the user confirms")
     remind.add_argument("when", nargs="?", help="30m, 3h, 2d, 1w, tomorrow, monday 14:00, 21 dec, 2026-12-21 09:00, 17:30")

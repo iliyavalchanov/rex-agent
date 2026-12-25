@@ -151,6 +151,14 @@ elif args[0] in ("send", "send-key"):
     world["sent"].append([args[0], after("-b"), args[-1]])
     if args[0] == "send" and args[-1] == after("-b"):
         world.setdefault("typed", []).append(sys.stdin.read())
+    if args[0] == "send-key" and world["sent"][-2:-1] == [["send", after("-b"), "/exit"]]:
+        # An agent that a test runs as a real process exits, as Claude Code and Codex do.
+        for p in world["panes"]:
+            if p["block"] == after("-b") and p.get("exits"):
+                try:
+                    os.kill(p["pid"], 9)
+                except ProcessLookupError:
+                    pass
 # A command that only reads must not write, or it undoes what a test changed in the meantime.
 if json.dumps(world) != loaded:
     with open(path + ".tmp", "w") as f:
@@ -261,6 +269,19 @@ class World(unittest.TestCase):
 
     def claudes(self):
         return [p for p in self.get()["panes"] if p["block"] != "b0"]
+
+    def process(self):
+        """The process ID of an agent that runs until /exit comes to its pane, or until the test ends."""
+        pid = int(subprocess.run(["/bin/sh", "-c", "/bin/sleep 600 >/dev/null 2>&1 & echo $!"], capture_output=True, text=True).stdout)
+
+        def end():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+        self.addCleanup(end)
+        return pid
 
     def picture(self, name):
         path = os.path.join(self.home, name)
