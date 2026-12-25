@@ -16,7 +16,6 @@ if [ -f $O/s0.png ]; then
   $F -i $O/s0.png -vf scale=2400:-2:flags=lanczos -frames:v 1 $A/screenshot.png
   $F -i $O/s_api.png -vf scale=2400:-2:flags=lanczos -frames:v 1 $A/screenshot-jump.png
   $F -i $O/s0.png -vf crop=846:750:1702:10 -frames:v 1 $A/list.png
-  $F -i $O/s0.png -vf "crop=1692:888:858:4,scale=1200:630:flags=lanczos" -frames:v 1 $A/og.png
   $F -i $O/phone.png -vf crop=1060:784:1480:10 -frames:v 1 $A/marks.png
   $F -i $O/phone.png -vf crop=700:1165:22:80 -frames:v 1 $A/phone-list.png
   $F -i $O/phone.png -vf crop=700:1165:768:80 -frames:v 1 $A/phone-orchestrator.png
