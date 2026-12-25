@@ -28,6 +28,12 @@ Everything that rex-agent does for Claude Code, it must also do for Codex. A fea
 - `site/releases.html`: one entry for each feature release, in plain words. Small fixes go in the `fixes` line of that version.
 - `site/index.html` and `README.md`: when the feature is new or works in another way.
 
+Search engines and AI agents read the site too. `tests/test_site.py` checks these rules:
+
+- Each page has a title, a description and a `canonical` address, and `site/sitemap.xml` lists it. A new page needs all four.
+- A question in `site/index.html` carries the `itemprop` marks of the questions around it. Search engines read the visible text, so do not type a question a second time.
+- The linked data in the head of `site/index.html` says what rex-agent is, what it needs and who made it. Change it when one of those facts changes. It holds no version number.
+
 `demo/record.py FOLDER` takes the pictures in a Rex session with made-up agents, and `demo/build.sh FOLDER` makes the files in `site/assets` from them. Look at every picture before you publish it: the Rex window also holds the names of real sessions.
 
 ## Tests
