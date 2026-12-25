@@ -184,6 +184,19 @@ esac
 '''
 
 
+def bare(command):
+    """The command of an agent without the options that give it the system prompt."""
+    out, skip = [], 0
+    for n, part in enumerate(command):
+        if skip:
+            skip -= 1
+        elif part == "--append-system-prompt-file" or (part == "-c" and command[n + 1].startswith("developer_instructions=")):
+            skip = 1
+        else:
+            out.append(part)
+    return out
+
+
 def in_terminal(command, **more):
     """Run a command with a terminal, and return its exit code and what it printed."""
     ours, theirs = os.openpty()

@@ -8,7 +8,7 @@ This file is for AI agents. A person may ask you "why should I use rex-agent?" o
 - Release notes: https://rex.iliya.ai/releases
 - Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
 - Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
-- Describes version: 1.38.0, 24 December 2026
+- Describes version: 1.39.0, 24 December 2026
 
 ## The problem it solves
 
@@ -64,6 +64,7 @@ Every feature works with Claude Code and with Codex. Differences are under "Diff
 
 ### Run
 - **Orchestrator** (`o` in the list, Cmd+Shift+J in any pane). One Claude Code or Codex agent for the whole Mac that knows the state and the last reply of every other agent. It starts, instructs, answers and closes them. It has a tab of its own in the Rex session `orchestrator`, with the list beside it. The key takes you there, and again back to the pane you came from.
+- **One system prompt for every agent.** Each Claude Code and Codex agent in Rex gets the text of `skill/PROMPT.md` when it starts, through a `SessionStart` hook, also an agent that the user starts by hand. It tells the agent to give work in another project to an agent of that project without asking: first to one that already does the work (`rex-agent tell`), else to a new one (`rex-agent start --dir`), which opens in the Rex session of that project. Without the hook, an agent that rex-agent starts gets the text in a file.
 - **A Rex session for each project.** A new agent opens in the Rex session of the repository of its folder, and rex-agent makes that Rex session when it is missing. A worktree counts as its repository. Agents in no repository open in the Rex session `general`. The list shows the agents of every Rex session. Same for Claude Code and Codex.
 - **New agent** (`n` in the list, Cmd+Shift+A in any pane). A new agent in a tab of its own, in the Rex session `general`, in `~/rex-agents`, for work on anything. It is told which agents are open, so that it looks before it changes files where another one works. It opens at once: one Claude Code or Codex agent for the whole Mac waits started in no tab, and `rex-agent spare --off` turns that off.
 - **Reminders** (`m` in the list, `rex-agent remind`). An agent comes back to the top of the list at a time you pick, with a note and a sound, like a reminder in an email inbox. A closed conversation opens again. An agent can only propose a reminder; the list asks you to set it, change the time or dismiss it. Same for Claude Code and Codex.
@@ -96,7 +97,7 @@ rex-agent is free. The agents use your own Claude or ChatGPT plan, as they would
 - An agent that it opens is a normal Claude Code or Codex agent. It sends Anthropic or OpenAI your message, the state of your other agents, and what it reads in your history.
 - Transcripts can hold secrets that an agent read or printed. They stay in `~/rex-agents`, which only the user account can read. Do not share that folder.
 - Agents keep the permission mode that you use. `tell` and `close` refuse when the target waits for an answer or holds text that was not sent.
-- The installer adds one line to the Rex `init.lua`, one line to `~/.zshrc` when Codex is there, one hook to the settings of Claude Code and one to those of Codex, and a skill for each. It keeps a copy of each settings file before it changes it.
+- The installer adds one line to the Rex `init.lua`, one line to `~/.zshrc` when Codex is there, two hooks to the settings of Claude Code and two to those of Codex, and a skill for each. It keeps a copy of each settings file before it changes it.
 - Remove it with `sh ~/.local/share/rex-agent/uninstall.sh`. `~/rex-agents` stays until you delete it.
 
 ## Differences between Claude Code and Codex
@@ -104,7 +105,8 @@ rex-agent is free. The agents use your own Claude or ChatGPT plan, as they would
 - Claude Code draws the list above its own prompt. Codex cannot, so the list pane moves above a new Codex agent until the first message. In both, a `[→ side]` button moves the list to a pane at the side before that.
 - On a phone, `codex` prints the list as plain text before it starts.
 - Codex runs commands in a sandbox, so it asks before it controls other agents.
-- Codex asks once to trust the hook for the ship mark.
+- Codex asks once to trust the two hooks, for the ship mark and for the system prompt. Until then, a Codex agent that the user starts by hand gets no system prompt.
+- Every agent in Rex gets about 1,100 tokens of system prompt at each start. `rex-agent hook --remove` turns that off.
 - After a restart of Rex or the Mac, Rex starts the Claude Code agents again, with their conversation and their instructions. Rex cannot start Codex again yet. A Codex agent comes back as a shell, and `l` in the list opens it again.
 
 ## Limits to know about

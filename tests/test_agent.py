@@ -18,7 +18,7 @@ import unicodedata
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fakes import AGENT, CODE, World
+from fakes import AGENT, CODE, World, bare
 
 
 def batch(count, name="s"):
@@ -249,15 +249,15 @@ class Codex(World):
     def test_start(self):
         self.run_agent("start", "--agent", "codex", "--name", "one", "--model", "gpt", "--", "-fix", "it")
         pane, = self.claudes()
-        self.assertEqual(pane["command"], ["codex", "--model", "gpt", "--", "-fix it"])
+        self.assertEqual(bare(pane["command"]), ["codex", "--model", "gpt", "--", "-fix it"])
         self.assertEqual(self.row()["name"], "one")
 
     def test_start_with_pictures(self):
         one = self.picture("one.png")
         self.run_agent("start", "--agent", "codex", "--image", one, "look")
-        self.assertEqual(self.claudes()[-1]["command"], ["codex", "--image=" + one, "--", "look"])
+        self.assertEqual(bare(self.claudes()[-1]["command"]), ["codex", "--image=" + one, "--", "look"])
         self.run_agent("start", "--batch", json.dumps([{"agent": "claude", "prompt": "look", "images": [one]}]))
-        self.assertEqual(self.claudes()[-1]["command"], ["claude", "--", 'look\n\n[Image #1]: @"%s"' % one])
+        self.assertEqual(bare(self.claudes()[-1]["command"]), ["claude", "--", 'look\n\n[Image #1]: @"%s"' % one])
         self.assertIn("is not a picture", self.run_agent("start", "--image", "/no/such.png", "look", code=2))
         self.assertEqual(len(self.claudes()), 2)
 
@@ -275,7 +275,7 @@ class Codex(World):
     def test_only_codex_on_the_mac(self):
         os.remove(os.path.join(self.home, "tools", "claude"))
         self.run_agent("start", "go")
-        self.assertEqual(self.claudes()[0]["command"], ["codex", "--", "go"])
+        self.assertEqual(bare(self.claudes()[0]["command"]), ["codex", "--", "go"])
         self.run_agent("ask", "hello")
         self.assertEqual(self.claudes()[1]["command"][0], "codex")
 
@@ -300,16 +300,20 @@ class Codex(World):
 
         self.assertIn("asks you once to trust", self.run_agent("hook", "--install"))
         there = hooks()
-        self.assertEqual((there["PostToolUse"][0], there["Stop"], len(there["PostToolUse"])), (mine, [mine], 2))
+        self.assertEqual((there["PostToolUse"][0], there["Stop"], len(there["PostToolUse"]), len(there["SessionStart"])), (mine, [mine], 2, 1))
         there["PostToolUse"].append(mine)
         with open(path, "w") as f:
             json.dump({"hooks": there}, f)
         self.assertIn("already has", self.run_agent("hook", "--install"))
         self.assertEqual(hooks(), there)
-        self.assertIn("does not run that hook yet", self.run_agent("doctor", code=1))
+        self.assertIn("does not run the hooks yet", self.run_agent("doctor", code=1))
+        # Codex asks for each hook. One answer is not enough.
         with open(os.path.join(self.home, ".codex", "config.toml"), "w") as f:
             f.write('[hooks.state."%s:post_tool_use:1:0"]\nenabled = true\ntrusted_hash = "x"\n' % path)
-        self.assertNotIn("does not run that hook yet", self.run_agent("doctor", code=1))
+        self.assertIn("does not run the hooks yet", self.run_agent("doctor", code=1))
+        with open(os.path.join(self.home, ".codex", "config.toml"), "a") as f:
+            f.write('[hooks.state."%s:session_start:0:0"]\nenabled = true\ntrusted_hash = "x"\n' % path)
+        self.assertNotIn("does not run the hooks yet", self.run_agent("doctor", code=1))
         self.run_agent("hook", "--remove")
         self.assertEqual(hooks(), {"PostToolUse": [mine, mine], "Stop": [mine]})
 
@@ -605,7 +609,7 @@ class Ceiling(World):
     def test_start(self):
         self.run_agent("start", "--dir", "~", "--name", "one", "--model", "opus", "--", "-fix", "it")
         pane, = self.claudes()
-        self.assertEqual(pane["command"], ["claude", "--name", "one", "--model", "opus", "--", "-fix it"])
+        self.assertEqual(bare(pane["command"]), ["claude", "--name", "one", "--model", "opus", "--", "-fix it"])
         self.assertEqual(pane["dir"], self.home)
 
     def test_start_reads_the_interactive_startup_files(self):
@@ -1440,7 +1444,9 @@ mv "$HOME/next" %s
         note = self.brief(pane)
         self.assertIn("New agent button", note)
         self.assertIn("| claude | idle | ~/project", note)
-        self.assertNotIn("rex-agent tell", note)
+        # The New agent gets the same system prompt as every other agent.
+        self.assertIn("rex-agent tell", note)
+        self.assertIn("Work that belongs to another project", note)
         with open(self.cache("go.json")) as f:
             self.assertEqual(json.load(f)["block_id"], pane["block"])
         self.assertEqual([p for p in self.claudes() if p["label"] == "Orchestrator"], [])
@@ -2125,6 +2131,106 @@ mv "$HOME/next" %s
         master = self.open(rows=40)
         self.wait_for(master, "s25")
         self.assertEqual(len(self.claudes()), 25)
+
+
+class Prompt(World):
+    """Every agent gets one system prompt, however it started. The project keeps it in skill/PROMPT.md."""
+    CORE = "Work that belongs to another project"
+
+    def hook(self, *wrap, **env):
+        """What the hook answers when an agent starts. Without REX_BLOCK, the agent is outside Rex."""
+        env = {key: value for key, value in dict(self.env, **env).items() if value is not None}
+        done = subprocess.run([*wrap] if wrap else [sys.executable, AGENT, "hook"], env=env, text=True, capture_output=True, cwd=self.home,
+                              input=json.dumps({"hook_event_name": "SessionStart", "source": "startup", "cwd": self.home}))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        if not done.stdout.strip():
+            return None
+        out = json.loads(done.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["hookEventName"], "SessionStart")
+        return out["additionalContext"]
+
+    def trust(self):
+        path = os.path.join(self.home, ".codex", "hooks.json")
+        with open(os.path.join(self.home, ".codex", "config.toml"), "w") as f:
+            for place in ("post_tool_use", "session_start"):
+                f.write('[hooks.state."%s:%s:0:0"]\nenabled = true\ntrusted_hash = "x"\n' % (path, place))
+
+    def test_the_hook_gives_it_to_an_agent_that_the_user_started(self):
+        import hashlib
+
+        self.world(2)
+        text = self.hook(CLAUDECODE="1", REX_BLOCK="b1")
+        for part in (self.CORE, "At most 25 agents run at once", "rex-agent start --dir FOLDER", "## The other agents", "no fresh list"):
+            self.assertIn(part, text)
+        self.assertNotIn("sandbox", text)
+        # The list keeps the agents in a file, and the hook reads them there. The agent itself is not among them.
+        with open(self.cache("list-%s.json" % hashlib.sha1(b"1 ").hexdigest()[:8]), "w") as f:
+            json.dump({"rows": [{"name": "one", "agent": "claude", "state": "done", "cwd": self.home, "rex": {"block_id": "b1"}},
+                                {"name": "two", "agent": "codex", "state": "working", "cwd": self.home + "/shop", "rex": {"block_id": "b2"}},
+                                {"name": "three", "agent": "claude", "state": "idle", "cwd": self.home, "rex": None}]}, f)
+        text = self.hook(CLAUDECODE="1", REX_BLOCK="b1")
+        self.assertIn("- two | codex | working | ~/shop\n- three | claude | idle | ~\n", text)
+        self.assertNotIn("- one |", text)
+        # Codex gets the same text, with the note about its sandbox.
+        text = self.hook(REX_BLOCK="b2")
+        self.assertIn(self.CORE, text)
+        self.assertIn("sandbox", text)
+
+    def test_the_hook_says_nothing_outside_rex_and_nothing_twice(self):
+        self.world(1)
+        self.assertIsNone(self.hook(CLAUDECODE="1", REX_BLOCK=None))
+        # An agent that rex-agent started with the text in a file has it already.
+        file = os.path.join(self.cache("briefs"), "x.md")
+        self.assertIsNone(self.hook("/bin/sh", "-c", '"$0" "$1" hook; true', sys.executable, AGENT, file, CLAUDECODE="1", REX_BLOCK="b1"))
+        self.assertIn(self.CORE, self.hook("/bin/sh", "-c", '"$0" "$1" hook; true', sys.executable, AGENT, "/other/x.md", CLAUDECODE="1", REX_BLOCK="b1"))
+        # Codex in ~/rex-agents reads the text from the file that rex-agent wrote there.
+        history = os.path.join(self.home, "rex-agents")
+        os.makedirs(history)
+        with open(os.path.join(history, "AGENTS.override.md"), "w") as f:
+            f.write("x")
+        done = subprocess.run([sys.executable, AGENT, "hook"], env=self.env, text=True, capture_output=True, cwd=history,
+                              input=json.dumps({"hook_event_name": "SessionStart", "cwd": history}))
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
+
+    def test_an_agent_that_rex_agent_starts_gets_it_without_the_hook(self):
+        self.world(1)
+        self.run_agent("start", "--dir", self.home, "go")
+        self.run_agent("start", "--agent", "codex", "--dir", self.home, "go")
+        claude, codex = (p["command"] for p in self.claudes()[-2:])
+        self.assertEqual((claude[:2], claude[3:]), (["claude", "--append-system-prompt-file"], ["--", "go"]))
+        self.assertEqual((codex[:2], codex[3:]), (["codex", "-c"], ["--", "go"]))
+        with open(claude[2]) as f:
+            text = f.read()
+        for part in (self.CORE, "## The other agents", "| claude | idle | ~"):
+            self.assertIn(part, text)
+        with open(re.search(r"file (\S+\.md)\.", codex[2]).group(1)) as f:
+            self.assertIn("sandbox", f.read())
+
+    def test_with_the_hook_a_started_agent_needs_no_file(self):
+        self.world(1)
+        for folder in (".claude", ".codex"):
+            os.makedirs(os.path.join(self.home, folder))
+        self.run_agent("hook", "--install")
+        self.run_agent("start", "--dir", self.home, "go")
+        self.assertEqual(self.claudes()[-1]["command"], ["claude", "--", "go"])
+        # Codex runs a hook only after the user trusts it. Until then the agent gets the file.
+        self.run_agent("start", "--agent", "codex", "--dir", self.home, "go")
+        self.assertEqual(self.claudes()[-1]["command"][:2], ["codex", "-c"])
+        self.trust()
+        self.run_agent("start", "--agent", "codex", "--dir", self.home, "go")
+        self.assertEqual(self.claudes()[-1]["command"], ["codex", "--", "go"])
+        # The user turned the hooks off: the file again.
+        self.run_agent("hook", "--remove")
+        self.run_agent("start", "--dir", self.home, "go")
+        self.assertEqual(self.claudes()[-1]["command"][:2], ["claude", "--append-system-prompt-file"])
+
+    def test_every_other_way_to_start_gives_the_same_text(self):
+        self.world(2)
+        self.run_agent("ask", "--dir", self.home, "how is it")
+        text = self.brief(self.claudes()[-1])
+        for part in (self.CORE, "## How you started", "wrote their first message to you in the list", "2 of 25"):
+            self.assertIn(part, text)
+        self.assertEqual(text.count(self.CORE), 1)
 
 
 class Asleep(World):
