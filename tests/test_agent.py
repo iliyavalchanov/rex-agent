@@ -2236,6 +2236,12 @@ class Prompt(World):
         self.assertEqual(out["hookEventName"], "SessionStart")
         return out["additionalContext"]
 
+    def runs_codex(self, folder=None):
+        """The first pane runs Codex in this folder. Rex shows that, also when no list is open."""
+        world = self.get()
+        world["panes"][1].update(runs="codex", title="", dir=folder or self.home, state="idle")
+        self.put(world)
+
     def trust(self):
         path = os.path.join(self.home, ".codex", "hooks.json")
         with open(os.path.join(self.home, ".codex", "config.toml"), "w") as f:
@@ -2258,8 +2264,8 @@ class Prompt(World):
         text = self.hook(CLAUDECODE="1", REX_BLOCK="b1")
         self.assertIn("- two | codex | working | ~/shop\n- three | claude | idle | ~\n", text)
         self.assertNotIn("- one |", text)
-        # Codex gets the same text, with the note about its sandbox.
-        text = self.hook(REX_BLOCK="b2")
+        # Codex gets the same text, with the note about its sandbox. The list shows a Codex agent in its folder.
+        text = self.hook(event={"cwd": self.home + "/shop"}, REX_BLOCK="b2")
         self.assertIn(self.CORE, text)
         self.assertIn("sandbox", text)
 
@@ -2330,8 +2336,17 @@ class Prompt(World):
         # A conversation that the list does not know yet: a Codex agent in the same folder is enough.
         text = self.hook(event={"cwd": shop, "session_id": "t9"}, REX_BLOCK=None)
         self.assertTrue(self.CORE in text and "- cart | codex | idle | ~/shop\n" in text)
-        # Codex in a folder where the list shows no Codex agent, with no REX_BLOCK: outside Rex.
-        self.assertIsNone(self.hook(event={"cwd": self.home + "/other", "session_id": "t9"}, REX_BLOCK=None))
+        # Codex in a folder where the list shows no Codex agent: outside Rex, also when the process of Codex started in a pane of Rex.
+        for block in (None, "b1"):
+            self.assertIsNone(self.hook(event={"cwd": self.home + "/other", "session_id": "t9"}, REX_BLOCK=block))
+        # An agent that rex-agent started there a moment ago is not in the list yet. It gets the text.
+        with open(self.cache("started.json"), "w") as f:
+            json.dump([{"block": "b5", "at": time.time(), "dir": self.home + "/other", "clean": False}], f)
+        self.assertTrue(self.CORE in self.hook(event={"cwd": self.home + "/other", "session_id": "t9"}, REX_BLOCK=None))
+        os.remove(self.cache("started.json"))
+        # An agent that the user started by hand a moment ago is not in the list yet either. Rex shows its pane.
+        self.runs_codex(self.home + "/other")
+        self.assertTrue(self.CORE in self.hook(event={"cwd": self.home + "/other", "session_id": "t9"}, REX_BLOCK=None))
 
     def test_a_run_with_no_user_gets_nothing(self):
         self.world(1)
@@ -2343,6 +2358,7 @@ class Prompt(World):
         with open(codex, "w") as f:
             f.write('#!/bin/sh\nshift $(($# - 2))\n"$1" "$2" hook\n')
         os.chmod(codex, 0o755)
+        self.runs_codex()
         for words in (["exec"], ["-m", "gpt-5", "exec"], ["--sandbox=read-only", "e"]):
             self.assertIsNone(self.hook(codex, *words, sys.executable, AGENT, REX_BLOCK="b1"), words)
         for words in ([], ["-m", "gpt-5"], ["resume", "t1"]):
@@ -2354,6 +2370,8 @@ class Prompt(World):
         with open(path, "w") as f:
             f.write('{"type":"user"}\n')
         for env in ({"CLAUDECODE": "1"}, {}):
+            if not env:
+                self.runs_codex()
             again = {"source": "resume", "transcript_path": path}
             # A conversation from before this text gets it at its first return.
             text = self.hook(event=again, REX_BLOCK="b1", **env)
@@ -2487,6 +2505,109 @@ class Reports(World):
                 f.write(json.dumps({"type": role, "timestamp": at, "message": {"role": role, "content": content}}) + "\n")
         return pid
 
+    def threads(self, *found):
+        """The conversations that Codex knows: the ID, the folder and the title of each."""
+        os.makedirs(os.path.join(self.home, ".codex"), exist_ok=True)
+        db = sqlite3.connect(os.path.join(self.home, ".codex", "state_5.sqlite"))
+        db.execute("CREATE TABLE IF NOT EXISTS threads(id TEXT, rollout_path TEXT, archived INTEGER, cwd TEXT, name TEXT, title TEXT, model TEXT)")
+        db.executemany("INSERT INTO threads VALUES (?, '', 0, ?, NULL, ?, 'gpt')", found)
+        db.commit()
+        db.close()
+
+    def add(self, sid, *lines):
+        """More lines for the transcript of a Claude Code agent: (seconds ago, the line without its time)."""
+        with open(os.path.join(self.home, ".claude", "projects", "-p", sid + ".jsonl"), "a") as f:
+            for ago, line in lines:
+                f.write(json.dumps(dict(line, timestamp=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - ago)))) + "\n")
+
+    def test_a_message_that_claude_code_took_in_during_a_turn_counts(self):
+        said = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "NEW: the cart is fixed."}]}}
+        self.world(2)
+        self.run_agent("tell", "topic 2.", "fix the cart", CLAUDECODE="1", REX_BLOCK="b1")
+        self.earlier(100)
+        # A note of a background task is no message, so the work is not in the transcript yet.
+        self.turn("b2", (500, "user", "an older question"), (400, "assistant", "OLD: the report about last week."))
+        self.add("cccc3333", (95, {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "task-notification",
+                                                                       "origin": {"kind": "task-notification"}, "prompt": "a task ended"}}))
+        self.run_agent("report")
+        self.assertEqual((self.get()["sent"][2:], len(self.waits())), ([], 1))
+        # Claude Code took the work in while it was busy. It keeps such a message in another form than a typed one.
+        self.add("cccc3333", (90, {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"},
+                                                                       "prompt": "fix the cart"}}), (60, said))
+        self.run_agent("report")
+        self.assertTrue("NEW: the cart is fixed." in self.typed("b1") and "OLD" not in self.typed("b1"))
+        self.assertEqual(self.waits(), [])
+        # A typed message that starts with a tag is a message too.
+        self.run_agent("tell", "topic 2.", "<task>and the tests</task>", CLAUDECODE="1", REX_BLOCK="b1")
+        self.earlier(100)
+        self.turn("b2", (400, "assistant", "OLD: the report about last week."))
+        self.add("cccc3333", (90, {"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "<task>and the tests</task>"}}),
+                 (60, dict(said, message={"role": "assistant", "content": [{"type": "text", "text": "TESTS: they pass."}]})))
+        self.run_agent("report")
+        self.assertIn("TESTS: they pass.", self.typed("b1"))
+
+    def test_an_agent_with_an_error_reports_and_one_with_a_goal_waits(self):
+        self.world(2)
+        self.run_agent("tell", "topic 2.", "fix the cart", CLAUDECODE="1", REX_BLOCK="b1")
+        self.earlier(100)
+        # The agent goes on by itself while its goal is active. The real result comes later.
+        self.turn("b2", (90, "user", "fix the cart"), (60, "assistant", "FIRST: I look at the cart."))
+        self.add("cccc3333", (80, {"type": "attachment", "attachment": {"type": "goal_status", "met": False, "condition": "the cart works"}}))
+        self.run_agent("report")
+        self.assertEqual((self.get()["sent"][2:], len(self.waits())), ([], 1))
+        # The turn ended with an error. That is the end of the work, and the agent that waits must know it.
+        self.turn("b2", (90, "user", "fix the cart"), (60, "assistant", "LAST: the build broke."), state="error")
+        self.run_agent("report")
+        self.assertTrue("stopped with an error" in self.typed("b1") and "LAST: the build broke." in self.typed("b1"))
+        self.assertEqual(self.waits(), [])
+
+    def test_the_reply_of_the_turn_goes_back_also_when_the_agent_went_on(self):
+        self.world(2)
+        self.run_agent("tell", "topic 2.", "fix the cart", CLAUDECODE="1", REX_BLOCK="b1")
+        self.earlier(100)
+        self.turn("b2", (90, "user", "fix the cart"), (60, "assistant", "RESULT: the cart is fixed."))
+        # The agent that waits holds text of the user, so the result waits.
+        self.put(dict(self.get(), screen="\u276f half a thought"))
+        self.run_agent("report")
+        self.assertEqual((self.get()["sent"][2:], len(self.waits())), ([], 1))
+        # The other agent got a new message from the user meanwhile and answered it.
+        self.turn("b2", (90, "user", "fix the cart"), (60, "assistant", "RESULT: the cart is fixed."), (30, "user", "and now the menu"), (20, "assistant", "LATER: the menu."))
+        self.put(dict(self.get(), screen="\u276f "))
+        self.run_agent("report")
+        self.assertTrue("RESULT: the cart is fixed." in self.typed("b1") and "LATER" not in self.typed("b1"))
+
+    def test_the_codex_orchestrator_gets_its_results_in_its_own_pane(self):
+        history = os.path.join(self.home, "rex-agents")
+        os.makedirs(history, exist_ok=True)
+        self.world(1, screen="\u203a ")
+        world = self.get()
+        world["panes"].append({"block": "b9", "window": "w9", "label": "Orchestrator", "pid": 900009, "runs": "codex", "dir": history, "title": "", "state": "idle"})
+        self.put(world)
+        self.threads(("t7", history, "Orchestrate"))
+        # Codex runs the commands of all its agents in one process, so REX_BLOCK names the pane of another agent here.
+        self.run_agent("start", "--dir", self.home, "go", CODEX_THREAD_ID="t7", REX_BLOCK="b1")
+        self.assertEqual([(x["to"]["block"], x["to"]["session_id"], x["to"]["agent"]) for x in self.waits()], [("b9", "t7", "codex")])
+        self.earlier()
+        self.done(self.claudes()[-1]["block"])
+        self.run_agent("report")
+        self.assertIn("The cart is fixed.", self.typed("b9"))
+        self.assertEqual((self.typed("b1"), self.waits()), ("", []))
+
+    def test_a_codex_agent_that_the_list_does_not_know_gets_no_result_in_another_pane(self):
+        self.world(2, screen="\u203a ")
+        world = self.get()
+        for pane in world["panes"][1:]:
+            pane.update(runs="codex", title="", state="idle")
+        self.put(world)
+        self.threads(("t8", self.home, "Plan the shop"))
+        # Two Codex agents with no topic run in this folder, so nothing says which one asks.
+        self.run_agent("start", "--dir", self.home, "go", CODEX_THREAD_ID="t8", REX_BLOCK="b1")
+        self.assertEqual([(x["to"]["block"], x["to"]["session_id"]) for x in self.waits()], [(None, "t8")])
+        self.earlier()
+        self.done(self.claudes()[-1]["block"])
+        self.run_agent("report")
+        self.assertEqual((self.typed("b1"), self.typed("b2"), len(self.waits())), ("", "", 1))
+
     def test_the_result_of_a_started_agent_goes_back(self):
         self.world(1)
         self.leads()
@@ -2554,8 +2675,10 @@ class Reports(World):
         for pane, title in zip(world["panes"][1:], ("Plan the shop", "Fix the cart")):
             pane.update(runs="codex", title="%s | %s" % (title, os.path.basename(self.home)), state="done")
         self.put(world)
+        self.threads(("t0", self.home, "Plan the shop"), ("t9", self.home, "Fix the cart"))
         self.leads()
-        out = self.run_agent("tell", "fix the cart", "round", "once", CODEX_THREAD_ID="t0", REX_BLOCK="b1")
+        # Codex runs the commands of all its agents in one process. So REX_BLOCK names the pane of another agent here.
+        out = self.run_agent("tell", "fix the cart", "round", "once", CODEX_THREAD_ID="t0", REX_BLOCK="b2")
         self.assertIn("brings the end of its last reply to you", out)
         self.assertEqual([(x["to"]["block"], x["to"]["agent"], x["to"]["what"], x["block"]) for x in self.waits()], [("b1", "codex", "instructed", "b2")])
         self.earlier()
@@ -3397,6 +3520,33 @@ class Asleep(World):
         self.put(world)
         self.run_agent("idle", "--every")
         self.assertEqual((self.claudes(), self.asleep()), ([], ["aaaa1111"]))
+
+    def test_without_an_answer_of_rex_an_active_tab_does_not_sleep_by_itself(self):
+        ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 3600))
+        # Claude Code first, then Codex: Rex gives no answer about the apps, so nobody knows what is on screen.
+        for start in (lambda: (self.world(1), self.claude(state="idle", at=ago)), lambda: self.codex(state="idle")):
+            start()
+            world = self.get()
+            world.update(active="w1", deaf=True)
+            world["panes"][1]["at"] = ago
+            self.put(world)
+            self.run_agent("idle", "--every")
+            self.assertEqual((len(self.claudes()), self.asleep()), (1, []))
+            self.put(dict(self.get(), deaf=False, active="w0"))
+            self.run_agent("idle", "--every")
+            self.assertEqual((self.claudes(), len(self.asleep())), ([], 1))
+            os.remove(self.cache("asleep.json"))
+
+    def test_an_exit_that_rex_refuses_leaves_no_text_in_the_prompt(self):
+        self.world(1)
+        self.claude(state="idle")
+        self.put(dict(self.get(), stuck=True))
+        self.run_agent("idle", "calendar", code=3)
+        world = self.get()
+        # The command is typed, Enter fails, and Backspace takes the command out again. The agent is not noted as asleep.
+        self.assertEqual(([s[2] for s in world["sent"] if s[0] == "send"][0], world.get("typed", [""])[-1].strip("\x7f"), self.asleep()), ("/exit", "", []))
+        self.assertGreaterEqual(len(world["typed"][-1]), 5)
+        self.assertEqual(len(self.claudes()), 1)
 
     def test_tell_wakes_an_agent_with_the_text(self):
         self.codex()

@@ -862,7 +862,7 @@ PROMPTED = {}
 
 def prompt_time(line):
     """When the user sent this transcript line of either agent, or None when it is no message of the user."""
-    if b'"user"' not in line:
+    if b'"user"' not in line and b'"queued_command"' not in line:
         return None
     try:
         d = json.loads(line)
@@ -870,13 +870,20 @@ def prompt_time(line):
         return None
     if not isinstance(d, dict):
         return None
+    taken = d.get("attachment") if d.get("type") == "attachment" else None
+    if isinstance(taken, dict):
+        # Claude Code keeps a message that it took in during a turn in this form, and not as a line of the user.
+        origin = taken.get("origin")
+        mine = taken.get("type") == "queued_command" and taken.get("commandMode") == "prompt" and not d.get("isSidechain")
+        return parse_time(d.get("timestamp")) if mine and (not isinstance(origin, dict) or origin.get("kind") == "human") else None
     if d.get("type") == "response_item":
         role, body = codex_said(d)
         return parse_time(d.get("timestamp")) if role == "user" and body else None
     origin = d.get("origin")
     if d.get("type") != "user" or (isinstance(origin, dict) and origin.get("kind") != "human"):
         return None
-    return parse_time(d.get("timestamp")) if said(d) else None
+    # Claude Code marks a message that a person typed. Such a message counts also when it starts with a tag.
+    return parse_time(d.get("timestamp")) if said(d, typed=isinstance(origin, dict)) else None
 
 
 def prompted_at(path, block=1_000_000):
@@ -1124,24 +1131,30 @@ def ended_merged(row):
     return bool(state and state["seen"])
 
 
-def own_codex_row(rows, thread):
-    """Mark the session that runs this command. One Codex process can serve several panes, so REX_BLOCK can name another pane.
-    When the topic does not tell, the only unknown session in the folder of the thread is the one."""
-    if any(r["session_id"] == thread for r in rows):
-        return
+def codex_folder(thread):
+    """The folder of a Codex conversation, or None when the database does not say."""
     path = codex_state()
     try:
-        db = sqlite3.connect("file:%s?mode=ro" % quote(path), uri=True, timeout=2) if path else None
+        db = sqlite3.connect("file:%s?mode=ro" % quote(path), uri=True, timeout=2) if path and thread else None
         if not db:
-            return
+            return None
         try:
             found = db.execute("SELECT cwd FROM threads WHERE id = ?", (thread,)).fetchone()
         finally:
             db.close()
     except sqlite3.Error:
+        return None
+    return found[0] if found and found[0] else None
+
+
+def own_codex_row(rows, thread):
+    """Mark the session that runs this command. One Codex process can serve several panes, so REX_BLOCK can name another pane.
+    When the topic does not tell, the only unknown session in the folder of the thread is the one."""
+    if any(r["session_id"] == thread for r in rows):
         return
+    found = codex_folder(thread)
     unknown = [r for r in rows if r["agent"] == "codex" and not r["session_id"]
-               and found and os.path.realpath(r["cwd"]) == os.path.realpath(found[0] or "/")]
+               and found and os.path.realpath(r["cwd"]) == os.path.realpath(found)]
     if len(unknown) == 1:
         unknown[0].update(session_id=thread, me=True)
 
@@ -2285,16 +2298,30 @@ def change_reports(change):
     return result
 
 
+def unnamed(rows):
+    """The Codex agents whose conversation the list does not know yet. One of them can be the agent of a note."""
+    return [r for r in rows if r["agent"] == "codex" and r["rex"] and not r["session_id"]]
+
+
 def sender(rows, what="started"):
     """The agent that runs this command: the result goes back to it. None when the user runs the command."""
     if not in_agent():
         return None
     me = next((r for r in rows if r["me"]), None)
-    # One Codex process can serve several panes, so REX_BLOCK can name another pane. The pane of the row counts first.
-    block = (me["rex"]["block_id"] if me and me["rex"] else None) or os.environ.get("REX_BLOCK")
-    if not block:
+    block, session_id = me["rex"]["block_id"] if me and me["rex"] else None, me["session_id"] if me else None
+    if os.environ.get("CLAUDECODE"):
+        block = block or os.environ.get("REX_BLOCK")
+    elif not me:
+        # One Codex process serves several panes, so REX_BLOCK can name the pane of another agent. The conversation says
+        # who asks. The orchestrator is in no row: it is the one that runs in the folder of the history.
+        session_id, one = os.environ.get("CODEX_THREAD_ID"), input_of()
+        folder = codex_folder(session_id)
+        runs = [r.get("app") for i in LAST["inputs"][:1] for r in (i.get("status") or {}).get("records") or [] if not r.get("id")]
+        if one and runs[:1] != ["claude-code"] and folder and os.path.realpath(folder) == os.path.realpath(HISTORY) and not unnamed(rows):
+            block = one["block"]
+    if not (block or session_id):
         return None
-    return {"block": block, "session_id": me["session_id"] if me else None, "name": me["name"] if me else INPUT_LABEL,
+    return {"block": block, "session_id": session_id, "name": me["name"] if me else INPUT_LABEL,
             "agent": "claude" if os.environ.get("CLAUDECODE") else "codex", "what": what}
 
 
@@ -2328,6 +2355,8 @@ def source_of(x, rows):
 
 
 REPORT_SETTLE = 5
+REPORT_PATIENCE = 600
+ENDED = AT_REST + ("error",)
 
 
 def asked_at(row):
@@ -2342,10 +2371,17 @@ def turn_over(x, row, now, settle):
     busy ends the old turn first and starts the new one at once. So a turn counts only after some seconds of rest, and
     only after a message that is newer than the work, when the transcript gives the time of its messages."""
     since, state = row.get("state_since") or 0, own_state(row)
-    if state not in AT_REST or now - since < settle:
+    if state not in ENDED or now - since < settle:
+        return False
+    if (backgrounded(row) or row.get("goal")) and now - since < REPORT_PATIENCE:
+        # The agent comes back by itself, with the real result. A task that never ends must not hold the result for ever.
         return False
     asked = asked_at(row)
-    return asked >= x["at"] if asked else state == "done" and since > x["at"]
+    if asked and asked >= x["at"]:
+        return True
+    # The transcript does not show every message, such as one to Codex that starts with a tag. So a turn that ended after
+    # the work counts when the transcript names no message at all, or after a long rest.
+    return state in ("done", "error") and since > x["at"] and (not asked or now - since >= REPORT_PATIENCE)
 
 
 def ready_reports(rows, now=None, settle=REPORT_SETTLE):
@@ -2394,10 +2430,16 @@ def report_text(x, source):
         reply = ""
     if source is None:
         state = "ended its turn and is closed now" if reply else "is closed now"
-        more = "`rex-agent history --show %s` prints its conversation. " % sid[:8] if sid else ""
+        # The first part of a Codex ID is a time, so the short form of the history is the one that finds it.
+        more = "`rex-agent history --show %s` prints its conversation. " % short_id(saved_by_id(sid) or {"id": sid}) if sid else ""
     elif source.get("asleep"):
         state = "ended its turn and sleeps now"
-        more = "`rex-agent history --show %s` prints its conversation, and `rex-agent tell %s \"text\"` opens it again. " % (source["session_id"][:8], name)
+        more = "`rex-agent history --show %s` prints its conversation, and `rex-agent tell %s \"text\"` opens it again. " % (
+            short_id({"id": source["session_id"], "agent": source["agent"]}), name)
+    elif own_state(source) == "error":
+        state, more = "stopped with an error", "`rex-agent show %s -n 80` shows more. " % name
+    elif backgrounded(source) or source.get("goal"):
+        state, more = "ended a turn, and it still has %s" % ("an active goal" if source.get("goal") else "a background task"), "`rex-agent show %s -n 80` shows more. " % name
     else:
         state, more = "ended its turn", "`rex-agent show %s -n 80` shows more. " % name
     return REPORT % (name, what, state, reply, more) if reply else REPORT_SILENT % (name, what, state, more)
@@ -2406,12 +2448,15 @@ def report_text(x, source):
 def deliver(x, rows):
     """Bring one result to the agent that waits for it. True when the report is settled: delivered, or nobody waits for it any more."""
     to = x["to"]
-    text = report_text(x, source_of(x, rows))
+    text = x.get("text") or report_text(x, source_of(x, rows))
     target = party(rows, to.get("block"), to.get("session_id"))
     if target is None:
         # The orchestrator is in no row of the list.
         one = next((i for i in LAST.get("inputs") or [] if i.get("block_id") == to.get("block")), None)
         if one is None:
+            if to.get("agent") == "codex" and to.get("session_id") and unnamed(rows) and time.time() - x["at"] < 3600:
+                # The list does not know the conversation of every Codex agent at once. The one that waits can be among them.
+                return False
             # An agent that opened again a moment ago has a pane, but its row has no conversation yet. Else nobody waits.
             return not any(to.get("session_id") and s.get("resume") == to["session_id"] and time.time() - s["at"] < STARTING for s in load(STARTED, []))
         target = {"name": INPUT_LABEL, "agent": to.get("agent") or "claude", "state": (input_of([one]) or {}).get("state"),
@@ -2463,6 +2508,11 @@ def cmd_report(args):
         for x in ready_reports(rows):
             # One result that cannot go back must not stop the others, and a result that went back is noted at once.
             try:
+                if not x.get("text"):
+                    # The agent that waits can be busy for long, and the other agent can go on meanwhile. So the note
+                    # keeps the reply of the turn that ended now.
+                    x["text"] = report_text(x, source_of(x, rows))
+                    change_reports(lambda items: [y.update(text=x["text"]) for y in items if y["id"] == x["id"]])
                 settled = deliver(x, rows)
             except (RexError, OSError, sqlite3.Error, ValueError, KeyError, TypeError, SystemExit):
                 settled = False
@@ -2518,7 +2568,12 @@ def end_agent(row, force=False, wait=20):
     if not force:
         rex("send", "-s", p["session_id"], "-b", p["block_id"], "/exit")
         time.sleep(0.3)
-        press(p, "enter")
+        try:
+            press(p, "enter")
+        except RexError:
+            # The command must not stay in the prompt: the agent could not get a message or sleep any more.
+            erase(p, len("/exit"))
+            raise
         deadline = time.time() + wait
         while time.time() < deadline and alive(row["pid"]):
             time.sleep(0.5)
@@ -2654,9 +2709,13 @@ def go_idle(row, asked=True):
     now = unchanged(row)
     if now is None:
         return moved, None
-    if not asked and now["rex"]["window_id"] in on_screen(careful=True):
-        # An agent in a tab that is on a screen stays, also after two hours.
-        return None, None
+    if not asked:
+        if now["rex"]["window_id"] in on_screen(careful=True):
+            # An agent in a tab that is on a screen stays, also after two hours.
+            return None, None
+        # The answer about the screen can take seconds, so the state is read once more.
+        if unchanged(row) is None:
+            return moved, None
     item = {"id": row["session_id"], "agent": row["agent"], "name": row["name"], "topic": row["topic"], "cwd": row["cwd"],
             "since": row["since"], "at": int(time.time())}
     change_asleep(lambda items: items.__setitem__(slice(None), [x for x in items if x["id"] != item["id"]] + [item]))
@@ -5280,7 +5339,7 @@ def fill(new=()):
                     # The agent that started this one gets its result back.
                     expect_report(item["for"], block=item["block"], session_id=item.get("resume") if not item.get("fork") else None, name=item.get("name"))
                 clean = not any(item.get(key) for key in ("prompt", "resume", "beside", "images"))
-                started.append(dict({"block": item["block"], "at": time.time(), "clean": clean and (item.get("agent") or "claude")},
+                started.append(dict({"block": item["block"], "at": time.time(), "dir": item.get("dir"), "clean": clean and (item.get("agent") or "claude")},
                                     **({"resume": once(item)} if once(item) else {})))
                 if once(item):
                     # The conversation is open again, also when it came from the queue and no command waits for it.
@@ -6096,15 +6155,16 @@ def history_db():
     raise RexError("The index of the history cannot be built: %s" % HISTORY_DB)
 
 
-def said(d):
-    """The words of one transcript line, without tool results and the text that Claude Code adds itself."""
+def said(d, typed=False):
+    """The words of one transcript line, without tool results and the text that Claude Code adds itself. `typed` says
+    that a person typed the line, so a tag at its start is no sign of such text."""
     if d.get("type") not in ("user", "assistant") or d.get("isSidechain") or d.get("isMeta") or d.get("isCompactSummary"):
         return ""
     content = (d.get("message") or {}).get("content")
     if not isinstance(content, str):
         content = "\n".join(p.get("text") or "" for p in content or [] if isinstance(p, dict) and p.get("type") == "text")
     content = REMINDER.sub("", content).strip()
-    return "" if d["type"] == "user" and (INJECTED.match(content) or content.startswith("[Request interrupted by user")) else content
+    return "" if d["type"] == "user" and ((not typed and INJECTED.match(content)) or content.startswith("[Request interrupted by user")) else content
 
 
 def is_codex(path):
@@ -6750,12 +6810,24 @@ def start_context(event):
     rows, block = listed(), os.environ.get("REX_BLOCK")
     if agent == "codex":
         # Codex runs the hooks of all its agents in one background process. So REX_BLOCK is the pane of the agent that
-        # started that process, or it is missing. The event says which conversation starts, and the list says where it runs.
+        # started that process, or it is missing, and it says nothing of this agent. The event says which conversation
+        # starts. The list says where it runs, and so does a start of rex-agent in this folder a moment ago.
         me = [r for r in rows or [] if r.get("agent") == "codex" and r.get("session_id") and r.get("session_id") == event.get("session_id")]
         here = me or [r for r in rows or [] if r.get("agent") == "codex" and r.get("rex") and os.path.realpath(r.get("cwd") or "") == folder]
+        started = load(STARTED, [])
+        new = [s for s in started if isinstance(s, dict) and s.get("dir") and os.path.realpath(s["dir"]) == folder
+               and time.time() - (s.get("at") or 0) < STARTING] if isinstance(started, list) else []
+        if not (here or new) and (block or rows is not None):
+            # The list can be a moment behind an agent that the user started by hand. Rex is in use, so Rex says it.
+            try:
+                here = [r for r in collect()[0] if r["agent"] == "codex" and r["rex"] and os.path.realpath(r["cwd"] or "") == folder]
+            except (RexError, OSError, ValueError, KeyError, TypeError, SystemExit):
+                pass
+        inside = bool(here or new)
     else:
-        me = here = [r for r in rows or [] if block and (r.get("rex") or {}).get("block_id") == block]
-    if not (block or here):
+        me = [r for r in rows or [] if block and (r.get("rex") or {}).get("block_id") == block]
+        inside = bool(block)
+    if not inside:
         return ""
     above = ancestors(os.getpid())
     if any(BRIEFS in line for line in above) or headless(agent, above):

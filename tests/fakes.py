@@ -186,6 +186,9 @@ elif args[0] in ("send", "send-key"):
     if args[0] == "send" and world.get("breaks") and world["breaks"] == args[-1]:
         sys.stderr.write("Error: the server did not answer\n")
         sys.exit(1)
+    if args[0] == "send-key" and world.get("stuck"):
+        sys.stderr.write("Error: the server did not answer\n")
+        sys.exit(1)
     world["sent"].append([args[0], after("-b"), args[-1]])
     if args[0] == "send" and args[-1] == after("-b"):
         world.setdefault("typed", []).append(sys.stdin.read())
