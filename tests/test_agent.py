@@ -1600,7 +1600,8 @@ mv "$HOME/next" %s
         with open(self.cache("go.json")) as f:
             self.assertEqual(json.load(f)["block_id"], spare["block"])
         shown = next(p for p in self.get()["panes"] if p["block"] == spare["block"])
-        self.assertEqual(shown["label"], "shell")
+        # The label of a waiting agent is gone. The list gives the pane the name of its agent a moment later.
+        self.assertIn(shown["label"], ("shell", shown["title"]))
         self.assertNotIn(shown["window"], (None, "w0", "w1"))
         self.assertEqual([p["block"] for p in self.get()["panes"] if p["window"] == shown["window"]], [spare["block"]])
         # The next one waits already, and only one.
