@@ -13,13 +13,14 @@
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://rex.iliya.ai/">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#fbfaf8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e0c13" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600&family=Spectral:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/site.css">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="rex-agent for AI agents">
 <script type="application/ld+json">
@@ -64,7 +65,7 @@
 </script>
 </head>
 <body>
-<div class="bar">
+<header class="bar">
   <div class="bar-in">
     <a class="name" href="/">rex-agent</a>
     <nav>
@@ -73,70 +74,49 @@
       <a class="btn" href="https://github.com/iliyavalchanov/rex-agent"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
     </nav>
   </div>
-</div>
+</header>
 
 <main>
-<div class="col hero">
-  <p class="eyebrow">For the Rex terminal · Open source</p>
-  <h1>Rex is the best terminal. <span style="white-space: nowrap">rex-agent</span> makes it an orchestrator.</h1>
-  <p class="sub">Run Claude Code and Codex side by side, each on its own subscription. See every agent in one list, in every <a href="https://rex.superlogical.com">Rex</a> tab. Jump to the one that needs you, and tell one orchestrator what the others must do.</p>
-  <div class="install">
-    <div class="cmd"><span class="prompt">$</span><span id="cmd-text">curl -fsSL https://rex.iliya.ai/install.sh | sh</span></div>
-    <button class="btn" data-copy="cmd-text">Copy</button>
+<div class="sky">
+  <div class="in">
+    <div class="top">
+      <h1>Rex is the best terminal. <span style="white-space: nowrap">rex-agent</span> makes it an orchestrator.</h1>
+      <div>
+        <p class="sub">Run Claude Code and Codex side by side, each on its own subscription. See every agent in one list, in every <a href="https://rex.superlogical.com">Rex</a> tab. Jump to the one that needs you, and tell one orchestrator what the others must do.</p>
+        <div class="install"><span id="cmd-text" tabindex="0">curl -fsSL https://rex.iliya.ai/install.sh | sh</span><button class="btn" data-copy="cmd-text">Copy</button></div>
+        <p class="note">Paste it in a Rex pane. Needs macOS, Rex, and Claude Code or Codex. Open source under the MIT license.</p>
+      </div>
+    </div>
+    <div class="win" id="win">
+      <div class="tabs"><i></i><i></i><i></i><b id="tab">orchestrator</b></div>
+      <div class="pane said" id="said" aria-live="polite"><p class="you"><b>&gt;</b>what waits for me?</p>
+<p><b>●</b>One agent needs you. The follow-up to Halden Foods asks if it may save the email as a draft.</p>
+<p><b>●</b>Two are done. The checkout test is fixed and has a commit to ship. The shortlist for the backend role is ready: 4 of 14 applicants fit.</p></div>
+      <div class="pane"><div class="head">Agents <small>· 8 open · 1 to ship</small></div><div id="agents"><div class="group needs">Needs you</div><button type="button" class="ln" data-i="0"><span class="mark needs">▲</span><span>Follow-up email to Halden Foods</span><span class="meta">claude · 1m</span></button><div class="group done">Done, not read yet</div><button type="button" class="ln" data-i="1"><span class="mark ship">🚢</span><span>Fix flaky checkout test</span><span class="meta">claude · 3m</span></button><button type="button" class="ln" data-i="2"><span class="mark done">✔</span><span>Screen 14 backend applicants</span><span class="meta">codex · 18m</span></button><div class="group work">Working</div><button type="button" class="ln" data-i="3"><span class="mark work">●</span><span>Investor update for November</span><span class="meta">claude · 2m</span></button><button type="button" class="ln" data-i="4"><span class="mark work">●</span><span>Pitch deck from the Kelvane call</span><span class="meta">claude · 4m</span></button><button type="button" class="ln" data-i="5"><span class="mark work">●</span><span>Upgrade to React 19</span><span class="meta">codex · 6m</span></button><div class="group idle">Idle</div><button type="button" class="ln" data-i="6"><span class="mark idle">○</span><span>Redline the Brenmoor contract</span><span class="meta">claude · 2h</span></button><button type="button" class="ln" data-i="7"><span class="mark idle">○</span><span>Rework the blog post on pricing</span><span class="meta">codex · 9h</span></button></div>
+        <div class="keys"><button type="button" class="key" id="orch"><small>o</small> Orchestrate</button></div></div>
+    </div>
+    <p class="note" style="margin-top: 18px; color: var(--ink)">A demo with made-up agents. Click a line to go to that agent.</p>
   </div>
-  <p class="note">Paste it in a Rex pane. Needs macOS, Rex, and Claude Code or Codex. Open source under the MIT license.</p>
 </div>
 
-<div class="wide">
-  <div class="stage">
-    <video id="demo" autoplay muted loop playsinline poster="/assets/poster.jpg" aria-label="The view zooms into the agents list. A click on a line switches Rex to the tab of that agent.">
-      <source src="/assets/demo.mp4" type="video/mp4">
-    </video>
-  </div>
-  <p class="caption">The recording uses a demo workspace with made-up agents.</p>
-</div>
+<section class="in why">
+  <h2>Why I built this</h2>
+  <div><p>I think Claude and GPT do much better work in the terminal than anywhere else. I also think Rex is the best terminal there is. So that is where I run my agents.</p><p>I keep about 10 agents open. Some write code. Others write a pitch deck or read a contract. With that many tabs I lost the overview. Which agent waits for my answer? Which one is done?</p><p>rex-agent started as a list that answers those two questions. Now it also runs the agents. I write what I want, and it starts them, gives them their instructions and closes them when they finish. I no longer open Rex without it.</p></div>
+</section>
 
-<div class="col">
-  <section>
-    <h2>Why I built this</h2>
-    <p>I think Claude and GPT do much better work in the terminal than anywhere else. I also think Rex is the best terminal there is. So that is where I run my agents.</p>
-    <p>I keep about 10 agents open. Some write code. Others write a pitch deck or read a contract. With that many tabs I lost the overview. Which agent waits for my answer? Which one is done?</p>
-    <p>rex-agent started as a list that answers those two questions. Now it also runs the agents. I write what I want, and it starts them, gives them their instructions and closes them when they finish. I no longer open Rex without it.</p>
-  </section>
+<section class="in">
+  <div class="lead"><h2>Tell one orchestrator, and it runs the others</h2><p>Press <code>o</code> in the list, or Cmd+Shift+J in any pane, and Rex takes you to the orchestrator, in a tab of its own. Write "start three agents in the shop repo", or "let Codex review what Claude just wrote". It is one Claude Code or Codex agent that knows what each of your agents does, so it can start, instruct, answer and close them for you. Press the key again to go back. It keeps working, and the list shows when it has an answer. At most 25 agents run at once, and the rest wait in a queue.</p></div>
+  <div class="stage pair"><div class="pane said" role="img" aria-label="The user asks the orchestrator for three agents. They come up in the list and work. Later the orchestrator reports on them, and ships the two that are done."><p class="you"><b>&gt;</b>start three agents in the shop repo: gift cards, the tax rounding bug, and codex for the api docs</p>
+<p><b class="done">●</b>Started 3: gift-cards, tax-rounding, api-docs.</p>
+<p><b>●</b>Three agents run now: two in Claude Code and one in Codex. Each has its own tab and its own branch.</p>
+<p class="you"><b>&gt;</b>how are they doing?</p>
+<p><b>●</b>Two are done. Tax rounding: the total was rounded twice, and the fix has a test. API docs: 14 endpoints have an example now. Both have a commit that is not pushed. Gift cards still works on the refund case.</p>
+<p class="you"><b>&gt;</b>ship the two that are done</p></div><div class="pane " role="img" aria-label="The list during the same conversation: tax rounding and the API docs are done with a commit to ship, and gift cards still works."><div class="head">Agents <small>· 3 open · 2 to ship</small></div><div class="group done">Done, not read yet</div><div class="ln "><span class="mark ship">🚢</span><span>shop · Fix the tax rounding</span><span class="meta">claude · 2m</span></div><div class="ln "><span class="mark ship">🚢</span><span>shop · Examples for the API docs</span><span class="meta">codex · now</span></div><div class="group work">Working</div><div class="ln "><span class="mark work">●</span><span>shop · Add gift cards to the checkout</span><span class="meta">claude · 9m</span></div><div class="keys"><span class="key"><small>n</small> New agent</span><span class="key"><small>o</small> Orchestrate</span></div></div></div>
+</section>
 
-  <section>
-    <h2>What you get</h2>
-    <div class="rows">
-      <div class="row pic">
-        <div>
-          <h3>A list that moves with you</h3>
-          <p>A compact pane sits above your top-right pane, in every tab. It has one line per agent, grouped by state, and it updates when an agent changes state. When Claude Code and Codex both run, each line says which one it is. Open a new tab or a new Rex session and the list comes along. After a restart of Rex or the Mac, it is back in every tab.</p>
-        </div>
-        <div class="thumb"><img src="/assets/list.png" alt="The agents list: eight agents, Claude Code and Codex, grouped under Needs you, Done, Working and Idle. One done agent has the ship mark." loading="lazy"></div>
-      </div>
-      <div class="row">
-        <h3>Tell one orchestrator, and it runs the others</h3>
-        <p>Press <code>o</code> in the list, or Cmd+Shift+J in any pane, and Rex takes you to the orchestrator, in a tab of its own. Write "start three agents in the shop repo", or "let Codex review what Claude just wrote". It is one Claude Code or Codex agent that knows what each of your agents does, so it can start, instruct, answer and close them for you. Press the key again to go back. It keeps working, and the list shows when it has an answer. At most 25 agents run at once, and the rest wait in a queue.</p>
-        <div class="thumb clip"><video autoplay muted loop playsinline preload="metadata" poster="/assets/orchestrate.jpg" aria-label="The user asks the orchestrator for three agents. They come up in the list and work. Later the orchestrator reports on them, and ships the two that are done."><source src="/assets/orchestrate.mp4" type="video/mp4"></video></div>
-      </div>
-      <div class="row">
-        <h3>A new agent with one key</h3>
-        <p>Press <code>n</code> in the list, or Cmd+Shift+A in any pane. A new agent opens in a tab of its own at once, already started and ready for work on anything. It knows which agents are open and in which folders, so it looks before it changes files where another one works. When you came from the tab of a project, a line above its empty prompt offers to start in that project: one click, tap or key. Tab switches between Claude Code and Codex.</p>
-      </div>
-      <div class="row">
-        <h3>Every old conversation, one key away</h3>
-        <p>Claude Code deletes a conversation after about 30 days. rex-agent keeps a copy of each Claude Code and Codex conversation on your Mac, with an index. Press <code>l</code> in the list and type a few words. It searches the titles, the folders and the texts. Enter continues the conversation, and Tab opens a copy of it. You can also ask the orchestrator "what did we decide about the pricing page?".</p>
-        <div class="thumb clip"><video autoplay muted loop playsinline preload="metadata" poster="/assets/sessions.jpg" aria-label="The user presses l in the list and types pricing. Five old conversations match. Enter opens one of them in a new tab, with its whole conversation."><source src="/assets/sessions.mp4" type="video/mp4"></video></div>
-      </div>
-      <div class="row">
-        <h3>Reminders, like in your inbox</h3>
-        <p>Press <code>m</code> on an agent and pick a time. At that time it comes back to the top of the list with your note, and a closed conversation opens again with Enter. An agent can propose a reminder, and you set it, change it or dismiss it with one key.</p>
-        <div class="thumb clip"><img src="/assets/reminders.png" alt="The list with a REMINDERS group at the top: an agent came back with its note. Two idle agents show a clock and the time they come back. At the bottom, an agent proposes a reminder, with y to set it, e to change the time and n to dismiss it." loading="lazy"></div>
-      </div>
-      <div class="row">
-        <h3>Each mark tells you something</h3>
-        <p>You see in one line what an agent needs, without a visit to its tab. The bottom of the list shows how much of your weekly limits is used and when they reset. A limit turns yellow at 75% and red at 90%.</p>
-        <div class="thumb clip"><img src="/assets/marks.png" alt="A list of eight agents with every mark: needs you, a commit to ship, a merged pull request, done, an active goal, the most expensive model and a background task. The weekly limits stand at 78% in yellow and 92% in red." loading="lazy"></div>
+<section class="in side">
+  <div class="stage"><div class="pane " role="img" aria-label="A list of eight agents with every mark: needs you, a commit to ship, a merged pull request, done, an active goal, the most expensive model and a background task. The weekly limits stand at 78% in yellow and 92% in red."><div class="head">Agents <small>· 8 open · 1 to ship</small></div><div class="group needs">Needs you</div><div class="ln "><span class="mark needs">▲</span><span>sales · Follow-up email to Halden Foods</span><span class="meta">1m</span></div><div class="group done">Done, not read yet</div><div class="ln "><span class="mark ship">🚢</span><span>shop · Fix flaky checkout test</span><span class="meta">3m</span></div><div class="ln "><span class="mark merged">✔</span><span>shop · Gift cards</span><span class="meta">9m</span></div><div class="ln "><span class="mark done">✔</span><span>hiring · Screen 14 backend applicants</span><span class="meta">18m</span></div><div class="group work">Working</div><div class="ln "><span class="mark work">●</span><span>sales · Pitch deck from the Kelvane call</span><span class="meta">4m · $</span></div><div class="ln "><span class="mark work">●</span><span><b class="goal">◎</b> shop · Move billing to the new API</span><span class="meta">40m</span></div><div class="group idle">Idle</div><div class="ln "><span class="mark idle">○</span><span><b class="needs">◉</b> Import 12K old orders</span><span class="meta">1h</span></div><div class="ln "><span class="mark idle">○</span><span>Redline the Brenmoor contract</span><span class="meta">2h</span></div><div class="lim"><span><b>Claude week</b><i class="goal" style="--v:78%"></i>78%</span><span><b>Fable</b><i class="hot" style="--v:92%"></i>92%</span><span><b>Codex week</b><i class="" style="--v:41%"></i>41%</span></div></div></div>
+  <div><h2>Each mark tells you something</h2><p>You see in one line what an agent needs, without a visit to its tab. The bottom of the list shows how much of your weekly limits is used and when they reset. A limit turns yellow at 75% and red at 90%.</p>
         <ul class="legend">
           <li><span class="mark remind">◷</span>a reminder that you set came due, or one waits</li>
           <li><span class="mark needs">▲</span>needs you: a permission, a question or a login</li>
@@ -148,65 +128,50 @@
           <li><span class="mark goal">◎</span>works on a goal that you set with <code>/goal</code></li>
           <li><span class="mark needs">◉</span>a background task of the agent still runs</li>
           <li><span class="mark idle">$</span>runs on the most expensive kind of model</li>
-        </ul>
-      </div>
-      <div class="row">
-        <h3>Your agents on your phone</h3>
-        <p>Open Rex on your iPhone and the same list is there. Tap a line to go to the agent. Tap Orchestrate, ask "what waits for me?", and answer from there. The tap needs Remote Control, in the settings of the Rex app.</p>
-        <div class="thumb clip"><div class="phones">
-          <div class="phone"><img src="/assets/phone-list.png" alt="The list at the size of a phone: eight agents and the two buttons." loading="lazy"></div>
-          <div class="phone"><img src="/assets/phone-orchestrator.png" alt="The orchestrator at the size of a phone. It says which agent waits, and passes on the answer." loading="lazy"></div>
-        </div></div>
-        <p class="small">Recorded in Rex on a Mac, in a pane as narrow as a phone.</p>
-      </div>
-      <div class="row">
-        <h3>Use the subscriptions you already pay for</h3>
-        <p>Claude Code runs on your Claude plan. Codex runs on your ChatGPT plan. rex-agent uses the logins you already have on your Mac.</p>
-      </div>
-      <div class="row">
-        <h3>One click and you are there</h3>
-        <p>Click a line. Rex switches to that agent's tab and puts the cursor in its pane. The arrow keys with Enter do the same, and so do the keys 1 to 9. Cmd+R takes you from any pane to the list of its tab, and back again.</p>
-      </div>
-      <div class="row">
-        <h3>A sound when one wants you</h3>
-        <p>The list plays one short sound when an agent is done or needs you. Turn it off, or run a command of your own in its place.</p>
-      </div>
-      <div class="row">
-        <h3>Agents that hand work to each other</h3>
-        <p>Every agent in Rex gets the same short system prompt when it starts, also one that you start yourself. An agent that needs a change in another project does not ask you. It looks first for an agent that already does this work. When none fits, it starts one in that project, in the Rex session of that project. Your view does not move. When that agent ends its turn, the end of its reply comes back to the first agent by itself, so the first one goes on and does not wait. The prompt is one file, <code>skill/PROMPT.md</code>, so you can read what your agents are told.</p>
-      </div>
-      <div class="row">
-        <h3>A Rex session for each project</h3>
-        <p>Each agent runs in the Rex session of its project, so the sidebar of Rex shows your agents by project. rex-agent makes the Rex session when the first agent of a project starts, and closes it when the last tab is gone. An agent that you start yourself in another place moves there when you leave its tab. To keep an agent in another Rex session, tell it "move this to general" or the name of a project, and its tab stays there. Agents of no project, such as those of the New agent button, are in the Rex session <code>general</code>. The list shows the agents of every Rex session and takes you to each of them.</p>
-      </div>
-      <div class="row">
-        <h3>See the project of each agent</h3>
-        <p>Every agent that is not idle starts with the name of its project, and agents of one project stand together. Press <code>g</code> in the list to add the names to the idle agents too, and press it again to hide all names.</p>
-      </div>
-      <div class="row">
-        <h3>Cmd+J from anywhere</h3>
-        <p>Keep your hands on the keyboard. Press Cmd+J in any pane, type a few letters of an agent's topic and press Enter.</p>
-      </div>
-      <div class="row">
-        <h3>Ask "what waits for me?"</h3>
-        <p>Any Claude Code or Codex agent can report on all the others. It can also pass your instruction to another agent, or close one. Those two actions go through the normal permission prompt of the agent.</p>
-      </div>
-      <div class="row">
-        <h3>A command for your scripts</h3>
-        <p><code>rex-agent --json</code> gives the same list to your own scripts. <code>rex-agent | cat</code> prints it as a table.</p>
-      </div>
-    </div>
-  </section>
+        </ul></div>
+</section>
 
-  <section id="why">
-    <h2>Is it for you? Ask your agent</h2>
-    <p>There is a page for agents with every feature, the requirements, the privacy facts and the reasons not to use rex-agent. Paste this into Claude, ChatGPT or any agent that can open a link.</p>
-    <pre class="block wrap-text" id="why-ask">Read https://rex.iliya.ai/llms.txt and tell me why I should use rex-agent, and why I should not. First ask me how I work with agents today.</pre>
-    <button class="copylink" data-copy="why-ask">Copy prompt</button>
-  </section>
+<section class="in duo">
+  <div><div class="stage"><div class="pane " role="img" aria-label="The user presses l in the list and types pricing. Five old conversations match. Enter opens one of them in a new tab, with its whole conversation."><div class="head">Sessions <small>· 5 found</small></div><div>› pricing<span style="background:var(--ink)">&nbsp;</span></div><div class="group idle">In the title or folder</div><div class="ln on"><span class="meta">website</span><span>Pricing page: new headline</span><span class="meta">7 Dec</span></div><div class="ln "><span class="meta">website</span><span>Pricing table on mobile</span><span class="meta">4 Dec</span></div><div class="ln "><span class="meta">pricing</span><span>Pricing page: seats or usage</span><span class="meta">5 Nov</span></div><div class="group idle">In the conversation</div><div class="ln "><span class="meta">sales</span><span>Pilot offer for Halden Foods</span><span class="meta">11 Dec</span></div><div class="ln "><span class="meta">sales</span><span>Reply to the Kelvane questions</span><span class="meta">16:33</span></div><div class="keys"><span class="key"><small>Enter</small> Continue</span><span class="key"><small>Tab</small> Open a copy</span></div></div></div><h2>Every old conversation, one key away</h2><p>Claude Code deletes a conversation after about 30 days. rex-agent keeps a copy of each Claude Code and Codex conversation on your Mac, with an index. Press <code>l</code> in the list and type a few words. It searches the titles, the folders and the texts. Enter continues the conversation, and Tab opens a copy of it. You can also ask the orchestrator "what did we decide about the pricing page?".</p></div>
+  <div><div class="stage"><div class="pane " role="img" aria-label="The list with a REMINDERS group at the top: an agent came back with its note. Two idle agents show a clock and the time they come back. At the bottom, an agent proposes a reminder, with y to set it, e to change the time and n to dismiss it."><div class="head">Agents <small>· 7 open</small></div><div class="group remind">Reminders</div><div class="ln on"><span class="mark remind">◷</span><span>legal · Renew the Kelvane contract</span><span class="meta">2m</span></div><div class="meta" style="padding-left:28px">they answer by today</div><div class="group idle">Idle</div><div class="ln "><span class="mark idle">○</span><span>Retry the import after the cutover</span><span class="meta">◷ Tue 09:00</span></div><div class="ln "><span class="mark idle">○</span><span>Grant report for Q4</span><span class="meta">◷ Fri 14:00</span></div><div class="group remind">Fix flaky checkout test proposes a reminder</div><div>tomorrow 09:00 · check if CI is green after the merge</div><div class="keys"><span class="key"><small>y</small> set</span><span class="key"><small>e</small> change time</span><span class="key"><small>n</small> dismiss</span></div></div></div><h2>Reminders, like in your inbox</h2><p>Press <code>m</code> on an agent and pick a time. At that time it comes back to the top of the list with your note, and a closed conversation opens again with Enter. An agent can propose a reminder, and you set it, change it or dismiss it with one key.</p></div>
+</section>
 
-  <section id="install">
-    <h2>Install</h2>
+<section class="in">
+  <div class="lead"><h2>Your agents on your phone</h2><p>Open Rex on your iPhone and the same list is there. Tap a line to go to the agent. Tap Orchestrate, ask "what waits for me?", and answer from there. The tap needs Remote Control, in the settings of the Rex app.</p></div>
+  <div class="stage phones"><div class="phone"><div class="pane " role="img" aria-label="The list at the size of a phone: eight agents and the two buttons."><div class="head">Agents <small>· 8 open</small></div><div class="group needs">Needs you</div><div class="ln "><span class="mark needs">▲</span><span>Follow-up email to Halden Foods</span><span class="meta">1m</span></div><div class="group done">Done, not read yet</div><div class="ln "><span class="mark ship">🚢</span><span>Fix flaky checkout test</span><span class="meta">3m</span></div><div class="ln "><span class="mark done">✔</span><span>Screen 14 backend applicants</span><span class="meta">18m</span></div><div class="group work">Working</div><div class="ln "><span class="mark work">●</span><span>Investor update for November</span><span class="meta">2m</span></div><div class="ln "><span class="mark work">●</span><span>Pitch deck from the Kelvane call</span><span class="meta">4m</span></div><div class="ln "><span class="mark work">●</span><span>Upgrade to React 19</span><span class="meta">6m</span></div><div class="group idle">Idle</div><div class="ln "><span class="mark idle">○</span><span>Redline the Brenmoor contract</span><span class="meta">2h</span></div><div class="keys"><span class="key"><small>n</small> New agent</span><span class="key"><small>o</small> Orchestrate</span></div></div></div><div class="phone"><div class="pane said" role="img" aria-label="The orchestrator at the size of a phone. It says which agent waits, and passes on the answer."><p class="you"><b>&gt;</b>what waits for me?</p>
+<p><b>●</b>One agent needs you. The follow-up to Halden Foods asks if it may save the email as a draft.</p>
+<p><b>●</b>Two are done. The checkout test is fixed and has a commit to ship. The shortlist for the backend role is ready: 4 of 14 applicants fit.</p>
+<p class="you"><b>&gt;</b>yes to the draft, and ship the checkout fix</p>
+<p><b class="done">●</b>The draft is saved. The checkout fix opens its pull request now.</p></div></div></div>
+</section>
+
+<section class="in">
+  <h2>What else you get</h2>
+  <div class="more">
+      <div><h3>A list that moves with you</h3><p>A compact pane sits above your top-right pane, in every tab. It has one line per agent, grouped by state, and it updates when an agent changes state. When Claude Code and Codex both run, each line says which one it is. Open a new tab or a new Rex session and the list comes along. After a restart of Rex or the Mac, it is back in every tab.</p></div>
+      <div><h3>A new agent with one key</h3><p>Press <code>n</code> in the list, or Cmd+Shift+A in any pane. A new agent opens in a tab of its own at once, already started and ready for work on anything. It knows which agents are open and in which folders, so it looks before it changes files where another one works. When you came from the tab of a project, a line above its empty prompt offers to start in that project: one click, tap or key. Tab switches between Claude Code and Codex.</p></div>
+      <div><h3>Use the subscriptions you already pay for</h3><p>Claude Code runs on your Claude plan. Codex runs on your ChatGPT plan. rex-agent uses the logins you already have on your Mac.</p></div>
+      <div><h3>One click and you are there</h3><p>Click a line. Rex switches to that agent's tab and puts the cursor in its pane. The arrow keys with Enter do the same, and so do the keys 1 to 9. Cmd+R takes you from any pane to the list of its tab, and back again.</p></div>
+      <div><h3>A sound when one wants you</h3><p>The list plays one short sound when an agent is done or needs you. Turn it off, or run a command of your own in its place.</p></div>
+      <div><h3>Agents that hand work to each other</h3><p>Every agent in Rex gets the same short system prompt when it starts, also one that you start yourself. An agent that needs a change in another project does not ask you. It looks first for an agent that already does this work. When none fits, it starts one in that project, in the Rex session of that project. Your view does not move. When that agent ends its turn, the end of its reply comes back to the first agent by itself, so the first one goes on and does not wait. The prompt is one file, <code>skill/PROMPT.md</code>, so you can read what your agents are told.</p></div>
+      <div><h3>A Rex session for each project</h3><p>Each agent runs in the Rex session of its project, so the sidebar of Rex shows your agents by project. rex-agent makes the Rex session when the first agent of a project starts, and closes it when the last tab is gone. An agent that you start yourself in another place moves there when you leave its tab. To keep an agent in another Rex session, tell it "move this to general" or the name of a project, and its tab stays there. Agents of no project, such as those of the New agent button, are in the Rex session <code>general</code>. The list shows the agents of every Rex session and takes you to each of them.</p></div>
+      <div><h3>See the project of each agent</h3><p>Every agent that is not idle starts with the name of its project, and agents of one project stand together. Press <code>g</code> in the list to add the names to the idle agents too, and press it again to hide all names.</p></div>
+      <div><h3>Cmd+J from anywhere</h3><p>Keep your hands on the keyboard. Press Cmd+J in any pane, type a few letters of an agent's topic and press Enter.</p></div>
+      <div><h3>Ask "what waits for me?"</h3><p>Any Claude Code or Codex agent can report on all the others. It can also pass your instruction to another agent, or close one. Those two actions go through the normal permission prompt of the agent.</p></div>
+      <div><h3>A command for your scripts</h3><p><code>rex-agent --json</code> gives the same list to your own scripts. <code>rex-agent | cat</code> prints it as a table.</p></div>
+  </div>
+</section>
+
+<section class="in" id="why">
+  <div class="stage ask">
+    <div><h2>Is it for you? Ask your agent</h2><p>There is a page for agents with every feature, the requirements, the privacy facts and the reasons not to use rex-agent. Paste this into Claude, ChatGPT or any agent that can open a link.</p></div>
+    <div class="pane"><pre class="wrap-text" id="why-ask">Read https://rex.iliya.ai/llms.txt and tell me why I should use rex-agent, and why I should not. First ask me how I work with agents today.</pre><button class="btn" data-copy="why-ask">Copy prompt</button></div>
+  </div>
+</section>
+
+<section class="in split" id="install">
+  <h2>Install</h2>
+  <div>
     <ol class="steps">
       <li>Open a pane in Rex and run the command.
         <pre class="block" id="cmd2">curl -fsSL https://rex.iliya.ai/install.sh | sh</pre>
@@ -241,11 +206,12 @@
 
     <h3 class="sub-h">Remove it</h3>
     <pre class="block">sh ~/.local/share/rex-agent/uninstall.sh</pre>
-  </section>
+  </div>
+</section>
 
-  <section>
-    <h2>Commands</h2>
-    <table>
+<section class="in split">
+  <h2>Commands</h2>
+    <table class="cmds">
       <tr><td>rex-agent</td><td>Open the list in the pane you are in. rex ui does the same.</td></tr>
       <tr><td>rex-agent | cat</td><td>Print every agent as a table: state, age, tab, pane and topic.</td></tr>
       <tr><td>rex-agent limits</td><td>Print how much of your Claude and ChatGPT plan limits is used. Add --off to hide them.</td></tr>
@@ -267,10 +233,11 @@
       <tr><td>rex-agent update</td><td>Install the newest version. Add --off to stop the hourly check.</td></tr>
       <tr><td>rex-agent doctor</td><td>Check the installation and say what to fix.</td></tr>
     </table>
-  </section>
+</section>
 
-  <section id="questions" itemscope itemtype="https://schema.org/FAQPage">
-    <h2>Questions</h2>
+<section class="in split" id="questions" itemscope itemtype="https://schema.org/FAQPage">
+  <h2>Questions</h2>
+  <div>
     <div class="qa" itemprop="mainEntity" itemscope itemtype="https://schema.org/Question">
       <h3 itemprop="name">What is rex-agent?</h3>
       <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
@@ -355,16 +322,13 @@
         <p itemprop="text">Run <code>rex-agent doctor</code>. If that does not help, <a href="https://github.com/iliyavalchanov/rex-agent/issues">open an issue</a>.</p>
       </div>
     </div>
-  </section>
+  </div>
+</section>
 
-  <section id="play">
-    <h2>One more thing: a game</h2>
-    <p>Not everyone at my company agrees that Rex is the best terminal. So now there is a game about it. You are Rex, you break out of our office in Sofia, and you have to catch 11 coworkers before All Hands starts.</p>
-    <a class="thumb play" href="/play"><img src="/assets/play.jpg" alt="Rexie, the orange, pink and violet dinosaur of Rex, lands in front of an office tower. Desks and chairs from the building fly around it." loading="lazy"></a>
-    <p class="play-go"><a class="btn" href="/play">Play the game</a></p>
-    <p class="note">It runs in the browser, on a computer or a phone. It has sound.</p>
-  </section>
-</div>
+<section class="in" id="play">
+  <a class="game" href="/play"><img src="/assets/play.jpg" alt="Rexie, the orange, pink and violet dinosaur of Rex, lands in front of an office tower. Desks and chairs from the building fly around it." loading="lazy">
+    <div><h2>One more thing: a game</h2><p>Not everyone at my company agrees that Rex is the best terminal. So now there is a game about it. You are Rex, you break out of our office in Sofia, and you have to catch 11 coworkers before All Hands starts. It runs in the browser, on a computer or a phone. It has sound.</p><span class="btn">Play the game</span></div></a>
+</section>
 </main>
 
 <footer>
@@ -374,30 +338,66 @@
   </div>
 </footer>
 <aside class="promo" id="promo" aria-label="The Rex game" hidden>
-  <div class="promo-pic"><button type="button" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
-  <div class="promo-in">
-    <b>Rex is loose in Sofia Tech Park</b>
-    <p>A game about the best terminal. <i>Catch 11 coworkers before All Hands.</i></p>
-    <a href="/play">Play the game <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg></a>
-  </div>
+  <div class="promo-pic"></div>
+  <div><b>Rex is loose in Sofia Tech Park</b><a href="/play">Play the game</a></div>
+  <button type="button" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
 </aside>
 <script>
   (function () {
     var key = "rex-agent:game-card-closed", card = document.getElementById("promo");
-    var closed = false, install = document.querySelector(".install");
+    var closed = false, win = document.getElementById("win"), play = document.getElementById("play");
     try { closed = localStorage.getItem(key) !== null; } catch (e) {}
     var show = function () {
-      if (window.innerWidth <= 720 && install.getBoundingClientRect().bottom > 0) return;
-      window.removeEventListener("scroll", show);
-      card.hidden = false;
+      card.hidden = closed || win.getBoundingClientRect().bottom > 0 || play.getBoundingClientRect().top < window.innerHeight;
     };
-    if (!closed) {
-      window.addEventListener("scroll", show, { passive: true });
-      show();
-    }
+    window.addEventListener("scroll", show, { passive: true });
+    show();
     card.querySelector("button").addEventListener("click", function () {
-      card.hidden = true;
+      closed = true;
+      show();
       try { localStorage.setItem(key, "1"); } catch (e) {}
+    });
+  })();
+  (function () {
+    var said = document.getElementById("said"), tab = document.getElementById("tab"), agents = document.getElementById("agents");
+    var start = said.innerHTML;
+    var you = function (t) { return '<p class="you"><b>&gt;</b>' + t + "</p>"; };
+    var it = function (t, c) { return '<p><b class="' + (c || "") + '">●</b>' + t + "</p>"; };
+    var talk = [
+      ["sales", you("write the follow-up to Halden Foods from the notes of the call") + it("The email is ready. It answers their question on the pilot and proposes two dates.") + it("May I save it as a draft?", "needs") + '<div class="opts"><button type="button" class="key" data-yes><small>1</small> Yes</button><button type="button" class="key" data-no><small>2</small> No</button></div>'],
+      ["shop", you("the checkout test fails sometimes, find out why") + it("The test and the job both wrote to the same order. Each now has its own.") + it("40 runs in a row pass. The commit is not pushed yet.", "done")],
+      ["hiring", you("screen the 14 applicants for the backend role") + it("4 of 14 fit. The shortlist gives the reason for each one.", "done")],
+      ["finance", you("draft the investor update for November") + it("I read the numbers and the October update.") + it("Writing the part on hiring", "work")],
+      ["sales", you("make a pitch deck from the Kelvane call") + it("The outline has 9 slides.") + it("Working on slide 4", "work")],
+      ["shop", you("upgrade the web app to React 19 and fix what breaks") + it("Three packages pin React 18. All three have a new version.") + it("Running the tests", "work")],
+      ["legal", you("redline the Brenmoor contract") + it("The redline is saved, with a note on each change.")],
+      ["blog", you("rework the blog post on pricing") + it("The new version is in the folder of the blog.")]
+    ];
+    var open = function (line) {
+      agents.querySelectorAll(".ln").forEach(function (other) {
+        other.classList.toggle("on", other === line);
+        other.setAttribute("aria-pressed", other === line);
+      });
+      tab.textContent = line ? talk[line.dataset.i][0] : "orchestrator";
+      said.innerHTML = line ? talk[line.dataset.i][1] : start;
+    };
+    agents.addEventListener("click", function (event) {
+      var line = event.target.closest(".ln");
+      if (line) open(line);
+    });
+    document.getElementById("orch").addEventListener("click", function () { open(null); });
+    said.addEventListener("click", function (event) {
+      var key = event.target.closest(".key");
+      if (!key) return;
+      var line = agents.querySelector('[data-i="0"]'), mark = line.querySelector(".mark"), yes = key.hasAttribute("data-yes");
+      talk[0][1] = talk[0][1].replace(/<div class="opts">.*$/, "") + you(yes ? "yes" : "no") + it(yes ? "The draft is saved." : "I did not save it. The text is above.", "done");
+      if (agents.firstElementChild.classList.contains("needs")) agents.firstElementChild.remove();
+      mark.className = "mark done";
+      mark.textContent = "✔";
+      line.querySelector(".meta").textContent = "claude · now";
+      agents.insertBefore(line, agents.querySelector('[data-i="1"]'));
+      open(line);
+      line.focus({ preventScroll: true });
     });
   })();
   document.querySelectorAll("[data-copy]").forEach(function (button) {
@@ -421,13 +421,6 @@
       }
     });
   });
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    document.querySelectorAll("video").forEach(function (video) {
-      video.removeAttribute("autoplay");
-      video.pause();
-      video.controls = true;
-    });
-  }
 </script>
 </body>
 </html>
