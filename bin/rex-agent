@@ -1,6 +1,22 @@
 #!/usr/bin/env python3
 # Python keeps the compiled form of a file that it imports, but not of one that it runs.
 # Rex finds an open list by the command line of this file, so that it can start the list again.
+import sys
+
+event = None
+if sys.argv[1:] == ["hook"]:
+    # An agent waits for its hook at each message, and most of them need only the small file.
+    import json
+
+    import rex_log
+
+    try:
+        event = json.load(sys.stdin)
+    except ValueError:
+        sys.exit()
+    if not isinstance(event, dict) or rex_log.hook(event):
+        sys.exit()
+
 from rex_agent import main
 
-main()
+main(event)

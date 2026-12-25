@@ -201,7 +201,7 @@ if ! off hook "${REX_AGENT_HOOK:-${REX_CLAUDE_SESSIONS_HOOK:-}}"; then
     :
   else
     HOOK=""
-    say "The hooks for the ship mark and the system prompt were not added. Run 'rex-agent hook --install' to see why."
+    say "The hooks for the ship mark, the system prompt and the activity log were not added. Run 'rex-agent hook --install' to see why."
   fi
 fi
 
