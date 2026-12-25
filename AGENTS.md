@@ -1,5 +1,11 @@
 # Working on rex-agent
 
+## A way to use Rex, and automatic
+
+rex-agent is a way to use Rex that gets the most use out of Rex. Build each feature on what Rex has: its sessions, tabs, panes, sidebar and the states of programs.
+
+Everything in rex-agent happens automatically. Do not give the user a step to do by hand, such as a key or a command that sorts, names, moves or starts something, when rex-agent can do that step itself.
+
 ## Claude Code and Codex are equal
 
 Everything that rex-agent does for Claude Code, it must also do for Codex. A feature is finished only when it works in both.
