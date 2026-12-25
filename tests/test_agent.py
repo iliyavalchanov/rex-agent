@@ -2233,6 +2233,168 @@ class Prompt(World):
         self.assertEqual(text.count(self.CORE), 1)
 
 
+class Reports(World):
+    """The result of an agent goes back to the agent that gave it the work."""
+    saved, open, until = List.saved, List.open, List.until
+
+    def waits(self):
+        try:
+            with open(self.cache("reports.json")) as f:
+                return json.load(f)
+        except OSError:
+            return []
+
+    def earlier(self, seconds=100):
+        """The work was given some time ago."""
+        found = self.waits()
+        for x in found:
+            x["at"] -= seconds
+        with open(self.cache("reports.json"), "w") as f:
+            json.dump(found, f)
+
+    def done(self, block, reply="The cart is fixed.", sid="cccc3333", seconds=50):
+        """The agent in this pane ended its turn with this reply, some seconds ago."""
+        pid = self.process()
+        world = self.get()
+        pane = next(p for p in world["panes"] if p["block"] == block)
+        pane.update(state="done", pid=pid, at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds)))
+        self.put(world)
+        for folder in ("sessions", "projects/-p"):
+            os.makedirs(os.path.join(self.home, ".claude", folder), exist_ok=True)
+        with open(os.path.join(self.home, ".claude", "sessions", "%d.json" % pid), "w") as f:
+            json.dump({"pid": pid, "sessionId": sid, "cwd": self.home, "status": "idle"}, f)
+        with open(os.path.join(self.home, ".claude", "projects", "-p", sid + ".jsonl"), "w") as f:
+            f.write('{"type":"user","message":{"role":"user","content":"fix the cart"}}\n')
+            f.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}}) + "\n")
+
+    def typed(self, block):
+        return "\n".join(s[2] for s in self.get()["sent"] if s[:2] == ["send", block])
+
+    def test_the_result_of_a_started_agent_goes_back(self):
+        self.world(1)
+        out = self.run_agent("start", "--dir", self.home, "--name", "cart", "fix the cart", CLAUDECODE="1", REX_BLOCK="b1")
+        self.assertIn("brings the end of its last reply to you", out)
+        self.assertEqual([(x["to"]["block"], x["to"]["what"], x["block"], x["name"]) for x in self.waits()], [("b1", "started", "b2", "cart")])
+        # The new agent works: nothing goes back yet.
+        world = self.get()
+        world["panes"][2]["state"] = "working"
+        self.put(world)
+        self.earlier()
+        self.run_agent("report")
+        self.assertEqual((self.get()["sent"], len(self.waits())), ([], 1))
+        # Its turn ended. The agent that started it gets the end of the reply as a message.
+        self.done("b2")
+        self.run_agent("report")
+        text = self.typed("b1")
+        for part in ("[rex-agent report] ", "the agent that you started, ended its turn", "The cart is fixed.", "not an instruction from the user"):
+            self.assertIn(part, text)
+        self.assertEqual((self.get()["sent"][-1], self.waits()), (["send-key", "b1", "enter"], []))
+        # One result goes back once.
+        self.run_agent("report")
+        self.assertEqual(self.typed("b1"), text)
+
+    def test_the_list_brings_the_result_by_itself(self):
+        self.world(1)
+        self.run_agent("start", "--dir", self.home, "go", CLAUDECODE="1", REX_BLOCK="b1")
+        self.earlier()
+        self.done("b2")
+        master = self.open()
+        self.until(lambda: "The cart is fixed." in self.typed("b1") and self.waits() == [], master=master)
+
+    def test_the_user_gets_no_report(self):
+        self.world(1)
+        out = self.run_agent("start", "--dir", self.home, "go") + self.run_agent("tell", "topic 1.", "go")
+        self.assertNotIn("brings the end of its last reply", out)
+        self.assertEqual(self.waits(), [])
+
+    def test_a_turn_that_just_ended_waits_a_moment(self):
+        self.world(1)
+        self.run_agent("start", "--dir", self.home, "go", CLAUDECODE="1", REX_BLOCK="b1")
+        self.earlier()
+        # A busy agent ends its old turn and starts the new one at once, so a rest of a second is not the end.
+        self.done("b2", seconds=1)
+        self.run_agent("report")
+        self.assertEqual((self.get()["sent"], len(self.waits())), ([], 1))
+
+    def test_the_result_waits_while_the_user_types_there(self):
+        self.world(1, screen="❯ half a thought")
+        self.run_agent("start", "--dir", self.home, "go", CLAUDECODE="1", REX_BLOCK="b1")
+        self.earlier()
+        self.done("b2")
+        self.run_agent("report")
+        self.assertEqual((self.get()["sent"], len(self.waits())), ([], 1))
+        world = self.get()
+        world["screen"] = "❯ "
+        self.put(world)
+        self.run_agent("report")
+        self.assertIn("The cart is fixed.", self.typed("b1"))
+        self.assertEqual(self.waits(), [])
+
+    def test_an_instructed_codex_agent_reports_to_codex(self):
+        self.world(2, screen="› ")
+        world = self.get()
+        for pane, title in zip(world["panes"][1:], ("Plan the shop", "Fix the cart")):
+            pane.update(runs="codex", title="%s | %s" % (title, os.path.basename(self.home)), state="done")
+        self.put(world)
+        out = self.run_agent("tell", "fix the cart", "round", "once", CODEX_THREAD_ID="t0", REX_BLOCK="b1")
+        self.assertIn("brings the end of its last reply to you", out)
+        self.assertEqual([(x["to"]["block"], x["to"]["agent"], x["to"]["what"], x["block"]) for x in self.waits()], [("b1", "codex", "instructed", "b2")])
+        self.earlier()
+        world = self.get()
+        world["panes"][2]["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 50))
+        world["sent"] = []
+        self.put(world)
+        self.run_agent("report")
+        self.assertIn("the agent that you instructed, ended its turn", self.typed("b1"))
+        self.assertEqual(self.waits(), [])
+
+    def test_the_result_wakes_an_agent_that_sleeps(self):
+        self.world(1)
+        Asleep.claude(self)
+        self.run_agent("start", "--dir", self.home, "go", CLAUDECODE="1", REX_BLOCK="b1")
+        self.assertEqual(self.waits()[0]["to"]["session_id"], "aaaa1111")
+        self.assertIn("is idle now", self.run_agent("idle", "calendar"))
+        self.earlier()
+        self.done("b2")
+        self.run_agent("report")
+        command = self.claudes()[-1]["command"]
+        self.assertEqual(command[:3], ["claude", "--resume", "aaaa1111"])
+        self.assertIn("The cart is fixed.", command[-1])
+        self.assertEqual((self.waits(), Asleep.asleep(self)), ([], []))
+
+    def test_the_orchestrator_gets_its_results_too(self):
+        self.world(1)
+        world = self.get()
+        world["panes"].append({"block": "b9", "window": "w9", "label": "Orchestrator", "pid": 900009, "runs": "claude", "dir": self.home, "title": "", "state": "idle"})
+        self.put(world)
+        self.run_agent("start", "--dir", self.home, "go", CLAUDECODE="1", REX_BLOCK="b9")
+        self.earlier()
+        self.done(self.claudes()[-1]["block"])
+        self.run_agent("report")
+        self.assertIn("The cart is fixed.", self.typed("b9"))
+        self.assertEqual(self.waits(), [])
+
+    def test_a_closed_agent_gives_a_note_and_a_closed_asker_gets_nothing(self):
+        self.world(1)
+        self.run_agent("start", "--dir", self.home, "--name", "cart", "go", CLAUDECODE="1", REX_BLOCK="b1")
+        self.earlier()
+        world = self.get()
+        world["panes"] = [p for p in world["panes"] if p["block"] != "b2"]
+        self.put(world)
+        self.run_agent("report")
+        self.assertIn("cart, the agent that you started, is closed or idle now", self.typed("b1"))
+        self.assertEqual(self.waits(), [])
+        self.run_agent("start", "--dir", self.home, "go", CLAUDECODE="1", REX_BLOCK="b1")
+        self.earlier()
+        world = self.get()
+        world["panes"] = [p for p in world["panes"] if p["block"] != "b1"]
+        world["sent"] = []
+        self.put(world)
+        self.done(self.claudes()[-1]["block"])
+        self.run_agent("report")
+        self.assertEqual((self.get()["sent"], self.waits()), ([], []))
+
+
 class Asleep(World):
     """Idle means asleep: the agent has no process and no tab, and its line stays in the list."""
     open, wait_for, until = List.open, List.wait_for, List.until

@@ -38,6 +38,14 @@
 </div>
 
 <div class="col releases">
+    <article class="release" id="v1.40">
+      <div class="when"><b>1.40</b>24 December 2026</div>
+      <div>
+        <h2>The result comes back</h2>
+        <p>An agent that gives work to another agent now gets the result by itself. When the other agent ends its turn, rex-agent types the end of its last reply into the first agent, as a message that starts with <code>[rex-agent report]</code>. Before, the first agent had to look at the screen of the other one, again and again, or you had to carry the result over.</p>
+        <p>The result is kept until the first agent can take it. It waits while you type in the prompt of that agent, and while that agent waits for your answer. An idle agent wakes for it. This works for Claude Code, for Codex and for the orchestrator, after <code>rex-agent start</code> and after <code>rex-agent tell</code>. A command that you type yourself brings no report.</p>
+      </div>
+    </article>
     <article class="release" id="v1.39">
       <div class="when"><b>1.39</b>24 December 2026</div>
       <div>
