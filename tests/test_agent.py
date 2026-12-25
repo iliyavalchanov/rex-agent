@@ -3067,6 +3067,35 @@ class Sorted(World):
         self.run_agent("sort")
         self.assertEqual([self.placed()[p["block"]] for p in self.claudes()[-1:]], ["beta"])
 
+    def test_move_takes_a_tab_to_the_rex_session_that_the_user_names_and_it_stays(self):
+        alpha, beta = self.two(labels=("s1", "general"), active="w1")
+        world = self.get()
+        world["sessions"][0]["id"] = "session:aa"
+        for pane in world["panes"]:
+            pane["session"] = "session:aa"
+        self.put(world)
+        with open(os.path.join(self.home, "tools", "osascript"), "w") as f:
+            f.write("#!/bin/sh\necho session:aa\n")
+        # Claude Code moves its own tab, the one on screen. Its list goes with it, and the view of the user follows the tab.
+        self.assertIn("to the Rex session general. It stays there.", self.run_agent("move", "general", REX_BLOCK="b1"))
+        self.assertEqual(self.placed(), {"b1": "general", "b2": "s1", "b3": "general"})
+        with open(self.cache("go.json")) as f:
+            self.assertEqual(json.load(f), {"session_id": "s2", "window_id": "w1", "block_id": "b1"})
+        os.remove(self.cache("go.json"))
+        # Codex is moved by its name, to a project by the name of its repository. That tab is not on screen, so the view stays.
+        self.assertIn("to the Rex session alpha.", self.run_agent("move", "alpha", "Fix the cart", REX_BLOCK=""))
+        self.assertEqual((self.placed()["b2"], os.path.exists(self.cache("go.json"))), ("alpha", False))
+        # The sort leaves both where the user put them.
+        self.run_agent("sort")
+        self.assertEqual(self.placed(), {"b1": "general", "b2": "alpha", "b3": "general"})
+        self.assertIn("already, and it stays there", self.run_agent("move", "alpha", "Fix the cart", REX_BLOCK=""))
+        # A name of no project moves nothing, and the answer gives the names.
+        self.assertIn("Use `general`, a folder, or one of: alpha, beta.", self.run_agent("move", "gamma", "Fix the cart", code=2, REX_BLOCK=""))
+        self.assertEqual(self.placed()["b2"], "alpha")
+        # A folder names the project that it belongs to. The Rex session that has no tab now closes.
+        self.run_agent("move", os.path.join(beta, ""), "Fix the cart", REX_BLOCK="")
+        self.assertEqual((self.placed()["b2"], sorted(s["label"] for s in self.get()["sessions"])), ("beta", ["beta", "general", "s1"]))
+
     def test_the_tab_on_screen_moves_when_the_user_leaves_it(self):
         self.two(active="w1")
         world = self.get()
@@ -3623,6 +3652,52 @@ class Asleep(World):
             self.run_agent("idle", "--every")
             self.assertEqual((self.claudes(), len(self.asleep())), ([], 1))
             os.remove(self.cache("asleep.json"))
+
+    def test_an_agent_sleeps_also_when_its_tab_moves_to_another_rex_session_meanwhile(self):
+        # Claude Code first, then Codex: the sort takes the tab away while the command reads the screen of the agent.
+        for start, name in ((lambda: (self.world(1), self.claude(state="idle")), "calendar"), (lambda: self.codex(state="idle"), "fix the cart")):
+            start()
+            world = self.get()
+            world["sessions"] = [{"id": "s1", "label": "s1"}, {"id": "s2", "label": "shop"}]
+            world["after_capture"] = {"b1": {"session": "s2"}}
+            self.put(world)
+            self.assertIn("sleeps now", self.run_agent("idle", name))
+            # The pane is closed in the Rex session that holds it now, so no empty shell stays behind.
+            self.assertEqual((len(self.asleep()), [p for p in self.get()["panes"] if p["block"] == "b1"]), (1, []))
+            os.remove(self.cache("asleep.json"))
+
+    def test_a_conversation_opens_again_in_the_rex_session_that_the_user_moved_it_to(self):
+        at = lambda pane: next((s["label"] for s in self.get().get("sessions", []) if s["id"] == pane.get("session", "s1")), "s1")
+        # Codex: an agent of a project stays in the general place, sleeps, and opens there again.
+        shop = self.codex()
+
+        def chosen():
+            with open(self.cache("chosen.json")) as f:
+                return list(json.load(f).values())
+
+        self.assertIn("already, and it stays there", self.run_agent("move", "general", "fix the cart"))
+        # Back in the place of its folder, the note is gone, and the folder decides again.
+        self.run_agent("move", "shop", "fix the cart")
+        self.assertEqual((chosen(), at(self.claudes()[0])), ([], "shop"))
+        self.run_agent("move", "general", "fix the cart")
+        self.assertEqual((chosen(), at(self.claudes()[0])), (["general"], "s1"))
+        self.run_agent("sort")
+        self.assertEqual(at(self.claudes()[0]), "s1")
+        self.run_agent("idle", "fix the cart")
+        self.assertEqual(self.claudes(), [])
+        self.run_agent("go", "fix the cart")
+        # The sort leaves the new tab there too, although the folder of the agent belongs to a project.
+        self.run_agent("sort")
+        self.assertEqual((len(self.claudes()), at(self.claudes()[-1])), (1, "s1"))
+        # Claude Code: an agent of no project goes to the Rex session of a project, sleeps, and opens there again.
+        self.world(1)
+        self.claude(state="idle")
+        self.assertIn("to the Rex session shop. It stays there.", self.run_agent("move", os.path.join(shop, ""), "calendar"))
+        self.run_agent("idle", "calendar")
+        self.assertEqual(self.claudes(), [])
+        self.run_agent("go", "calendar")
+        self.run_agent("sort")
+        self.assertEqual((len(self.claudes()), at(self.claudes()[-1])), (1, "shop"))
 
     def test_an_exit_that_rex_refuses_leaves_no_text_in_the_prompt(self):
         self.world(1)
