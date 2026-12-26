@@ -104,13 +104,39 @@ class Log(World):
             self.assertIn(part, text)
         self.assertNotIn("near 0 ", text)
 
+    def begin(self, source="startup"):
+        return self.hook({"hook_event_name": "SessionStart", "source": source, "cwd": self.home, "session_id": "me"}, **self.CLAUDE)
+
     def test_the_first_real_message_is_the_goal(self):
+        self.begin()
         for prompt in ("yes", "/clear", "[rex-agent report] x, the agent that you started"):
             self.send(prompt)
         self.assertEqual(self.log(), [])
         self.send("Fix the login with the key sk-ant-REDACTED now")
         self.send("And then write the tests for it")
         self.assertEqual([(e["kind"], e["text"]) for e in self.log()], [("asked", "The user asked: “Fix the login with the key … now”")])
+
+    def test_a_later_message_of_an_old_conversation_is_not_the_goal(self):
+        self.send("What was the role of the second one?")
+        self.assertEqual(self.log(), [])
+        for source in ("resume", "compact"):
+            os.remove(self.cache("log-seen/me"))
+            self.begin(source)
+            self.send("What was the role of the second one?")
+            self.assertEqual(self.log(), [])
+
+    def test_a_commit_that_is_made_again_is_noted_once(self):
+        agent = self.module()
+        agent.SHIP_DIR = os.path.join(self.home, "ship")
+        repo = os.path.join(self.home, "shop")
+        run = lambda *args: subprocess.run(["git", "-C", repo, "-c", "user.name=a", "-c", "user.email=a@b.c", *args], check=True, capture_output=True)
+        subprocess.run(["git", "init", "-q", "-b", "fix/cart", repo], check=True)
+        run("remote", "add", "origin", "https://example.com/shop.git")
+        for args in (("commit", "--allow-empty", "-m", "Fix the cart"), ("commit", "--amend", "--allow-empty", "--date", "2020-01-01T00:00:00", "-m", "Fix the cart"),
+                     ("commit", "--allow-empty", "-m", "Test the cart")):
+            run(*args)
+            self.assertTrue(agent.note_commit("me", repo))
+        self.assertEqual([e["text"] for e in self.log()], ["Commit on fix/cart: Fix the cart", "Commit on fix/cart: Test the cart"])
 
     def test_a_run_without_a_user_and_a_run_outside_rex_get_nothing(self):
         self.put_log({})
@@ -211,19 +237,29 @@ class Log(World):
         self.assertEqual(kinds(), [("note", "s3"), ("merged", "s1"), ("reply", "s1"), ("reply", "t2")])
         self.assertTrue(self.log()[2]["text"].startswith("Done. The login works. More"))
         self.assertLessEqual(len(self.log()[2]["text"]), 240)
+        # The conversation of a new Codex agent shows up late. A note that it wrote before that counts too.
+        a.log_changes(after, known, 1011)
+        self.put_log({"sid": "t4", "text": "Early note."})
+        fresh = after + [row("t4", "working")]
+        a.log_changes(fresh, known, 1012)
+        fresh[-1]["state"] = "done"
+        for now in (1013, 1017):
+            a.log_changes(fresh, known, now)
+        self.assertEqual(kinds()[4:], [("note", "t4")])
+        del known["t4"]
         # A question counts after a minute, and once.
         asks = [row("s1", "needs you", since=1010, kind="permission"), row("t2", "done"), row("s3", "done")]
         for now in (1020, 1080, 1090):
             a.log_changes(asks, known, now)
-        self.assertEqual(kinds()[4:], [("needs", "s1")])
+        self.assertEqual(kinds()[5:], [("needs", "s1")])
         # An agent that is gone for a moment did not close, and Rex with no agent at all starts again.
         a.log_changes(asks[:2], known, 1100)
         a.log_changes(asks, known, 1110)
         a.log_changes([], known, 1200)
         a.log_changes(asks[:2], known, 1300)
-        self.assertEqual(len(kinds()), 5)
+        self.assertEqual(len(kinds()), 6)
         a.log_changes(asks[:2], known, 1330)
-        self.assertEqual(kinds()[5:], [("closed", "s3")])
+        self.assertEqual(kinds()[6:], [("closed", "s3")])
 
     def test_the_screen(self):
         self.world(1)

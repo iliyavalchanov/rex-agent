@@ -24,7 +24,7 @@ from urllib.parse import quote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.48.0"
+VERSION = "1.48.2"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -427,8 +427,11 @@ def note_commit(session_id, folder, fresh=900):
     if load(path, {}).get("sha") != sha:
         subject = git("-C", folder, "log", "-1", "--format=%s", sha)
         row = next((r for r in rex_log.rows() if r.get("session_id") == session_id), {})
-        rex_log.add("commit", "Commit%s: %s" % (" on %s" % mark["branch"] if mark["branch"] else "", subject or sha[:8]), session_id,
-                    row.get("agent"), rex_log.title(row), project_of(top))
+        text = "Commit%s: %s" % (" on %s" % mark["branch"] if mark["branch"] else "", subject or sha[:8])
+        said, _, _ = rex_log.between(max(0, rex_log.size() - rex_log.CHUNK), rex_log.size())
+        # A rebase or an amend makes the same commit again.
+        if not any(e["kind"] == "commit" and e.get("sid") == session_id and e["text"] == rex_log.plain(rex_log.masked(text), rex_log.AUTO_MOST) for e in said):
+            rex_log.add("commit", text, session_id, row.get("agent"), rex_log.title(row), project_of(top))
     with open(path + ".tmp", "w") as f:
         json.dump(mark, f)
     os.replace(path + ".tmp", path)
@@ -848,22 +851,24 @@ def goal_and_model(session_id):
             if size < offset:
                 offset, goal, model = 0, None, None
             f.seek(offset)
-            data = f.read(size - offset)
+            # A long conversation has 100 MB, so it is never in memory as a whole.
+            for line in f:
+                if not line.endswith(b"\n"):
+                    break
+                offset += len(line)
+                model = model_in(line) or model
+                if b'"goal_status"' in line:
+                    try:
+                        a = json.loads(line).get("attachment") or {}
+                    except ValueError:
+                        continue
+                    if a.get("type") == "goal_status":
+                        goal = None if a.get("met") else (a.get("condition") or "goal")
+                elif goal and b"<command-name>/goal</command-name>" in line and b"<command-args>clear</command-args>" in line:
+                    goal = None
     except OSError:
         return goal, model
-    end = data.rfind(b"\n") + 1
-    for line in data[:end].split(b"\n"):
-        model = model_in(line) or model
-        if b'"goal_status"' in line:
-            try:
-                a = json.loads(line).get("attachment") or {}
-            except ValueError:
-                continue
-            if a.get("type") == "goal_status":
-                goal = None if a.get("met") else (a.get("condition") or "goal")
-        elif goal and b"<command-name>/goal</command-name>" in line and b"<command-args>clear</command-args>" in line:
-            goal = None
-    FOLLOWED[path] = (offset + end, goal, model)
+    FOLLOWED[path] = (offset, goal, model)
     return goal, model
 
 
@@ -2656,7 +2661,8 @@ def log_changes(rows, known, now=None):
     for sid, r in here.items():
         state, one = own_state(r), known.get(sid)
         if one is None:
-            known[sid] = one = {"state": state, "merged": r.get("merged"), "mark": rex_log.size(), "worked": first, "ended": None, "needs": state == "needs you"}
+            # The conversation of a new agent can show up here after its first note. So every note of it counts.
+            known[sid] = one = {"state": state, "merged": r.get("merged"), "mark": rex_log.size() if first else 0, "worked": first, "ended": None, "needs": state == "needs you"}
         note = lambda kind, text: rex_log.add(kind, text, sid, r["agent"], rex_log.title(r), r["project"])
         one.update(gone=None, agent=r["agent"], name=rex_log.title(r), project=r["project"])
         if state == "working":
@@ -3406,9 +3412,10 @@ def move_aside(block, aside, count=0):
         put_list(bar, count, None if aside else block)
 
 
-def lift_lists(rows, lifted, least=1.5):
+def lift_lists(rows, lifted, least=1.5, slow=5):
     """Codex cannot draw the list itself. So before the first message the list stands above Codex, and then it moves back.
-    Returns True when a session is too new to tell, because one with a prompt of its own rests for a moment too."""
+    Returns True when a session is too new to tell, because one with a prompt of its own rests for a moment too.
+    A Codex that shows no prompt box in time, for example while it updates itself, has the list at its side."""
     again, now = False, time.time()
     bars = {p["window_id"]: p for p in LAST["panes"] if p["pane_label"] in BAR_LABELS and p["tiled"]}
     there = {}
@@ -3434,6 +3441,16 @@ def lift_lists(rows, lifted, least=1.5):
         # The list of a session that rex-agent opened stands there from the start.
         if not is_above(bar, block):
             put_list(bar, len(rows), block)
+    opened = {s["block"]: now - s["at"] for s in load(STARTED, []) if s.get("clean") == "codex" and now - s["at"] < 60}
+    for r in rows:
+        block = r["rex"] and r["rex"]["block_id"]
+        bar = bars.get(r["rex"]["window_id"]) if block in opened and block not in waits else None
+        if bar and is_above(bar, block):
+            if opened[block] < slow:
+                again = True
+            # A narrow tab has no side.
+            elif not narrow([0, 0, 1, 1], window_cells([p for p in LAST["panes"] if p["window_id"] == bar["window_id"]]).get(bar["session_id"], CELLS)):
+                put_list(bar, len(rows))
     return again
 
 
@@ -3535,6 +3552,26 @@ def compiles():
     return True
 
 
+def share_once():
+    """The process behind the lists gives no answer. This one asks Rex a single time, for every open list, and ends."""
+    with locked(SHARED + ".once", wait=False) as mine:
+        if not mine:
+            return
+        asked, rows, problem = time.time(), None, ""
+        try:
+            rows = collect()[0]
+        except RexError as e:
+            problem = str(e)
+        except Exception as e:
+            problem = "refresh failed: %s" % e
+        before = load(SHARED + ".json", {})
+        if (before.get("at") or 0) > asked:
+            return
+        with open(SHARED + ".once.tmp", "w") as f:
+            json.dump({**before, "rows": rows, "problem": problem, "panes": LAST["panes"], "windows": LAST["windows"], "inputs": LAST["inputs"], "at": asked}, f)
+        os.replace(SHARED + ".once.tmp", SHARED + ".json")
+
+
 def cmd_share(args):
     """The process behind the open lists. It asks Rex, shares what it finds, and does the work that only one process may do."""
     import fcntl
@@ -3543,6 +3580,8 @@ def cmd_share(args):
     for name in ("REX_BLOCK", "REX_SESSION"):
         os.environ.pop(name, None)
     os.makedirs(STATE_DIR, exist_ok=True)
+    if args.once:
+        return share_once()
     fd = os.open(SHARED + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
     for left in range(5, -1, -1):
         try:
@@ -4140,7 +4179,7 @@ def cmd_ui(args):
         return True
 
     def refresher():
-        seen, heard, alone, wanted, lifted, queue = None, time.time(), 0, 0, {}, None
+        seen, heard, alone, wanted, latest, lifted, queue, helper = None, time.time(), 0, 0, 0, {}, None, None
         if not DEMO:
             reading()
             if lead():
@@ -4167,8 +4206,9 @@ def cmd_ui(args):
             now = time.time()
             if shot:
                 heard, lifted = now, shot.get("lifted") or {}
-            # This list can have asked Rex itself after the other process did.
-            if shot and shot.get("at", now) >= alone:
+            # A slow answer can come after a newer one.
+            if shot and shot.get("at", now) >= latest:
+                latest = shot.get("at", now)
                 settle(show(shot.get("rows"), shot.get("problem") or "", shot.get("panes") or [], shot.get("windows") or [], shot.get("inputs") or []), lifted)
                 if shot.get("at", now) >= wanted:
                     wanted = 0
@@ -4176,11 +4216,16 @@ def cmd_ui(args):
                 dirty.clear()
                 wanted = wanted or now
                 ask()
-            # To ask Rex reads every session file and takes 200 MB, so a list does it only without an answer.
-            if (wanted and (now - wanted > 3 or not state["loaded"])) or (now - heard > 90 and now - alone > 30):
-                alone, wanted = now, 0
-                rows, problem = poll()
-                settle(show(rows, problem, LAST["panes"], LAST["windows"]), lifted)
+            # To ask Rex takes much memory. So a list never does it itself: without an answer, one short process does it for all lists.
+            if helper and helper.poll() is not None:
+                helper = None
+            if not helper and ((wanted and now - max(wanted, alone) > 3) or (now - heard > 90 and now - alone > 30)):
+                alone = now
+                try:
+                    helper = subprocess.Popen([sys.executable, PROGRAM, "share", "--once"], cwd=HOME, stdin=subprocess.DEVNULL,
+                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                except OSError:
+                    pass
             if queue:
                 queue.control(None, 1, 0.2)
             else:
@@ -7437,7 +7482,7 @@ def start_context(event, again=False):
     if not again or rex_log.load_seen(event.get("session_id") or "") is None:
         # An open agent of an older version has no note of the place where it stopped to read the log.
         try:
-            log = rex_log.begin(event.get("session_id"), folder)
+            log = rex_log.begin(event.get("session_id"), folder, old=event.get("source") in ("resume", "compact"))
             rex_log.forget()
         except (OSError, ValueError):
             pass
@@ -7770,7 +7815,9 @@ def main(event=None):
     fresh.add_argument("--on", action="store_true", help="look for a new version once an hour")
     fresh.add_argument("--off", action="store_true", help="do not look for new versions")
     fresh.set_defaults(func=cmd_update)
-    sub.add_parser("share").set_defaults(func=cmd_share)
+    p = sub.add_parser("share")
+    p.add_argument("--once", action="store_true")
+    p.set_defaults(func=cmd_share)
     sub.add_parser("report").set_defaults(func=cmd_report)
     sub.add_parser("sort").set_defaults(func=cmd_sort)
     move = sub.add_parser("move", help="move the tab of an agent to another Rex session, where it stays")
