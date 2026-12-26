@@ -1,6 +1,6 @@
 {
   "name": "rex-agent",
-  "version": "1.46.0",
+  "version": "1.47.0",
   "description": "Shows your other agents above the prompt until the first message. Choose one to go to it.",
   "author": { "name": "Iliya Valchanov" },
   "license": "MIT",

@@ -21,7 +21,10 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.46.0"
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import rex_log
+
+VERSION = "1.47.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -46,6 +49,7 @@ ASLEEP_LOCK = os.path.join(STATE_DIR, "asleep.lock")
 REPORTS = os.path.join(STATE_DIR, "reports.json")
 REPORTS_LOCK = os.path.join(STATE_DIR, "reports.lock")
 REPORT_AGE = 7 * 86400
+LOG_ASKED = os.path.join(STATE_DIR, "log-asked")
 HOOK_OFF = os.path.join(STATE_DIR, "hook-off")
 UPDATE = os.path.join(STATE_DIR, "update.json")
 UPDATE_OFF = os.path.join(STATE_DIR, "update-off")
@@ -420,6 +424,11 @@ def note_commit(session_id, folder, fresh=900):
             "branch": git("-C", folder, "symbolic-ref", "--short", "-q", "HEAD") or ""}
     os.makedirs(SHIP_DIR, exist_ok=True)
     path = os.path.join(SHIP_DIR, "%s.%s.json" % (session_id, hashlib.sha1(top.encode()).hexdigest()[:12]))
+    if load(path, {}).get("sha") != sha:
+        subject = git("-C", folder, "log", "-1", "--format=%s", sha)
+        row = next((r for r in rex_log.rows() if r.get("session_id") == session_id), {})
+        rex_log.add("commit", "Commit%s: %s" % (" on %s" % mark["branch"] if mark["branch"] else "", subject or sha[:8]), session_id,
+                    row.get("agent"), rex_log.title(row), project_of(top))
     with open(path + ".tmp", "w") as f:
         json.dump(mark, f)
     os.replace(path + ".tmp", path)
@@ -983,7 +992,7 @@ def prompted_at(path, block=1_000_000):
     return at
 
 
-def detail(session_id, limit=3_000_000):
+def detail(session_id, limit=3_000_000, whole=False):
     out = {"last_prompt": None, "last_reply": None, "last_reply_at": None}
     path = transcript(session_id)
     if not path:
@@ -1013,7 +1022,7 @@ def detail(session_id, limit=3_000_000):
             content = (d.get("message") or {}).get("content") or []
             text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text").strip()
             if text:
-                out["last_reply"] = text[-1200:]
+                out["last_reply"] = text if whole else text[-1200:]
                 out["last_reply_at"] = d.get("timestamp")
     return out
 
@@ -1252,7 +1261,7 @@ def codex_background(pane):
     return found[-1:]
 
 
-def codex_detail(row, limit=3_000_000):
+def codex_detail(row, limit=3_000_000, whole=False):
     out = {"last_prompt": None, "last_reply": None, "last_reply_at": None}
     found, path, _ = codex_thread(row)
     # Codex can give no answer for a moment. The row keeps the ID that it has.
@@ -1280,7 +1289,7 @@ def codex_detail(row, limit=3_000_000):
         if role == "user" and out["last_prompt"] is None and text and not text.startswith(("<", "# AGENTS.md")):
             out["last_prompt"] = text[:400]
         elif role == "assistant" and out["last_reply"] is None and text:
-            out["last_reply"], out["last_reply_at"] = text[-1200:], d.get("timestamp")
+            out["last_reply"], out["last_reply_at"] = text if whole else text[-1200:], d.get("timestamp")
     return out
 
 
@@ -2034,6 +2043,24 @@ def spread(left, right, width, tint=None):
     return "\033[%sm%s\033[0m" % (tint, line.replace("\033[0m", "\033[0;%sm" % tint)) if tint else line
 
 
+def wrapped(text, width):
+    """The lines of a text, by cells: some characters take two."""
+    out, line, used = [], "", 0
+    for word in text.split(" "):
+        wide = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in word)
+        if line and used + 1 + wide > width:
+            out.append(line)
+            line, used = "", 0
+        while wide > width:
+            # A word that is wider than the pane, such as a long path.
+            part = crop(word, width)
+            out.append(part)
+            word = word[len(part):]
+            wide = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in word)
+        line, used = (line + " " + word, used + 1 + wide) if line else (word, wide)
+    return out + [line] if line else out
+
+
 def table(rows, other):
     color = sys.stdout.isatty()
     width = shutil.get_terminal_size((120, 24)).columns
@@ -2602,6 +2629,123 @@ def cmd_report(args):
                 settled = False
             if settled:
                 change_reports(lambda items: items.__setitem__(slice(None), [y for y in items if y["id"] != x["id"]]))
+
+
+def lead_of(text):
+    """The start of a reply as plain words, up to the end of a sentence."""
+    text = re.sub(r"```.*?(```|$)", " ", text or "", flags=re.S)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = " ".join(re.sub(r"^\s*(#+|[-*>]|\d+\.)\s+|\*\*|`", "", part, flags=re.M) for part in text.split("\n") if part.strip() and not part.lstrip().startswith("|"))
+    text = " ".join(text.split())
+    if len(text) <= rex_log.AUTO_MOST:
+        return text
+    ends = [m.end() for m in re.finditer(r"[.!?:](?=\s)", text[:rex_log.AUTO_MOST])]
+    return text[:ends[-1]] if ends and ends[-1] > 80 else text
+
+
+LOG_SETTLE = 3
+LOG_NEEDS = 60
+LOG_GONE = 20
+
+
+def log_changes(rows, known, now=None):
+    """The facts that rex-agent notes in the log itself, from what the list sees anyway. `known` keeps the last state of
+    each agent. True when an agent needs another look in a moment."""
+    now, again, first = now or time.time(), False, not known
+    here = {r["session_id"]: r for r in rows if r.get("session_id") and not (r.get("closed") and not r.get("asleep"))}
+    for sid, r in here.items():
+        state, one = own_state(r), known.get(sid)
+        if one is None:
+            known[sid] = one = {"state": state, "merged": r.get("merged"), "mark": rex_log.size(), "worked": first, "ended": None, "needs": state == "needs you"}
+        note = lambda kind, text: rex_log.add(kind, text, sid, r["agent"], rex_log.title(r), r["project"])
+        one.update(gone=None, agent=r["agent"], name=rex_log.title(r), project=r["project"])
+        if state == "working":
+            if one["state"] in AT_REST + ("error",):
+                one["mark"] = rex_log.size()
+            one.update(worked=True, ended=None)
+        elif state == "needs you" and not one["needs"]:
+            if now - (r.get("since") or now) >= LOG_NEEDS:
+                one["needs"] = True
+                note("needs", "Waits for the user: %s" % (r.get("activity") or r.get("kind") or "a question"))
+            else:
+                again = True
+        elif state in ("done", "error") and one["state"] in ("working", "needs you"):
+            one["ended"] = now
+        if state != "needs you":
+            one["needs"] = False
+        if r.get("merged") and not one["merged"]:
+            note("merged", "Merged its pull request.")
+        one["merged"], one["state"] = r.get("merged"), state
+        if one["ended"] is None:
+            continue
+        if now - one["ended"] < LOG_SETTLE:
+            again = True
+            continue
+        one["ended"] = None
+        said, _, _ = rex_log.between(max(one["mark"], rex_log.size() - rex_log.CHUNK), rex_log.size())
+        if any(e["kind"] == "note" and e.get("sid") == sid for e in said):
+            continue
+        found = codex_detail(dict(r), 400_000, True) if r["agent"] == "codex" else detail(sid, 400_000, True)
+        if state == "error":
+            note("reply", "Stopped with an error.")
+        elif found.get("last_reply"):
+            note("reply", lead_of(found["last_reply"]))
+    # No agent at all is more often a Rex that starts again than a user who closed every agent.
+    for sid in [s for s in known if s not in here] if rows else []:
+        one = known[sid]
+        one["gone"] = one.get("gone") or now
+        if now - one["gone"] < LOG_GONE:
+            again = True
+            continue
+        del known[sid]
+        if one["worked"]:
+            rex_log.add("closed", "Closed.", sid, one["agent"], one["name"], one["project"])
+    return again
+
+
+def log_line(e, known):
+    then = time.localtime(e["at"])
+    when = time.strftime("%H:%M" if then[:3] == time.localtime()[:3] else "%d %b %H:%M", then)
+    return "%s  %s  %s: %s" % (when, e.get("project") or "-", rex_log.plain(known.get(e.get("sid")) or e.get("name") or "an agent", 60), e["text"])
+
+
+def cmd_log(args):
+    if args.off or args.on:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        if args.off:
+            with open(rex_log.LOG_OFF, "w"):
+                pass
+        elif os.path.exists(rex_log.LOG_OFF):
+            os.remove(rex_log.LOG_OFF)
+        print("The activity log is %s." % ("off" if args.off else "on"))
+        return
+    text = " ".join(args.text).strip()
+    if text:
+        if rex_log.off():
+            print("The activity log is off, so nothing was noted.")
+            return
+        claude = bool(os.environ.get("CLAUDECODE"))
+        sid = os.environ.get("CLAUDE_CODE_SESSION_ID" if claude else "CODEX_THREAD_ID") if in_agent() else None
+        block = os.environ.get("REX_BLOCK") if claude else None
+        row = next((r for r in rex_log.rows() if (sid and r.get("session_id") == sid) or (not sid and block and (r.get("rex") or {}).get("block_id") == block)), {})
+        project = (rex_log.load_seen(sid) or {}).get("project") if sid else None
+        try:
+            rex_log.add("note", text, sid or row.get("session_id"), ("claude" if claude else "codex") if in_agent() else None,
+                        rex_log.title(row) if in_agent() else "You", project or row.get("project") or rex_log.repository(os.getcwd()), auto=False)
+        except OSError as e:
+            die("The log cannot be written here: %s. Do not ask the user for access. rex-agent notes the start of your last reply itself." % e)
+        print("Noted." if len(" ".join(text.split())) <= rex_log.TEXT_MOST else "Noted the first %d characters. Keep a note to one or two sentences." % rex_log.TEXT_MOST)
+        return
+    most, pages, found = max(1, args.number), rex_log.Pages(), []
+    words = (args.project or "").lower()
+    read = 0
+    while len(found) < most:
+        found += [e for e in pages.entries[read:] if not words or words == (e.get("project") or "").lower()]
+        read = len(pages.entries)
+        if len(found) >= most or not pages.older():
+            break
+    known = rex_log.names()
+    print("\n".join(log_line(e, known) for e in found[:most][::-1]) or "The activity log is empty.")
 
 
 def cmd_tell(args):
@@ -3416,7 +3560,7 @@ def cmd_share(args):
     listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
     server, ended, hosted = "server", set(), set()
     usage = {"busy": time.time(), "running": False, "pids": set(), "closed": False, "copy": None, "rest": None, "tried": {}, "reports": None, "reported": 0,
-             "sort": None, "sorted": (None, 0)}
+             "sort": None, "sorted": (None, 0), "log": {}}
     mark = source()
 
     def row_key(r):
@@ -3640,6 +3784,14 @@ def cmd_share(args):
                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         threading.Thread(target=lambda proc=usage["sort"]: (proc.wait(), dirty.set()), daemon=True).start()
 
+    def keep_log(rows):
+        if DEMO or rex_log.off():
+            usage["log"].clear()
+        elif log_changes(rows, usage["log"]):
+            timer = threading.Timer(LOG_SETTLE + 0.2, dirty.set)
+            timer.daemon = True
+            timer.start()
+
     def keep_history(rows):
         """Another process copies the sessions, so that the list stays quick. A closed session is copied soon."""
         pids = {r["pid"] for r in rows}
@@ -3715,7 +3867,7 @@ def cmd_share(args):
             jobs = (lambda: announce(rows + [{"rex": {"block_id": one["block"]}, "pid": one["block"], "state": one["state"], "since": one["since"],
                                               "goal": None, "name": INPUT_LABEL, "topic": ""} for one in inputs]),
                     lambda: follow_labels(rows, owned), lift, lambda: leave_lists(rows, worked), rename_lists, lambda: keep_history(rows), start_waiting,
-                    lambda: forget_old_history(rows), lambda: rest_idle(rows), lambda: bring_reports(rows), lambda: sort(rows))
+                    lambda: forget_old_history(rows), lambda: rest_idle(rows), lambda: bring_reports(rows), lambda: sort(rows), lambda: keep_log(rows))
             for job in jobs:
                 try:
                     job()
@@ -3760,7 +3912,7 @@ def cmd_ui(args):
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
              "help": False, "feet": [], "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
              "button": None, "codex": None, "aside": False, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "shape": "default", "theme": None,
-             "picker": None, "proposals": [], "asked": None, "there": None}
+             "picker": None, "proposals": [], "asked": None, "there": None, "log": None}
     agents = [a for a in AGENTS if installed(a)]
     usage = {"running": False}
     home = my_rex_session()
@@ -4098,6 +4250,139 @@ def cmd_ui(args):
         if one["reading"]:
             threading.Thread(target=copy_new, daemon=True).start()
 
+    def open_log():
+        """The a key: what the agents noted, newest first."""
+        with lock:
+            if state["opening"] or state["starting"]:
+                return
+            state["help"], state["note"], state["past"], state["picker"] = False, "", None, None
+            state["log"] = {"pages": rex_log.Pages(), "picked": 0, "first": 0, "lines": {}, "cols": 0}
+        redraw.set()
+
+    def leave_log():
+        with lock:
+            state["log"], state["note"] = None, ""
+        redraw.set()
+
+    def follow_log():
+        """The entries that came since. The selection stays on its entry, and at the top it follows the newest one."""
+        one = state["log"]
+        count = one["pages"].newer() if one else 0
+        if count:
+            if one["picked"] or one["first"]:
+                one["picked"] += count
+                one["first"] += count
+            redraw.set()
+
+    def step_log(step):
+        one = state["log"]
+        entries = one["pages"].entries
+        while one["picked"] + step >= len(entries) - 20 and one["pages"].older():
+            pass
+        one["picked"] = max(0, min(len(entries) - 1, one["picked"] + step))
+        state["note"] = ""
+        redraw.set()
+
+    def log_agent():
+        """Go to the agent of the selected entry. A closed one opens again."""
+        one = state["log"]
+        entries = one["pages"].entries
+        sid = entries[one["picked"]].get("sid") if entries else None
+        with lock:
+            row = next((r for r in state["rows"] if sid and r["session_id"] == sid), None)
+        if row:
+            leave_log()
+            go(row_key(row))
+        elif sid and not DEMO:
+            e = entries[one["picked"]]
+            leave_log()
+            wake({"name": e.get("name") or "the agent", "topic": e.get("name") or "", "session_id": sid, "closed": True})
+
+    def type_log(token):
+        steps = {"\x1b[A": -1, "\x1bOA": -1, "k": -1, "\x1b[B": 1, "\x1bOB": 1, "j": 1, "\x1b[5~": -10, "\x1b[6~": 10, " ": 10}
+        if token in ("\x1b", "\x03", "a", "q"):
+            leave_log()
+        elif token in ("\r", "\n"):
+            log_agent()
+        elif token in steps:
+            step_log(steps[token])
+        elif token in ("g", "\x1b[H", "\x1b[1~"):
+            step_log(-len(state["log"]["pages"].entries))
+
+    def tap_log(button, x, y, down):
+        """The first click on an entry selects it, and the second one goes to its agent."""
+        if button & 64:
+            step_log(1 if button & 1 else -1)
+        elif button & 32:
+            state["mouse"] = (x, y)
+        elif down and button & 3 == 0:
+            does, at = under(x, y)
+            if does == "back":
+                leave_log()
+            elif does == "go" and at - 1 == state["log"]["picked"]:
+                log_agent()
+            elif does == "go":
+                state["log"]["picked"] = at - 1
+                redraw.set()
+
+    def draw_log(one, cols, height):
+        entries, today = one["pages"].entries, time.localtime()[:3]
+        tint = TINTS[state["theme"]][0] if state["theme"] else None
+        if one["cols"] != cols:
+            one.update(cols=cols, lines={})
+        with lock:
+            topics, note = {r["session_id"]: rex_log.title(r) for r in state["rows"] if r.get("session_id")}, state["note"]
+
+        def lines(n):
+            """The lines of one entry. Only the entries on the screen are laid out, and each one once."""
+            e = entries[n]
+            name = topics.get(e.get("sid")) or e.get("name") or "an agent"
+            key = (id(e), name)
+            if key not in one["lines"]:
+                then = time.localtime(e["at"])
+                when = time.strftime("%H:%M" if then[:3] == today else "%d %b %H:%M", then)
+                tag = clip(e.get("project") or "", TAG)
+                head = "%s · %s%s" % (when, tag + " · " if tag else "", clip(rex_log.plain(name), max(8, cols - len(when) - len(tag) - 9)))
+                one["lines"][key] = head, wrapped(rex_log.plain(e["text"]), max(10, cols - 4))
+            return one["lines"][key]
+
+        compact = height <= 6
+        body, tall = max(1, height - (1 if compact else 3)), lambda n: 1 + len(lines(n)[1])
+        one["first"] = min(one["first"], one["picked"])
+        # The selected entry stays on the screen as a whole.
+        used, at = 0, one["picked"]
+        while at >= one["first"] and entries:
+            used += tall(at)
+            if used > body and at < one["picked"]:
+                one["first"] = at + 1
+                break
+            at -= 1
+        out, hit = ["\033[H", crop("\033[1m Activity\033[0m\033[2m · what your agents work on\033[0m", cols - 1) + "\033[K\r\n"], {}
+        y, n = 2, one["first"]
+        if not entries:
+            say = "The log is off. Run: rex-agent log --on" if rex_log.off() else "No activity yet. Your agents write here what they work on."
+            out.append("\033[2m %s\033[0m\033[K\r\n" % clip(say, max(4, cols - 2)))
+        while n < len(entries) and y < body + 2:
+            head, text = lines(n)
+            for m, part in enumerate([head] + text):
+                if y >= body + 2:
+                    break
+                here = n == one["picked"] and m == 0
+                style = ("%s" if tint else "\033[7m%s\033[0m") if here else "\033[2m%s\033[0m" if m == 0 else "  %s"
+                line = spread(" " + style % part, "", cols - 1, tint) if here and tint else " " + style % part
+                out.append("\033[%d;1H" % y + crop(line, cols - 1) + "\033[K")
+                hit[y] = [(1, cols, n + 1)]
+                y += 1
+            n += 1
+        out.append("\033[%d;1H\033[J" % y if y <= height else "")
+        if not compact:
+            out.append("\033[%d;1H\033[2m %s\033[0m\033[K" % (height, clip(note or "Enter go to the agent · Esc back", max(10, cols - 2))))
+        with lock:
+            state["button"], state["feet"] = None, [] if compact else [(height, 1, cols, "back")]
+            state["hit"], state["taps"] = hit, ((), [])
+        sys.stdout.write("".join(out))
+        sys.stdout.flush()
+
     def leave_past():
         with lock:
             state["past"], state["note"] = None, ""
@@ -4288,6 +4573,9 @@ def cmd_ui(args):
         past, picker = state["past"], state["picker"]
         if picker:
             return draw_picker(picker, cols, height)
+        log = state["log"]
+        if log:
+            return draw_log(log, cols, height)
         if past:
             return draw_past(past, cols, height)
         now = time.time()
@@ -4463,7 +4751,7 @@ def cmd_ui(args):
         for n, line in enumerate(usage_lines):
             out.append("\033[%d;1H %s\033[K" % (last - len(usage_lines) + n, line))
         if problem or not compact:
-            words = FOOTER if len(FOOTER) + 2 <= cols else NARROW_FOOTER
+            words = next((line for line in FOOTERS if len(line) + 2 <= cols), FOOTERS[-1])
             footer = problem or (entering(opening) if opening else note or ("s close" if shortcuts else words))
             out.append("\033[%d;1H\033[%sm %s\033[0m\033[K" % (last, "31" if problem else "2", clip(footer, max(10, cols - 2))))
         button = None
@@ -4478,9 +4766,9 @@ def cmd_ui(args):
             state["button"] = button
             spots = [(last, 1, cols, "help")]
             if plain:
-                words = FOOTER if len(FOOTER) + 2 <= cols else NARROW_FOOTER
+                words = next((line for line in FOOTERS if len(line) + 2 <= cols), FOOTERS[-1])
                 spots = [(last, words.index(text) + 2, words.index(text) + 1 + len(text), name)
-                         for text, name in (("l conversations", "past"), ("s shortcuts", "help"))]
+                         for text, name in (("a activity", "log"), ("l conversations", "past"), ("s shortcuts", "help"))]
             state["feet"] = [] if compact or opening else spots
             state["hit"], state["taps"] = hit, taps
         sys.stdout.write("".join(out))
@@ -4997,6 +5285,12 @@ def cmd_ui(args):
             state["theme"] = "dark" if theme == "1" else "light"
             redraw.set()
         data = re.sub(r"\x1b\[\?997;[12]n", "", data)
+        for words, does in ((OPEN_LOG, open_log), (SHUT_LOG, leave_log)):
+            if words in data:
+                data = re.sub("(\x1b\\[200~)?%s(\x1b\\[201~)?" % words, "", data)
+                does()
+                if not data:
+                    return
         with lock:
             one = state["opening"]
             if one:
@@ -5018,6 +5312,12 @@ def cmd_ui(args):
                     tap_picker(int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3)), mouse.group(4) == "M")
                 elif token != "\x1b" or data == token:
                     type_picker(token)
+                continue
+            if state["log"]:
+                if mouse:
+                    tap_log(int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3)), mouse.group(4) == "M")
+                elif token != "\x1b" or data == token:
+                    type_log(token)
                 continue
             if state["past"]:
                 if mouse:
@@ -5049,6 +5349,8 @@ def cmd_ui(args):
                         start()
                     elif does == "past":
                         browse()
+                    elif does == "log":
+                        open_log()
                     elif does == "switch":
                         switch()
                     elif does == "update":
@@ -5104,6 +5406,8 @@ def cmd_ui(args):
                 start()
             elif token == "l":
                 browse()
+            elif token == "a":
+                open_log()
             elif token in ("\r", "\n"):
                 with lock:
                     key = state["selected"]
@@ -5166,6 +5470,14 @@ def cmd_ui(args):
         # Rex says if its theme is dark or light, now and at each change.
         sys.stdout.write("\033[?2031h\033[?996n")
         last, title, looked, half = 0, None, 0, ""
+        try:
+            # The shortcut of the log can open this list. A paste would come before the list can take it.
+            asked = time.time() - os.path.getmtime(LOG_ASKED)
+            os.remove(LOG_ASKED)
+            if asked < 15:
+                open_log()
+        except OSError:
+            pass
         while not stop.is_set():
             again = replaced()
             if again:
@@ -5175,6 +5487,7 @@ def cmd_ui(args):
                 look_for_release()
                 spare()
             look_at_proposals()
+            follow_log()
             projects, chosen = project_view(), load(INPUT_AGENT, None)
             with lock:
                 if chosen in agents and chosen != state["agent"] and not state["opening"]:
@@ -5232,6 +5545,7 @@ SHORTCUTS = (
     ("o", "orchestrator: tell your agents what to do"),
     ("Tab", "Claude Code or Codex for both"),
     ("l", "closed conversations: continue one, or open a copy"),
+    ("a", "activity: what your agents work on; also Cmd+Shift+L in any pane"),
     ("i", "make the selected agent idle: it sleeps in 2 hours; i again: now"),
     ("m", "remind me: bring the selected agent back later"),
     ("x", "remove the reminder of the selected agent, or the line of an idle one"),
@@ -5245,9 +5559,10 @@ SHORTCUTS = (
 )
 SIDE = "side"
 THERE = "there"
-FOOTER = "Cmd+R focus · l conversations · s shortcuts"
 # A narrow pane, such as one on a phone, has no Cmd key and room for the start of the line only.
-NARROW_FOOTER = "s shortcuts · l conversations"
+FOOTERS = ("Cmd+R focus · a activity · l conversations · s shortcuts", "a activity · l conversations · s shortcuts", "s shortcuts · a activity · l conversations")
+# What the shortcut of Rex pastes into the list, to open and to close the activity log there.
+OPEN_LOG, SHUT_LOG = "rex-agent:open-log", "rex-agent:shut-log"
 BUTTONS = (("n", "New agent", "New", "new"), ("o", "Orchestrate", "Orchestrate", "ask"))
 PAST_BUTTONS = (("Enter", "Continue", "Continue", "continue"), ("Tab", "Open a copy", "Copy", "copy"), ("^R", "Remind me", "Remind", "remind"))
 INPUT_MARKS = {"working": ("36", "● working"), "needs you": ("1;33", "▲ needs you"), "error": ("1;31", "✖ failed"), "done": ("32", "✔ answered")}
@@ -5286,7 +5601,7 @@ The message can be about the other agents, about earlier work, or about somethin
 
 BRIEF_FILE = "Before you answer the first message, read the file %s. It describes the user's other agents and how to reach them."
 BRIEF_SANDBOX = """
-- `rex-agent` talks to the Rex app, and the sandbox of Codex blocks that. When a command fails for this reason, ask to run it outside the sandbox."""
+- `rex-agent` talks to the Rex app, and the sandbox of Codex blocks that. When a command fails for this reason, ask to run it outside the sandbox. `rex-agent log` is the exception: when the sandbox blocks a note, go on without it. rex-agent then notes the start of your last reply itself."""
 
 
 def load(path, default):
@@ -5346,7 +5661,7 @@ def launch(item, rows):
     elif not item.get("note") and not prompted(agent):
         # The hook gives every agent the system prompt. Without the hook, an agent that starts or opens again here gets it
         # in a file: a conversation does not keep that file.
-        text = system_prompt(agent) + OTHERS % (time.strftime("%d %b %Y %H:%M"), lines_of(rows))
+        text = system_prompt(agent) + OTHERS % (time.strftime("%d %b %Y %H:%M"), lines_of(rows)) + recent_log(item["dir"])
         if agent == "codex" and own_instructions():
             prompt = "%s\n\n(%s)" % (prompt, BRIEF_FILE % brief(text=text)) if prompt else prompt
         else:
@@ -5653,10 +5968,17 @@ def lines_of(rows):
     return "\n".join("- %s | %s | %s | %s" % (r["name"], r["agent"], r["state"], tilde(r["cwd"])) for r in rows) or "none"
 
 
+def recent_log(folder=None):
+    if rex_log.off():
+        return ""
+    text = rex_log.digest(rex_log.newest()[0], None, rex_log.repository(folder) if folder else None)
+    return "\n" + text if text else ""
+
+
 def brief_text(opened=FROM_LIST, every=False, rows=None, agent="claude"):
     if rows is None:
         rows, _ = collect(with_detail=True)
-    return "%s%s\n\n%s%s\n" % (system_prompt(agent), BRIEF % (opened, time.strftime("%d %b %Y %H:%M")), board(rows), earlier(rows, every))
+    return "%s%s\n\n%s%s\n" % (system_prompt(agent), BRIEF % (opened, time.strftime("%d %b %Y %H:%M")), board(rows) + "\n" + recent_log(), earlier(rows, every))
 
 
 def brief(opened=FROM_LIST, every=False, rows=None, agent="claude", text=None):
@@ -6939,7 +7261,8 @@ def hooked(agent="claude"):
 
 def prompted(agent):
     """True when the agent runs the hook that gives it the system prompt at each start."""
-    return not os.path.exists(HOOK_OFF) and hooked(agent) and (agent != "codex" or codex_trusts())
+    there = any(event == "SessionStart" for event, _, _ in hook_places(agent))
+    return not os.path.exists(HOOK_OFF) and there and (agent != "codex" or codex_trusts(("SessionStart",)))
 
 
 def ancestors(pid, most=6):
@@ -7030,6 +7353,11 @@ def note_rules(one, text):
         known = {k: v for k, v in known.items() if k != one} if isinstance(known, dict) else {}
         known[one] = hashlib.sha256(text.encode()).hexdigest()[:12]
         save(RULES, dict(list(known.items())[-RULES_MOST:]))
+        # The quick part of the hook compares with this, and it does not load this file while nothing changed.
+        stamp, now = rex_log.rules_stamp(), load(rex_log.RULES_NOW, {})
+        texts = now.get("texts") if isinstance(now, dict) and now.get("stamp") == stamp else []
+        if known[one] not in (texts or []):
+            save(rex_log.RULES_NOW, {"stamp": stamp, "texts": (texts or []) + [known[one]]})
 
 
 def changed_rules(event):
@@ -7084,6 +7412,14 @@ def start_context(event, again=False):
     text = system_prompt(agent)
     if headless(agent, above) or not text:
         return ""
+    log = ""
+    if not again or rex_log.load_seen(event.get("session_id") or "") is None:
+        # An open agent of an older version has no note of the place where it stopped to read the log.
+        try:
+            log = rex_log.begin(event.get("session_id"), folder)
+            rex_log.forget()
+        except (OSError, ValueError):
+            pass
     # An agent that rex-agent opened with more context has the text at the top of a file of its own.
     files = re.findall(re.escape(BRIEFS) + r"/[\w.-]+?\.md", "\n".join(above))
     given = any(BRIEFS in line for line in above)
@@ -7097,28 +7433,28 @@ def start_context(event, again=False):
                 with open(path, encoding="utf-8") as f:
                     if text in f.read():
                         note_rules(event.get("session_id"), text)
-                        return ""
+                        return log if again else ""
             except OSError:
                 pass
-        return CHANGED + text if again else ""
+        return CHANGED + text + ("\n" + log if log else "") if again else ""
     if event.get("source") == "resume" and holds(event.get("transcript_path"), text.split("\n", 1)[0]):
         # A conversation that opens again still has the text of its first start. Only the list of the agents is new.
         text = ""
     if text:
         note_rules(event.get("session_id"), text)
     # Claude Code cuts an answer of more than 10,000 characters to its start, and the rules would be lost.
-    lines = NO_STATE if rows is None else fitting([r for r in rows if r not in me], HOOK_ROOM - len(text) - len(OTHERS))
-    return text + OTHERS % (time.strftime("%d %b %Y %H:%M"), lines)
+    lines = NO_STATE if rows is None else fitting([r for r in rows if r not in me], HOOK_ROOM - len(text) - len(OTHERS) - len(log))
+    return text + OTHERS % (time.strftime("%d %b %Y %H:%M"), lines) + ("\n" + log if log else "")
 
 
-def codex_trusts():
+def codex_trusts(events=None):
     """Codex runs a hook only after the user trusts it, and notes that in its config.toml."""
     try:
         with open(os.path.join(CODEX_HOME, "config.toml"), encoding="utf-8") as f:
             text = f.read()
     except (OSError, ValueError):
         return False
-    places = hook_places("codex")
+    places = [place for place in hook_places("codex") if not events or place[0] in events]
     return bool(places) and all(
         re.search(r"^\[hooks\.state\.\"%s\"\][^\[]*?^trusted_hash" % re.escape("%s:%s:%d:%d" % (
             HOOKS["codex"][0], re.sub(r"(?<!^)([A-Z])", r"_\1", event).lower(), n, m)), text, re.M) for event, n, m in places)
@@ -7195,13 +7531,15 @@ def cmd_hook(args):
         if args.install:
             print("An agent that runs now may need a restart to get the hook.")
         return
-    try:
-        event = json.load(sys.stdin)
-    except ValueError:
-        return
+    event = args.event
+    if event is None:
+        try:
+            event = json.load(sys.stdin)
+        except ValueError:
+            return
     name = event.get("hook_event_name")
     if name in ("SessionStart", "UserPromptSubmit"):
-        text = start_context(event) if name == "SessionStart" else changed_rules(event)
+        text = start_context(event) if name == "SessionStart" else "\n".join(part for part in (changed_rules(event), event.get("news")) if part)
         if text:
             json.dump({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}, sys.stdout, ensure_ascii=False)
         return
@@ -7249,9 +7587,9 @@ def cmd_doctor(args):
         check("the `sessions` folder of Claude Code: %s" % REGISTRY, os.path.isdir(REGISTRY), "Start Claude Code once. Set CLAUDE_CONFIG_DIR if you moved its folder.")
     check("`rex-agent` is on your PATH", bool(shutil.which(NAME)), "Add ~/.local/bin to your PATH.")
     if claude and os.path.exists(HOOK_OFF) and not hooked():
-        print("ok       hooks for the ship mark and the system prompt: off")
+        print("ok       hooks for the ship mark, the system prompt and the activity log: off")
     elif claude:
-        check("Claude Code runs the hooks for the ship mark and the system prompt: %s" % SETTINGS, hooked(), "Run `rex-agent hook --install`.")
+        check("Claude Code runs the hooks for the ship mark, the system prompt and the activity log: %s" % SETTINGS, hooked(), "Run `rex-agent hook --install`.")
     if codex and os.path.exists(HOOK_OFF) and not hooked("codex"):
         print("ok       Codex hook: off")
     elif codex:
@@ -7291,7 +7629,7 @@ def cmd_list(args):
         table(rows, other)
 
 
-def main():
+def main(event=None):
     ap = argparse.ArgumentParser(prog=NAME, description="One list of every Claude Code and Codex agent in Rex, with actions.")
     ap.add_argument("--version", action="version", version="%s %s" % (NAME, VERSION))
     ap.add_argument("--json", action="store_true", help="print JSON")
@@ -7329,6 +7667,14 @@ def main():
     keys.add_argument("session", metavar="agent")
     keys.add_argument("keys", nargs="+")
     keys.set_defaults(func=cmd_press)
+    log = sub.add_parser("log", help="the activity log: with a text, add a note for the other agents; without one, print the last entries")
+    log.add_argument("text", nargs="*", help="one or two sentences: your goal, progress, a decision or a result")
+    log.add_argument("-n", "--number", type=int, default=30, help="how many entries to print")
+    log.add_argument("--project", help="only the entries of this project")
+    switch = log.add_mutually_exclusive_group()
+    switch.add_argument("--off", action="store_true", help="stop the log, and give the agents nothing from it")
+    switch.add_argument("--on", action="store_true", help="start the log again")
+    log.set_defaults(func=cmd_log)
     ask = sub.add_parser("ask", help="open an agent that knows your other agents, and go to it")
     ask.add_argument("text", nargs="*", help="your message; read from stdin when omitted")
     ask.add_argument("--dir", help="the folder; the current one when omitted")
@@ -7412,6 +7758,7 @@ def main():
     move.set_defaults(func=cmd_move)
     sub.add_parser("doctor", help="check the installation").set_defaults(func=cmd_doctor)
     args = ap.parse_args()
+    args.event = event
     try:
         move_history()
         args.func(args)

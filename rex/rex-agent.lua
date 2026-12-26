@@ -1,6 +1,7 @@
 local home    = os.getenv("HOME")
 local agent   = home .. "/.local/bin/rex-agent"
 local go_file = home .. "/.cache/rex-agent/go.json"
+local log_file = home .. "/.cache/rex-agent/log-asked"
 
 local function jump(target)
   local _, err = rex.call("session.focus_block", { session_id = target.session_id, block_id = target.block_id })
@@ -111,6 +112,41 @@ rex.action{
 
 local back = {}
 
+-- The list of this tab, and the tab. A tab without a list gets one.
+local function list_of(ctx, before)
+  local function locate()
+    local view, err = rex.call("session.view", { session_id = ctx.session_id })
+    if view == nil then error(err, 0) end
+    for _, w in ipairs(view.windows or {}) do
+      local list, here = nil, false
+      for _, layer in ipairs(w.layers or {}) do
+        for _, b in ipairs(layer.blocks or {}) do
+          if b.label == "rex-agent" or b.label == "Sessions" then list = b.block_id end
+          if b.block_id == ctx.block_id then here = true end
+        end
+      end
+      if here then return w.window_id, list end
+    end
+  end
+
+  local window_id, list = locate()
+  local new = window_id ~= nil and list == nil
+  if new then
+    if before then before() end
+    local r, err = rex.exec({ agent, "dock", "--tab", ctx.block_id }, { timeout = 30 })
+    if r == nil or not r.ok then
+      error("rex-agent dock failed: " .. (err or (r and r.stderr) or "unknown"), 0)
+    end
+    window_id, list = locate()
+  end
+  return window_id, list, new
+end
+
+local function focus(ctx, block_id)
+  local _, err = rex.call("session.focus_block", { session_id = ctx.session_id, block_id = block_id })
+  if err ~= nil then error(err, 0) end
+end
+
 -- The list of this tab takes the keys, and the same key goes back to the pane that had them.
 rex.action{
   name     = "rex_agent_focus",
@@ -118,38 +154,43 @@ rex.action{
   category = "Rex Agent",
   keywords = "claude codex sessions agents list pane focus back",
   run      = function(ctx)
-    local function locate()
-      local view, err = rex.call("session.view", { session_id = ctx.session_id })
-      if view == nil then error(err, 0) end
-      for _, w in ipairs(view.windows or {}) do
-        local list, here = nil, false
-        for _, layer in ipairs(w.layers or {}) do
-          for _, b in ipairs(layer.blocks or {}) do
-            if b.label == "rex-agent" or b.label == "Sessions" then list = b.block_id end
-            if b.block_id == ctx.block_id then here = true end
-          end
-        end
-        if here then return w.window_id, list end
-      end
-    end
-
-    local window_id, list = locate()
+    local window_id, list = list_of(ctx)
     if window_id == nil then return end
     local target = list
-    if list ~= nil and list == ctx.block_id then
-      target = back[window_id]
-    elseif list == nil then
-      local r, err = rex.exec({ agent, "dock", "--tab", ctx.block_id }, { timeout = 30 })
-      if r == nil or not r.ok then
-        error("rex-agent dock failed: " .. (err or (r and r.stderr) or "unknown"), 0)
-      end
-      window_id, list = locate()
-      target = list
-    end
+    if list ~= nil and list == ctx.block_id then target = back[window_id] end
     if target == nil then return end
     if target == list then back[window_id] = ctx.block_id end
-    local _, err = rex.call("session.focus_block", { session_id = ctx.session_id, block_id = target })
-    if err ~= nil then error(err, 0) end
+    focus(ctx, target)
+  end,
+}
+
+-- The list of this tab shows the activity log, and the same key goes back. The list knows these words as no text of the user.
+local logs = {}
+rex.action{
+  name     = "rex_agent_log",
+  title    = "Rex Agent: Activity Log",
+  category = "Rex Agent",
+  keywords = "claude codex sessions agents activity log progress goals",
+  run      = function(ctx)
+    local window_id, list, new = list_of(ctx, function()
+      -- A new list looks for this file when it starts, because it cannot take a paste yet.
+      local f = io.open(log_file, "w")
+      if f then f:close() end
+    end)
+    if list == nil then return end
+    local shut = list == ctx.block_id and logs[window_id]
+    logs[window_id] = not shut
+    if not new then
+      local _, err = rex.call("block.event", { session_id = ctx.session_id, block_id = list,
+        event = { type = "paste", payload = { text = shut and "rex-agent:shut-log" or "rex-agent:open-log" } } })
+      if err ~= nil then error(err, 0) end
+    end
+    if shut then
+      if back[window_id] ~= nil then focus(ctx, back[window_id]) end
+    elseif list ~= ctx.block_id then
+      back[window_id] = ctx.block_id
+      focus(ctx, list)
+    end
   end,
 }
 
@@ -170,6 +211,10 @@ if new_key then rex.bind(new_key, "rex_agent_new") end
 local focus_key = rawget(_G, "REX_AGENT_FOCUS_KEY")
 if focus_key == nil and "cmd+r" ~= key and "cmd+r" ~= input_key and "cmd+r" ~= new_key then focus_key = "cmd+r" end
 if focus_key then rex.bind(focus_key, "rex_agent_focus") end
+
+local log_key = rawget(_G, "REX_AGENT_LOG_KEY")
+if log_key == nil and "cmd+shift+l" ~= key and "cmd+shift+l" ~= input_key and "cmd+shift+l" ~= new_key and "cmd+shift+l" ~= focus_key then log_key = "cmd+shift+l" end
+if log_key then rex.bind(log_key, "rex_agent_log") end
 
 -- After a restart, Rex starts a program again only when its rule lists every option that the program had. The rule for
 -- Claude Code does not list this one. The file holds the rules of the agent, such as those of the orchestrator, and

@@ -195,7 +195,7 @@
       <div><dt>~/.zshrc</dt><dd>One line at the end, only when you have Codex. It makes <code>codex</code> print the list first on a phone.</dd></div>
       <div><dt>~/.config/rex/init.lua</dt><dd>One line at the end, which loads the picker and the jump.</dd></div>
       <div><dt>~/.claude/skills/rex-agent</dt><dd>The skill for Claude Code.</dd></div>
-      <div><dt>~/.claude/settings.json</dt><dd>Three Claude Code hooks. One runs after Bash commands and notes each commit that an agent makes, for the ship mark. One runs when an agent starts and gives it the system prompt. One runs when you send a message, and gives an open agent a system prompt that an update changed.</dd></div>
+      <div><dt>~/.claude/settings.json</dt><dd>Three Claude Code hooks. One runs after Bash commands and notes each commit that an agent makes, for the ship mark. One runs when an agent starts and gives it the system prompt. One runs when you send a message, and gives the agent what is new in the activity log, and a system prompt that an update changed.</dd></div>
       <div><dt>~/.agents/skills/rex-agent</dt><dd>The skill for Codex.</dd></div>
       <div><dt>~/.codex/hooks.json</dt><dd>The same three hooks for Codex. Codex asks you once to trust them.</dd></div>
       <div><dt>~/rex-agents</dt><dd>A copy of your Claude Code and Codex conversations, for the history. It stays when you remove rex-agent. <code>rex-agent history --off</code> stops the copying.</dd></div>
@@ -214,6 +214,7 @@
     <table class="cmds">
       <tr><td>rex-agent</td><td>Open the list in the pane you are in. rex ui does the same.</td></tr>
       <tr><td>rex-agent | cat</td><td>Print every agent as a table: state, age, tab, pane and topic.</td></tr>
+      <tr><td>rex-agent log</td><td>Print what your agents noted about their goals, progress and results. Every agent gets the new notes by itself. Press <code>a</code> in the list, or Cmd+Shift+L in any pane, for the same on screen.</td></tr>
       <tr><td>rex-agent limits</td><td>Print how much of your Claude and ChatGPT plan limits is used. Add --off to hide them.</td></tr>
       <tr><td>rex-agent sound</td><td>Play the sound for an agent that is done or needs you. Add --off to turn it off.</td></tr>
       <tr><td>rex</td><td>Open a Claude Code or Codex agent in this pane that knows every open agent and every saved conversation.</td></tr>
