@@ -2656,7 +2656,8 @@ def log_changes(rows, known, now=None):
     for sid, r in here.items():
         state, one = own_state(r), known.get(sid)
         if one is None:
-            known[sid] = one = {"state": state, "merged": r.get("merged"), "mark": rex_log.size(), "worked": first, "ended": None, "needs": state == "needs you"}
+            # The conversation of a new agent can show up here after its first note. So every note of it counts.
+            known[sid] = one = {"state": state, "merged": r.get("merged"), "mark": rex_log.size() if first else 0, "worked": first, "ended": None, "needs": state == "needs you"}
         note = lambda kind, text: rex_log.add(kind, text, sid, r["agent"], rex_log.title(r), r["project"])
         one.update(gone=None, agent=r["agent"], name=rex_log.title(r), project=r["project"])
         if state == "working":
