@@ -43,7 +43,7 @@ The windows on the home page are text in `site/index.html`, so they stay sharp a
 
 `/usr/bin/python3 tests/run.py` runs all tests in 6 processes, in about 2 minutes. `/usr/bin/python3 -m unittest discover -s tests` runs them one by one and takes over 10 minutes, so use it only with `-k NAME` for a few tests.
 
-GitHub runs the tests for a pull request and again in the release run, not after a merge.
+GitHub runs the tests for a pull request not after a merge. The release run skips them when a pull request passed them with exactly the same files, and else runs them again. So bring `main` into the branch before the last test run of a pull request.
 
 `claude plugin test skill` runs the tests of the list inside Claude Code, in `skill/tests`. Run it when you change `skill/hooks/register.tsx`.
 
