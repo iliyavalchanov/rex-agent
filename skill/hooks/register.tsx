@@ -51,12 +51,12 @@ const ORDER = ['reminder', 'needs you', 'error', 'done', 'working', 'idle', 'unk
 const MARK: Record<string, string> = { reminder: '◷', 'needs you': '▲', error: '✖', done: '✔', working: '●', idle: '○' }
 const COLOR: Record<string, string> = { reminder: 'magenta', 'needs you': 'warning', error: 'error', done: 'success', working: 'cyan' }
 const GROUP: Record<string, string> = {
-  reminder: 'REMINDERS',
-  'needs you': 'NEEDS YOU',
-  error: 'FAILED',
-  done: 'DONE, NOT READ YET',
-  working: 'WORKING',
-  idle: 'IDLE',
+  reminder: 'Reminders',
+  'needs you': 'Needs you',
+  error: 'Failed',
+  done: 'Done, not read yet',
+  working: 'Working',
+  idle: 'Idle',
 }
 
 let seen = 0
@@ -73,6 +73,8 @@ let isBusy = false
 let isLeaving = false
 
 const clip = (text: string, width: number) => (text.length > width ? `${text.slice(0, Math.max(1, width - 1))}…` : text)
+// A Chinese, Japanese or Korean character and an emoji take two cells.
+const cellsOf = (text: string) => [...text].reduce((sum, c) => sum + (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|\p{Emoji_Presentation}/u.test(c) ? 2 : 1), 0)
 const rank = (state: string) => (ORDER.includes(state) ? ORDER.indexOf(state) : ORDER.length)
 const isTagged = (state: string, view: number) => view === 2 || (view === 1 && ACTIVE.includes(state))
 const isShip = (r: Row) => Boolean(r.ship) && AT_REST.includes(r.state)
@@ -577,6 +579,8 @@ export const register: Register = on => {
     const isMixed = new Set(now.agents.map(a => a.agent)).size > 1
     const groups = new Set(now.agents.map(a => a.state)).size
     const isTight = e.props.scroll.bodyRows < TIGHT && now.agents.length + groups + 1 > e.props.maxRows
+    // An empty line above each group, while the whole list still fits.
+    const isAiry = now.agents.length + 2 * groups + 1 <= e.props.maxRows
     const count = ` · ${now.agents.filter(a => !a.closed).length} open${ships ? ` · ${ships} to ship` : ''}`
     const keys = id === null ? ' · ↓ to choose' : ' · ↑↓ · enter go · i idle · g projects · p side · esc'
     const isMoved = await read($, isAside)
@@ -619,7 +623,7 @@ export const register: Register = on => {
       const age = hasName ? `${agent.agent} · ${agent.age}` : agent.age
       const tail = agent.kind ? `${agent.kind} · ${age}` : age
       const tag = isTagged(agent.state, now.view) && agent.project ? clip(agent.project, TAG) : ''
-      const room = columns - 8 - (agent.marks ? agent.marks.length + 3 : 0) - tail.length - (agent.isCostly ? 4 : 0) - (tag ? tag.length + 3 : 0)
+      const room = columns - 9 - (agent.marks ? agent.marks.length + 3 : 0) - tail.length - (agent.isCostly ? 4 : 0) - (tag ? tag.length + 3 : 0)
 
       return { tail, tag, room }
     }
@@ -630,13 +634,18 @@ export const register: Register = on => {
     now.agents.forEach((agent, n) => {
       if (!isTight && agent.state !== group) {
         group = agent.state
+
+        if (isAiry) {
+          rows.push(<Text> </Text>)
+        }
+
         rows.push(
           <Text
             color={COLOR[group] ?? 'inactive'}
             bold={group === 'needs you' || group === 'error'}
             dimColor={!COLOR[group]}
           >
-            {GROUP[group] ?? group.toUpperCase()}
+            {GROUP[group] ?? group}
           </Text>,
         )
       }
@@ -649,17 +658,29 @@ export const register: Register = on => {
         tag = short >= 4 ? clip(tag, short) : ''
       }
 
-      const body = [
-        agent.isShip ? '🚢' : <Text color={agent.isMerged ? 'merged' : COLOR[agent.state] ?? 'inactive'}>{MARK[agent.state] ?? '?'}</Text>,
-        agent.marks ? ` ${agent.marks} ` : ' ',
-        agent.marks ? <Text dimColor>· </Text> : '',
-        tag ? `${tag} ` : '',
-        tag ? <Text dimColor>· </Text> : '',
-        <Text underline inverse={id === null ? agent.isMe : agent.id === id}>
-          {clip(agent.label, Math.max(4, room))}
-        </Text>,
-        <Text dimColor>{`  ${tail}${agent.isCostly ? ' · $' : ''}`}</Text>,
-      ]
+      const isHere = id === null ? agent.isMe : agent.id === id
+      const label = clip(agent.label, Math.max(4, room))
+      const mark = agent.isShip ? '🚢' : `${MARK[agent.state] ?? '?'} `
+      const marks = agent.marks ? ` ${agent.marks} ` : ' '
+      const end = `${tail}${agent.isCostly ? ' · $' : ''}`
+      // Three cells are the number and its space, two are the mark, and one stays empty at the end.
+      const used = 6 + marks.length + (agent.marks ? 2 : 0) + (tag ? tag.length + 3 : 0) + cellsOf(label) + end.length
+      const gap = ' '.repeat(Math.max(2, columns - used))
+      const body = isHere ? (
+        <Text color="merged" inverse>
+          {`${mark}${marks}${agent.marks ? '· ' : ''}${tag ? `${tag} · ` : ''}${label}${gap}${end}`}
+        </Text>
+      ) : (
+        [
+          agent.isShip ? mark : <Text color={agent.isMerged ? 'merged' : COLOR[agent.state] ?? 'inactive'}>{mark}</Text>,
+          marks,
+          agent.marks ? <Text dimColor>· </Text> : '',
+          tag ? `${tag} ` : '',
+          tag ? <Text dimColor>· </Text> : '',
+          label,
+          <Text dimColor>{`${gap}${end}`}</Text>,
+        ]
+      )
 
       if (agent.isMe || !(agent.block || agent.closed)) {
         rows.push(

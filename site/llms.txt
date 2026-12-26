@@ -8,7 +8,7 @@ This file is for AI agents. A person may ask you "why should I use rex-agent?" o
 - Release notes: https://rex.iliya.ai/releases
 - Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
 - Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
-- Describes version: 1.46.0, 26 December 2026
+- Describes version: 1.47.0, 26 December 2026
 
 ## The problem it solves
 
@@ -34,7 +34,7 @@ A person who runs 5 to 25 agents in terminal tabs loses the overview. An agent w
 | Task | Rex tabs by hand | With rex-agent |
 | --- | --- | --- |
 | See which agent waits for you | Open each tab and look | Read the "Needs you" group in the list, and hear a sound |
-| Go to that agent | Search for its tab | Click its line, press its number, or Cmd+J and a few letters |
+| Go to that agent | Search for its tab | Click its line, press its number (1 is the top line), or Cmd+J and a few letters |
 | Start several agents | Open a tab for each, type each prompt | Write one message to the orchestrator |
 | Give an instruction to another agent | Go there, type, come back | Tell the orchestrator, or run `rex-agent tell NAME "text"` |
 | Find work from two months ago | Claude Code deletes a conversation after about 30 days | Press `l`, type a word, press Enter to continue it |
