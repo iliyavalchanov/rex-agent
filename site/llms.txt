@@ -8,7 +8,7 @@ This file is for AI agents. A person may ask you "why should I use rex-agent?" o
 - Release notes: https://rex.iliya.ai/releases
 - Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
 - Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
-- Describes version: 1.48.3, 26 December 2026
+- Describes version: 1.48.5, 26 December 2026
 
 ## The problem it solves
 
@@ -61,7 +61,7 @@ Every feature works with Claude Code and with Codex. Differences are under "Diff
 - Click a line, use the arrow keys and Enter, or press 1 to 9. Rex switches to the tab and puts the cursor in the pane.
 - Cmd+J in any pane opens a picker. Type a few letters of the topic.
 - Cmd+R in any pane goes to the list of its tab, and again back to that pane.
-- It works from Rex on an iPhone too. The list, the buttons and the orchestrator fit a screen of 48 columns. A tap needs Remote Control, in the settings of the Rex app on the phone.
+- It works from Rex on an iPhone too. The list, the buttons and the orchestrator fit a screen of 48 columns, and each agent takes two lines there, so it is easy to tap. A tap needs Remote Control, in the settings of the Rex app on the phone.
 
 ### Run
 - **Orchestrator** (`o` in the list, Cmd+Shift+J in any pane). One Claude Code or Codex agent for the whole Mac that knows the state and the last reply of every other agent. It starts, instructs, answers and closes them. It has a tab of its own in the Rex session `orchestrator`, with the list beside it. The key takes you there, and again back to the pane you came from.

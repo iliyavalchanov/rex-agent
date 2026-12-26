@@ -230,7 +230,7 @@ class Log(World):
         a.log_changes([row("s1", "done"), row("t2", "idle"), row("s3", "done")], known, 1000)
         a.log_changes([row("s1", "working"), row("t2", "working"), row("s3", "working")], known, 1001)
         self.put_log({"sid": "s3", "text": "Goal reached."})
-        after = [row("s1", "done", merged=True), row("t2", "done"), row("s3", "done")]
+        after = [row("s1", "done", pull="7"), row("t2", "done"), row("s3", "done")]
         self.assertTrue(a.log_changes(after, known, 1002))
         self.assertFalse(a.log_changes(after, known, 1006))
         self.assertFalse(a.log_changes(after, known, 1010))
@@ -260,6 +260,17 @@ class Log(World):
         self.assertEqual(len(kinds()), 6)
         a.log_changes(asks[:2], known, 1330)
         self.assertEqual(kinds()[6:], [("closed", "s3")])
+
+    def test_a_merge_is_noted_once_and_a_next_one_again(self):
+        a, known = self.module(), {}
+        a.detail = lambda *_: {}
+        now = 1000
+        for state, pull in (("working", False), ("done", "7"), ("working", False), ("done", "7"), ("working", False), ("done", "8"), ("working", False), ("done", "8")):
+            for _ in range(2):
+                now += 10
+                a.log_changes([{"session_id": "s1", "state": state, "agent": "claude", "topic": "S1", "name": "s1", "project": "shop", "since": 100, "pull": pull,
+                                "activity": None, "kind": None}], known, now)
+        self.assertEqual([e["text"] for e in self.log()], ["Merged its pull request #7.", "Merged its pull request #8."])
 
     def test_the_screen(self):
         self.world(1)

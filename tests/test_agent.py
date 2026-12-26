@@ -1521,6 +1521,21 @@ mv "$HOME/next" %s
         self.wait_for(master, "Starting Claude Code · you can write now")
         self.wait_for(master, "╭─ Claude Code ")
 
+    def test_on_a_phone_an_agent_has_two_lines_and_both_take_a_tap(self):
+        self.world(2, phone=True)
+        self.env["REX_BLOCK"] = "b1"
+        master = self.open(rows=40, cols=48)
+        self.wait_for(master, "topic 2.")
+        self.wait_for(master, "s shortcuts")
+        frame = self.seen[:self.seen.rindex("\033[J")].rpartition("\033[H")[2]
+        lines = [re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line).strip() for line in frame.split("\r\n")]
+        first, second = (next(n for n, line in enumerate(lines) if "topic %d." % one in line) for one in (1, 2))
+        self.assertEqual((abs(second - first), lines[second + 1]), (2, ""))
+        hand = "\033]22;pointer\033\\"
+        self.seen = ""
+        os.write(master, b"\033[<35;5;%dM" % (second + 2))
+        self.wait_for(master, hand)
+
     def test_the_pointer_is_a_hand_over_what_takes_a_click(self):
         self.world(2)
         master = self.open()
@@ -4242,6 +4257,20 @@ class Reminders(World):
         os.write(master, b"ship it\r")
         self.until(lambda: os.path.exists(self.cache("reminders.json")), master=master)
         self.assertEqual([(x["status"], x["note"], x["name"]) for x in self.items()], [("set", "ship it", "claude-900001")])
+
+    def test_a_waiting_reminder_shows_its_time_only_under_the_pointer(self):
+        self.world(1)
+        self.run_agent("remind", "2d", "retry", "--session", "claude-900001")
+        when = self.agent.when_text(self.items()[0]["at"])
+        master = self.open()
+        self.wait_for(master, "\u25f7 \u00b7 ")
+        self.wait_for(master, "s shortcuts")
+        self.assertNotIn(when, self.seen)
+        os.write(master, b"\033[<35;10;4M")
+        self.wait_for(master, "\u25f7 %s \u00b7 " % when)
+        # The pointer can leave the pane without a word, so the time goes by itself.
+        self.seen = ""
+        self.wait_for(master, "\u25f7 \u00b7 ")
 
     def test_a_due_reminder_is_on_top_of_the_list(self):
         self.world(1)

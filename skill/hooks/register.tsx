@@ -23,7 +23,7 @@ type Row = {
   rex: { block_id: string } | null
 }
 
-type Pane = { block_id: string; window_id: string; pane_label: string }
+type Pane = { block_id: string; window_id: string; pane_label: string; touch?: boolean }
 
 const board = atom({ plugin: 'rex-agent', key: 'board' } as const, null)
 const isStarted = atom({ plugin: 'rex-agent', key: 'isStarted' } as const, false)
@@ -69,6 +69,8 @@ let isInput = false
 // If this tab has a list pane, as the lists last said, and if the pane at the side was there since it opened.
 let hasPane: boolean | undefined
 let wasAside = false
+// A phone or a tablet shows this session, so a finger takes the lines.
+let isTouch = false
 let isBusy = false
 let isLeaving = false
 
@@ -112,6 +114,7 @@ const inOrder = (rows: Row[], view: number) => {
 
 const toBoard = (rows: Row[], me: string | undefined, view: number): Board => ({
   view,
+  isTouch,
   agents: inOrder(rows, view).map(r => ({
     id: r.rex ? r.rex.block_id : `pid:${r.pid}`,
     block: r.rex ? r.rex.block_id : null,
@@ -150,7 +153,9 @@ async function rowsNow($: EngineInterface, dir: string, home: string, now: numbe
 
     const found = JSON.parse(await $.fs.read(`${dir}/${newest.name}`)) as { rows?: Row[]; panes?: Pane[] }
     const block = await $.env.get('REX_BLOCK')
-    const tab = found.panes?.find(p => p.block_id === block)?.window_id
+    const mine = found.panes?.find(p => p.block_id === block)
+    const tab = mine?.window_id
+    isTouch = mine?.touch ?? false
     hasPane = tab ? found.panes?.some(p => p.window_id === tab && p.pane_label === 'rex-agent') : undefined
 
     return found.rows
@@ -579,8 +584,10 @@ export const register: Register = on => {
     const isMixed = new Set(now.agents.map(a => a.agent)).size > 1
     const groups = new Set(now.agents.map(a => a.state)).size
     const isTight = e.props.scroll.bodyRows < TIGHT && now.agents.length + groups + 1 > e.props.maxRows
+    // Two lines for each agent on a phone, while the whole list still fits.
+    const isTall = now.isTouch && 2 * now.agents.length + groups + 1 <= e.props.maxRows
     // An empty line above each group, while the whole list still fits.
-    const isAiry = now.agents.length + 2 * groups + 1 <= e.props.maxRows
+    const isAiry = now.agents.length * (isTall ? 2 : 1) + 2 * groups + 1 <= e.props.maxRows
     const count = ` · ${now.agents.filter(a => !a.closed).length} open${ships ? ` · ${ships} to ship` : ''}`
     const keys = id === null ? ' · ↓ to choose' : ' · ↑↓ · enter go · i idle · g projects · p side · esc'
     const isMoved = await read($, isAside)
@@ -690,6 +697,10 @@ export const register: Register = on => {
           </Text>,
         )
 
+        if (isTall) {
+          rows.push(<Text> </Text>)
+        }
+
         return
       }
 
@@ -697,7 +708,14 @@ export const register: Register = on => {
         <Box>
           {n > 8 && <Text>{'   '}</Text>}
           <Button key={agent.id} plain {...(n < 9 ? { hotkey: String(n + 1) } : {})} onPress={() => go($, agent)}>
-            {body}
+            {isTall ? (
+              <Box flexDirection="column">
+                <Text>{body}</Text>
+                <Text>{' '.repeat(Math.max(1, columns - 4))}</Text>
+              </Box>
+            ) : (
+              body
+            )}
           </Button>
         </Box>,
       )

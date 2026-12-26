@@ -30,13 +30,19 @@ const ROW = {
 
 // A new agent with no message, in a pane of Rex. `note` is what the New agent button wrote for it. The command of the
 // offer ends only after `held`, as it does while Rex opens the new tab.
-const world = (on: On, note: object, held?: Promise<void>, row = ROW) => {
+const world = (on: On, note: object, held?: Promise<void>, row = ROW, isTouch = false) => {
   const runs: string[][] = []
 
   mock.clock(on, { now: 1_000_000 })
   on('env.get', (_, e) => ({ value: { HOME: '/home', REX_BLOCK: 'b9' }[e.name] }))
-  on('fs.list', () => ({ value: [] }))
-  on('fs.read', (_, e) => ({ value: e.path.endsWith('/new-agent.json') ? JSON.stringify(note) : '' }))
+  on('fs.list', () => ({ value: isTouch ? [{ name: 'list-a1.json', kind: 'file' as const, size: 1, mtimeMs: 999_000 }] : [] }))
+  on('fs.read', (_, e) => ({
+    value: e.path.endsWith('/new-agent.json')
+      ? JSON.stringify(note)
+      : e.path.endsWith('/list-a1.json')
+        ? JSON.stringify({ rows: [row], panes: [{ block_id: 'b9', window_id: 'w9', pane_label: '', touch: true }] })
+        : '',
+  }))
   on('process.run', async (_, e) => {
     runs.push([...e.argv])
 
@@ -125,5 +131,19 @@ test('a topic that is cut keeps the age at the same edge', async ($, on) => {
   const ui = await $.ui.mount(BAND)
 
   expect((await ui.find({ type: 'Button', text: /a long topic/ }))?.text.length).toBe(96)
+  await ui.unmount()
+})
+
+test('on a phone an agent has two lines, and a press on them goes to it', async ($, on) => {
+  const runs = world(on, { block: 'b2', from: '/code/shop' }, undefined, ROW, true)
+
+  await $.session.start({ cwd: '/code/shop', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 48 } })
+  const line = await ui.find({ type: 'Button', text: /the cart/ })
+
+  expect(JSON.stringify(line)).toContain(`"${' '.repeat(44)}"`)
+  await ui.press({ key: 'b1' })
+  expect(runs.at(-1)).toEqual(['/home/.local/bin/rex-agent', 'go', 'b1'])
   await ui.unmount()
 })
