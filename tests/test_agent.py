@@ -300,7 +300,7 @@ class Codex(World):
 
         self.assertIn("asks you once to trust", self.run_agent("hook", "--install"))
         there = hooks()
-        self.assertEqual((there["PostToolUse"][0], there["Stop"], len(there["PostToolUse"]), len(there["SessionStart"])), (mine, [mine], 2, 1))
+        self.assertEqual((there["PostToolUse"][0], there["Stop"], len(there["PostToolUse"]), len(there["SessionStart"]), len(there["UserPromptSubmit"])), (mine, [mine], 2, 1, 1))
         there["PostToolUse"].append(mine)
         with open(path, "w") as f:
             json.dump({"hooks": there}, f)
@@ -313,6 +313,9 @@ class Codex(World):
         self.assertIn("does not run the hooks yet", self.run_agent("doctor", code=1))
         with open(os.path.join(self.home, ".codex", "config.toml"), "a") as f:
             f.write('[hooks.state."%s:session_start:0:0"]\nenabled = true\ntrusted_hash = "x"\n' % path)
+        self.assertIn("does not run the hooks yet", self.run_agent("doctor", code=1))
+        with open(os.path.join(self.home, ".codex", "config.toml"), "a") as f:
+            f.write('[hooks.state."%s:user_prompt_submit:0:0"]\nenabled = true\ntrusted_hash = "x"\n' % path)
         self.assertNotIn("does not run the hooks yet", self.run_agent("doctor", code=1))
         self.run_agent("hook", "--remove")
         self.assertEqual(hooks(), {"PostToolUse": [mine, mine], "Stop": [mine]})
@@ -2234,7 +2237,7 @@ class Prompt(World):
         if not done.stdout.strip():
             return None
         out = json.loads(done.stdout)["hookSpecificOutput"]
-        self.assertEqual(out["hookEventName"], "SessionStart")
+        self.assertEqual(out["hookEventName"], (event or {}).get("hook_event_name", "SessionStart"))
         return out["additionalContext"]
 
     def runs_codex(self, folder=None):
@@ -2246,7 +2249,7 @@ class Prompt(World):
     def trust(self):
         path = os.path.join(self.home, ".codex", "hooks.json")
         with open(os.path.join(self.home, ".codex", "config.toml"), "w") as f:
-            for place in ("post_tool_use", "session_start"):
+            for place in ("post_tool_use", "session_start", "user_prompt_submit"):
                 f.write('[hooks.state."%s:%s:0:0"]\nenabled = true\ntrusted_hash = "x"\n' % (path, place))
 
     def test_the_hook_gives_it_to_an_agent_that_the_user_started(self):
@@ -2285,6 +2288,59 @@ class Prompt(World):
         done = subprocess.run([sys.executable, AGENT, "hook"], env=self.env, text=True, capture_output=True, cwd=history,
                               input=json.dumps({"hook_event_name": "SessionStart", "cwd": history}))
         self.assertEqual((done.returncode, done.stdout), (0, ""))
+
+    def test_an_open_agent_gets_a_changed_system_prompt_with_the_next_message(self):
+        self.world(2)
+        message = lambda one, **more: dict({"hook_event_name": "UserPromptSubmit", "session_id": one}, **more)
+        # Claude Code: an agent that started with the text as it is now gets nothing more.
+        start = self.hook(event={"session_id": "c1"}, CLAUDECODE="1", REX_BLOCK="b1")
+        rules = start.split("## The other agents")[0]
+        self.assertIsNone(self.hook(event=message("c1"), CLAUDECODE="1", REX_BLOCK="b1"))
+        # An agent that was open before gets the text with the next message of the user, once, and without the list of the agents.
+        # A command such as /exit does not go to the model, so the text waits for a message.
+        self.assertIsNone(self.hook(event=message("c2", prompt="/exit"), CLAUDECODE="1", REX_BLOCK="b1"))
+        text = self.hook(event=message("c2", prompt="go on"), CLAUDECODE="1", REX_BLOCK="b1")
+        self.assertTrue(text.startswith("rex-agent was updated on this Mac while you were open."), text[:80])
+        self.assertTrue(text.endswith(rules) and "## The other agents" not in text)
+        self.assertIsNone(self.hook(event=message("c2"), CLAUDECODE="1", REX_BLOCK="b1"))
+        # An update changed the text after the agent started: its note names another text.
+        with open(self.cache("rules.json")) as f:
+            noted = json.load(f)
+        with open(self.cache("rules.json"), "w") as f:
+            json.dump(dict(noted, c1="the text before"), f)
+        self.assertIn(self.CORE, self.hook(event=message("c1"), CLAUDECODE="1", REX_BLOCK="b1"))
+        self.assertIsNone(self.hook(event=message("c1"), CLAUDECODE="1", REX_BLOCK="b1"))
+        # A conversation that holds the text gets nothing, and neither does an agent outside Rex.
+        transcript = os.path.join(self.home, "c3.jsonl")
+        with open(transcript, "w") as f:
+            f.write(json.dumps({"attachment": {"content": start}}, ensure_ascii=False) + "\n")
+        self.assertIsNone(self.hook(event=message("c3", transcript_path=transcript), CLAUDECODE="1", REX_BLOCK="b1"))
+        self.assertIsNone(self.hook(event=message("c4"), CLAUDECODE="1", REX_BLOCK=None))
+        with open(self.cache("rules.json")) as f:
+            self.assertEqual(sorted(json.load(f)), ["c1", "c2", "c3"])
+        # An agent that rex-agent started has the text in a file. It gets the new text only when the file holds another one.
+        os.makedirs(self.cache("briefs"))
+        for name, held, one in (("now.md", rules + "## The other agents", "c5"), ("before.md", "an earlier text", "c6")):
+            with open(os.path.join(self.cache("briefs"), name), "w") as f:
+                f.write(held)
+            got = self.hook("/bin/sh", "-c", '"$0" "$1" hook; true', sys.executable, AGENT, os.path.join(self.cache("briefs"), name),
+                            event=message(one), CLAUDECODE="1", REX_BLOCK="b1")
+            self.assertEqual(got is None, name == "now.md", name)
+        # Codex gets the same, with the note about its sandbox.
+        self.runs_codex()
+        text = self.hook(event=message("x1"), REX_BLOCK="b1")
+        self.assertTrue(text.startswith("rex-agent was updated") and self.CORE in text and "sandbox" in text)
+        self.assertIsNone(self.hook(event=message("x1"), REX_BLOCK="b1"))
+        # Codex in ~/rex-agents reads the text from a file that rex-agent wrote at its start. A later start writes that file
+        # again, so the file says what an agent holds only at the start of that agent.
+        history = os.path.join(self.home, "rex-agents")
+        os.makedirs(history, exist_ok=True)
+        self.runs_codex(history)
+        with open(os.path.join(history, "AGENTS.override.md"), "w") as f:
+            f.write(text.split("\n\n", 1)[1] + "more")
+        self.assertIsNone(self.hook(event={"session_id": "x2", "cwd": history}, REX_BLOCK="b1"))
+        self.assertIsNone(self.hook(event=message("x2", cwd=history), REX_BLOCK="b1"))
+        self.assertIn(self.CORE, self.hook(event=message("x3", cwd=history), REX_BLOCK="b1"))
 
     def test_an_agent_that_rex_agent_starts_gets_it_without_the_hook(self):
         self.world(1)

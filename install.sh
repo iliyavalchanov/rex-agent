@@ -231,9 +231,9 @@ if [ -n "$HISTORY" ]; then
   say "            rex-agent history --off stops it"
   if [ -n "$EARLIER" ]; then say "            $EARLIER"; fi
 fi
-if [ -n "$HOOK" ] && [ -d "$CLAUDE_HOME" ]; then say "  hooks     two entries in $CLAUDE_HOME/settings.json"; fi
+if [ -n "$HOOK" ] && [ -d "$CLAUDE_HOME" ]; then say "  hooks     three entries in $CLAUDE_HOME/settings.json"; fi
 if [ -n "$HOOK" ] && [ -d "$CODEX_HOME" ]; then
-  say "  hooks     two entries in $CODEX_HOME/hooks.json"
+  say "  hooks     three entries in $CODEX_HOME/hooks.json"
   case "$HOOK" in *"trust them"*) say "            Codex asks you once to trust them, the next time that you start Codex" ;; esac
 fi
 say ""
