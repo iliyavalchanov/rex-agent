@@ -24,7 +24,7 @@ from urllib.parse import quote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.48.5"
+VERSION = "1.48.6"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -65,7 +65,7 @@ REMINDERS = os.path.join(STATE_DIR, "reminders.json")
 REMINDERS_LOCK = os.path.join(STATE_DIR, "reminders.lock")
 STARTED = os.path.join(STATE_DIR, "started.json")
 NAMES = os.path.join(STATE_DIR, "names.json")
-ASIDE = os.path.join(STATE_DIR, "aside.json")
+RAISED = os.path.join(STATE_DIR, "raised.json")
 START_LOCK = os.path.join(STATE_DIR, "start.lock")
 DOCK_LOCK = os.path.join(STATE_DIR, "dock.lock")
 BRIEFS = os.path.join(STATE_DIR, "briefs")
@@ -3335,12 +3335,12 @@ def top_right(tiled):
     return min(tiled, key=lambda p: (-round(p["rect"][0] + p["rect"][2], 3), p["rect"][1]))
 
 
-def dock(only=None, above=False, inputs=False):
+def dock(only=None, inputs=False):
     with locked(DOCK_LOCK):
-        return dock_now(only, above, inputs)
+        return dock_now(only, inputs)
 
 
-def dock_now(only, above=False, inputs=False):
+def dock_now(only, inputs=False):
     """The number of new lists, or None when Rex does not show the asked tabs yet.
     The layout stays out of LAST, because the refresh of a list can replace that at the same time."""
     found = gather()
@@ -3368,9 +3368,9 @@ def dock_now(only, above=False, inputs=False):
             continue
         seen = True
         anchor, room = top_right(tiled), cells.get(w["session_id"], CELLS)
-        if count is None and (above or narrow(anchor["rect"], room)):
+        if count is None and narrow(anchor["rect"], room):
             count = len(collect()[0])
-        split = list_split(anchor["rect"], room, count or 0, above)
+        split = list_split(anchor["rect"], room, count or 0)
         split.update({
             "anchor_id": anchor["block_id"], "focus": False,
             "layout": {"block": {"flavor": TERMINAL + ".shell", "label": BAR_LABEL,
@@ -3403,66 +3403,48 @@ def put_list(bar, count, above=None):
         json.dumps(dict(split, block_id=bar["block_id"], anchor_block_id=anchor["block_id"])))
 
 
-def is_above(bar, block):
+def is_above(bar, block, found=None):
     """True when the list stands above this pane, and not at its side."""
-    rect = next((p.get("rect") for p in LAST["panes"] if p["block_id"] == block), None)
+    rect = next((p.get("rect") for p in found or LAST["panes"] if p["block_id"] == block), None)
     return bool(rect and bar.get("rect") and bar["rect"][0] == rect[0] and bar["rect"][1] < rect[1])
 
 
 def move_aside(block, aside, count=0):
-    """The button of the list above a new Codex session: the list goes to the side, or back above the session."""
+    """The button of the list beside a new Codex session: the list goes above the session, or back to the side."""
     panes()
     here = next((p for p in LAST["panes"] if p["block_id"] == block), None)
     bar = next((p for p in LAST["panes"] if here and p["window_id"] == here["window_id"] and p["pane_label"] in BAR_LABELS), None)
     if not bar:
         return
-    # The leading list reads this, so that it does not move the list back.
-    kept = [b for b in load(ASIDE, []) if b != block]
-    save(ASIDE, (kept + [block] if aside else kept)[-50:])
+    # The leading list reads this, so that it moves the list back after the first message.
+    kept = [b for b in load(RAISED, []) if b != block]
+    save(RAISED, (kept if aside else kept + [block])[-50:])
     if is_above(bar, block) == aside:
         put_list(bar, count, None if aside else block)
 
 
-def lift_lists(rows, lifted, least=1.5, slow=5):
-    """Codex cannot draw the list itself. So before the first message the list stands above Codex, and then it moves back.
-    Returns True when a session is too new to tell, because one with a prompt of its own rests for a moment too.
-    A Codex that shows no prompt box in time, for example while it updates itself, has the list at its side."""
-    again, now = False, time.time()
+def lift_lists(rows, lifted):
+    """The list stands beside a new Codex session, as in every tab. The user can put it above the session with the button.
+    After the first message it moves back."""
     bars = {p["window_id"]: p for p in LAST["panes"] if p["pane_label"] in BAR_LABELS and p["tiled"]}
     there = {}
     for r in rows:
         if r["rex"]:
             there.setdefault(r["rex"]["window_id"], []).append(r)
-    new = {here[0]["rex"]["block_id"]: here[0] for here in there.values() if len(here) == 1 and fresh(here[0])}
     waits = {r["rex"]["block_id"] for r in rows if r["rex"] and fresh(r)}
-    aside = set(load(ASIDE, []))
-    off = os.path.exists(ROW_OFF)
-    for block in [b for b in lifted if b not in waits or off or b in aside]:
+    raised = set() if os.path.exists(ROW_OFF) else set(load(RAISED, []))
+    for block in [b for b in lifted if b not in waits or b not in raised]:
         bar = bars.get(lifted.pop(block))
-        if bar and (block not in aside or is_above(bar, block)):
+        if bar and is_above(bar, block):
             put_list(bar, len(rows))
-    for block, r in new.items():
-        bar = bars.get(r["rex"]["window_id"])
-        if off or block in lifted or block in aside or not bar:
-            continue
-        if now - (r["since"] or 0) < least:
-            again = True
+    for here in there.values():
+        block = here[0]["rex"]["block_id"]
+        bar = bars.get(here[0]["rex"]["window_id"])
+        if len(here) > 1 or block not in raised or block not in waits or block in lifted or not bar:
             continue
         lifted[block] = bar["window_id"]
-        # The list of a session that rex-agent opened stands there from the start.
         if not is_above(bar, block):
             put_list(bar, len(rows), block)
-    opened = {s["block"]: now - s["at"] for s in load(STARTED, []) if s.get("clean") == "codex" and now - s["at"] < 60}
-    for r in rows:
-        block = r["rex"] and r["rex"]["block_id"]
-        bar = bars.get(r["rex"]["window_id"]) if block in opened and block not in waits else None
-        if bar and is_above(bar, block):
-            if opened[block] < slow:
-                again = True
-            # A narrow tab has no side.
-            elif not narrow([0, 0, 1, 1], window_cells([p for p in LAST["panes"] if p["window_id"] == bar["window_id"]]).get(bar["session_id"], CELLS)):
-                put_list(bar, len(rows))
-    return again
 
 
 def pane_of(block):
@@ -3657,7 +3639,7 @@ def cmd_share(args):
             time.sleep(0.1)
         for _ in range(10):
             try:
-                if dock({window_id}, above=agent == "codex") is not None:
+                if dock({window_id}) is not None:
                     return
             except Exception:
                 pass
@@ -3855,10 +3837,7 @@ def cmd_share(args):
                                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     def lift():
-        if lift_lists(rows, lifted):
-            timer = threading.Timer(1.5, dirty.set)
-            timer.daemon = True
-            timer.start()
+        lift_lists(rows, lifted)
 
     def start_waiting():
         if len(open_sessions(rows)) < MAX_SESSIONS and waiting() and fill()[0]:
@@ -4043,7 +4022,7 @@ def cmd_ui(args):
         rex("api", "call", "-s", home, "session.resize_pane", json.dumps({
             "direction": split["direction"], "before_block_id": pair[0], "after_block_id": pair[1], "ratio": fitted["ratio"]}), check=False)
 
-    def track(tab, rows):
+    def track(tab, rows, mine, found):
         if tab["focused"] not in (None, me):
             state["before"] = tab["focused"]
         here = [r["rex"]["block_id"] for r in rows if r["rex"] and r["rex"]["window_id"] == tab["window_id"]]
@@ -4057,7 +4036,7 @@ def cmd_ui(args):
         state["codex"] = here[0] if docked and len(alone) == 1 and fresh(alone[0]) and not os.path.exists(ROW_OFF) else None
         origin = offered(alone[0]) if len(alone) == 1 else None
         state["there"] = (alone[0]["rex"]["block_id"], os.path.basename(origin)) if origin else None
-        state["aside"] = state["codex"] in load(ASIDE, [])
+        state["aside"] = bool(state["codex"]) and not is_above(mine, state["codex"], found)
         place = (tab["active"], current)
         state["window"], state["current"] = tab["window_id"], current
         if place != state["place"]:
@@ -4253,7 +4232,7 @@ def cmd_ui(args):
                 state["orchestrator"] = input_of(inputs) if home else None
                 state["touch"] = bool(mine and mine.get("touch"))
                 if tab:
-                    track(tab, rows)
+                    track(tab, rows, mine, found)
             state["problem"], state["loaded"] = problem, True
         return tab
 
@@ -4602,7 +4581,7 @@ def cmd_ui(args):
         sys.stdout.flush()
 
     def side_button(cols):
-        """Before the first message of a Codex session the list can stand above it or at its side. A narrow tab has no side."""
+        """Before the first message of a Codex session the list can stand at its side or above it. A narrow tab has no side."""
         if not state["codex"] or (not state["aside"] and narrow([0, 0, 1, 1], (cols, 0))):
             return ""
         return "[↑ above]" if state["aside"] else "[→ side]"
@@ -5641,7 +5620,7 @@ SHORTCUTS = (
     ("x", "remove the reminder of the selected agent, or the line of an idle one"),
     ("y e n", "set, change or dismiss a reminder that an agent proposes"),
     ("g", "show or hide project names"),
-    ("p", "above a new Codex agent: move this list to the side"),
+    ("p", "beside a new Codex agent: move this list above it, or back"),
     ("t", "beside a new agent: start it in the project that you came from"),
     ("r", "refresh"),
     ("u", "update rex-agent"),
@@ -6255,7 +6234,7 @@ def take_spare(session_id, agent):
             return None
         rex("api", "call", "-s", session_id, "session.set_block_label", json.dumps({"block_id": one["block"], "label": PLAIN_LABEL}))
         # The list of the new tab reads this note under the same lock, so it waits until the session is in the tab.
-        # Then it does as for every start without a message: no pane for Claude Code, and the pane above Codex.
+        # Then it does as for every start without a message: no pane for Claude Code, and the pane beside Codex.
         with locked(START_LOCK):
             try:
                 into_tab(session_id, one["block"])
