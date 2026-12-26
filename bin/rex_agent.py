@@ -24,7 +24,7 @@ from urllib.parse import quote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.48.6"
+VERSION = "1.48.7"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2151,7 +2151,8 @@ def screen(row, lines):
     return "\n".join(kept[-lines:])
 
 
-def is_dim(params):
+def is_dim(params, dim=False):
+    """If text is dim after this style code. A code that sets only a color leaves it as it was."""
     codes = [c for c in params.split(";")]
     i = 0
     while i < len(codes):
@@ -2159,9 +2160,11 @@ def is_dim(params):
             i += 5 if codes[i + 1:i + 2] == ["2"] else 3
             continue
         if codes[i] == "2":
-            return True
+            dim = True
+        elif codes[i] in ("", "0", "00", "22"):
+            dim = False
         i += 1
-    return False
+    return dim
 
 
 def unsent_text(row):
@@ -2175,11 +2178,14 @@ def unsent_text(row):
             m = re.match(r"\x1b\[([0-9;]*)m$", part)
             gap = re.match(r"\x1b\[(\d*)C$", part)
             if m:
-                dim = is_dim(m.group(1))
+                dim = is_dim(m.group(1), dim)
             elif gap and not dim:
                 typed += " " * int(gap.group(1) or 1)
             elif not part.startswith("\x1b") and not dim:
                 typed += part
+        if row["agent"] == "codex":
+            # Codex draws moving dots in its empty prompt box.
+            typed = re.sub(r"[\u2800-\u28ff]", " ", typed)
         return typed.replace("\xa0", " ").strip()
     return None
 

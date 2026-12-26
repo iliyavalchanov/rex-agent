@@ -246,6 +246,20 @@ class Codex(World):
         self.put(world)
         self.assertIn("unsent text", self.run_agent("tell", "fix the cart", "go", code=3))
 
+    def test_tell_reads_the_colored_prompt_box_of_codex(self):
+        """Codex 0.180 sends the color after the dim code, and draws moving dots in the empty box."""
+        self.codex()
+        color = "\033[38;2;230;237;243m\033[48;2;42;45;50m"
+        box = "\033[0m\033[1m%s\u203a\033[0m%s " % (color, color)
+        world = self.get()
+        world["screen"] = box + "\033[0m\033[2m%sAsk Codex to do anything\033[0m%s   \033[0m\033[38;2;139;144;150m\u2808\033[0m%s    \033[0m" % (color, color, color)
+        self.put(world)
+        self.run_agent("tell", "fix the cart", "go")
+        self.assertEqual(self.get()["sent"], [["send", "b2", "go"], ["send-key", "b2", "enter"]])
+        world["screen"] = box + "half a thought   \033[0m\033[38;2;139;144;150m\u2808\033[0m"
+        self.put(world)
+        self.assertIn('unsent text: "half a thought"', self.run_agent("tell", "fix the cart", "go", code=3))
+
     def test_start(self):
         self.run_agent("start", "--agent", "codex", "--name", "one", "--model", "gpt", "--", "-fix", "it")
         pane, = self.claudes()
