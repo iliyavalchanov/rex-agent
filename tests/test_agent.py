@@ -4096,7 +4096,8 @@ class Reminders(World):
         self.due("claude-900001")
         rows = self.rows()
         self.assertEqual([(r["name"], r["state"]) for r in rows][:2], [("claude-900001", "reminder"), ("claude-900002", "needs you")])
-        self.assertIn("[reminder today", self.run_agent())
+        # The reminder came due a minute ago. In the first minute of a day, that was the day before.
+        self.assertRegex(self.run_agent(), r"\[reminder (today|\d+ \w+) \d\d:\d\d")
         self.run_agent("go", "claude-900001")
         self.assertEqual(self.items(), [])
 
