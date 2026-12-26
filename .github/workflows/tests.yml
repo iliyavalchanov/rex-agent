@@ -13,3 +13,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: /usr/bin/python3 tests/run.py -v
+      # The release looks for this name, and skips the tests when the same files passed them here.
+      - run: git rev-parse 'HEAD^{tree}' | tee tested.txt | sed 's/^/tree=/' >> "$GITHUB_OUTPUT"
+        id: files
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-${{ steps.files.outputs.tree }}
+          path: tested.txt
+          retention-days: 30
