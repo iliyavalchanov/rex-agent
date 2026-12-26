@@ -3,13 +3,15 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: release
 jobs:
   release:
     if: github.ref == 'refs/heads/main'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - run: /usr/bin/python3 -m unittest discover -s tests -v
+      - run: /usr/bin/python3 tests/run.py -v
       - run: gh release create "v$(/usr/bin/python3 bin/rex-agent --version | cut -d ' ' -f 2)" --target "$GITHUB_SHA" --generate-notes --latest
         env:
           GH_TOKEN: ${{ github.token }}
