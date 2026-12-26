@@ -1204,7 +1204,7 @@ mv "$HOME/next" %s
         proc = subprocess.Popen([sys.executable, agent, *command], env=self.env, cwd=self.home, stdin=slave, stdout=slave,
                                 stderr=subprocess.PIPE, start_new_session=True)
         os.close(slave)
-        self.seen = ""
+        self.seen, self.pid = "", proc.pid
 
         def stop():
             proc.send_signal(signal.SIGTERM)
@@ -1520,14 +1520,62 @@ mv "$HOME/next" %s
         os.write(master, b";1n")
         self.wait_for(master, " New agent \033[0m")
         os.write(master, b"\033[B")
-        self.wait_for(master, "\033[48;2;46;36;80;38;2;232;230;238m ")
-        line = self.seen[self.seen.rindex("\033[48;2;46;36;80;38;2;232;230;238m "):].split("\r\n")[0]
+        self.wait_for(master, "\033[48;2;38;43;51;38;2;232;234;238m ")
+        line = self.seen[self.seen.rindex("\033[48;2;38;43;51;38;2;232;234;238m "):].split("\r\n")[0]
         plain = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line)
         self.assertEqual(len(plain.rstrip("\r")), 69)
         self.seen = ""
         os.write(master, b"\033[?997;2n")
-        self.wait_for(master, "\033[48;2;236;228;253;38;2;23;19;31m ")
+        self.wait_for(master, "\033[48;2;233;235;238;38;2;22;24;29m ")
         self.assertFalse(os.path.exists(self.cache("go.json")))
+
+    def test_the_list_keeps_its_width_when_the_window_changes(self):
+        import fcntl
+        import termios
+
+        self.world(1)
+        world = self.get()
+        world["panes"].append(dict(world["panes"][0], block="b9", label="rex-agent", runs="python", pid=1))
+        self.put(world)
+        self.env["REX_BLOCK"] = "b9"
+
+        def place(ratio, cols):
+            with open(os.path.join(self.home, "rex.json.lock"), "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                world = self.get()
+                world["layout"] = {"split": {"direction": "horizontal", "ratio": ratio, "before": {"block_id": "b1", "rect": [0, 0, ratio, 1]},
+                                             "after": {"block_id": "b9", "rect": [ratio, 0, 1 - ratio, 1]}}}
+                next(p for p in world["panes"] if p["block"] == "b9").update(size={"desired": [1], "columns": cols, "rows": 24}, sized=None)
+                self.put(world)
+
+        def sized():
+            return next(p for p in self.get()["panes"] if p["block"] == "b9").get("sized")
+
+        def window(cols):
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, cols, 0, 0))
+            # The terminal of a test is not the one that controls the program, so the signal does not come by itself.
+            os.kill(self.pid, signal.SIGWINCH)
+
+        place(0.5, 71)
+        master = self.open(command=("ui", "--docked"))
+        self.until(sized, master=master)
+        ratio = sized()[3]
+        self.assertEqual(round(142 * (1 - ratio)), 68)
+        # The window grows, and the list with it.
+        place(ratio, 95)
+        window(95)
+        self.until(sized, master=master)
+        ratio = sized()[3]
+        self.assertAlmostEqual(95 / 68 * 142 * (1 - ratio), 68, delta=1.5)
+        # The user moves the border, and that width stays when the window grows again.
+        place(0.6, 80)
+        window(80)
+        self.settle(master, 2)
+        self.assertIsNone(sized())
+        place(0.6, 100)
+        window(100)
+        self.until(sized, master=master)
+        self.assertAlmostEqual(250 * (1 - sized()[3]), 80, delta=1.5)
 
     def test_a_short_pane_has_no_empty_lines_between_the_groups(self):
         self.world(12)

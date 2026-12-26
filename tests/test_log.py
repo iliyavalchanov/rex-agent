@@ -264,7 +264,7 @@ class Log(World):
         os.write(master, b"\x1b[?997;1n")
         os.write(master, b"a")
         self.wait_for(master, "Activity")
-        self.wait_for(master, "\033[48;2;46;36;80;38;2;232;230;238m ")
+        self.wait_for(master, "\033[48;2;38;43;51;38;2;232;234;238m ")
         a = self.module()
         for line in re.split(r"\r\n|\n", re.sub("\x1b\\[\\d+;1H", "\n", self.raw(master))):
             line = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line)
