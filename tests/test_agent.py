@@ -1340,6 +1340,23 @@ mv "$HOME/next" %s
         os.kill(pid, signal.SIGKILL)
         self.until(lambda: self.sharing() not in (None, pid), master=master)
 
+    def test_without_an_answer_one_short_process_asks_rex_for_every_list(self):
+        self.world(1)
+        lists = [self.open(), self.open()]
+        for master in lists:
+            self.wait_for(master, "topic 1.")
+        self.until(self.sharing, master=lists[0])
+        pid = self.sharing()
+        os.kill(pid, signal.SIGSTOP)
+        try:
+            self.world(2)
+            os.write(lists[0], b"r")
+            for master in lists:
+                self.wait_for(master, "topic 2.", 15)
+            self.assertEqual(self.sharing(), pid)
+        finally:
+            os.kill(pid, signal.SIGCONT)
+
     def test_the_process_behind_the_lists_ends_with_the_last_list(self):
         self.world(1)
         master = self.open()
