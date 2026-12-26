@@ -38,6 +38,13 @@ def see(session, place):
     subprocess.run(["osascript", "-e", 'tell application "Rex" to perform "rex_agent_go"'], capture_output=True)
 
 
+def sidebar(rec):
+    """The pictures are for a window with the sidebar. Without it, the one pane of this tab is wider."""
+    rec.go("resumed")
+    size = json.loads(out("rex", "block", "call", "-s", rec.session, "-b", rec.places["resumed"][1], "size"))
+    return size["columns"] * size["cell_width_px"] <= 3024 - SIDEBAR
+
+
 class Recorder:
     def __init__(self, folder, window):
         self.folder, self.window, self.frames = folder, window, []
@@ -174,6 +181,8 @@ def main():
         try:
             setup.up()
             rec = Recorder(folder, out(tool).split()[0])
+            if not sidebar(rec):
+                sys.exit("Show the sidebar of Rex first. The pictures are for a window with it.")
             for key in ("followup", "investor", "orchestrator", "resumed", "phone"):
                 rec.go(key, 2.5)
             for name, key in () if "clips" in sys.argv else (("s0", "flaky"), ("s_api", "followup"), ("s_docs", "investor"), ("phone", "phone")):

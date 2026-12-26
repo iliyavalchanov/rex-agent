@@ -7,7 +7,7 @@ WEB=(-c:v libx264 -preset slow -pix_fmt yuv420p -movflags +faststart)
 
 if [ -f $O/s0.png ]; then
   cp $O/s0.png $O/s1.png; cp $O/s_api.png $O/s_api1.png
-  python3 -B $D/video.py $O $V 1969,165 1932,305 1466,4,1090
+  python3 -B $D/video.py $O $V 1969,190 1932,386 1466,4,1090
   ZONES="zones=15,45,b=0.4/85,116,b=0.4"
   $F -i $V/full.mp4 -vf scale=1920:-2:flags=lanczos $WEB -crf 24 -x264-params $ZONES $A/demo.mp4
   $F -i $V/full.mp4 -vf scale=1440:-2:flags=lanczos $WEB -crf 20 -x264-params $ZONES $A/demo-social.mp4
