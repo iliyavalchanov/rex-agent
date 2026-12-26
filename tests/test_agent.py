@@ -2371,7 +2371,7 @@ class Prompt(World):
 
         self.world(2)
         text = self.hook(CLAUDECODE="1", REX_BLOCK="b1")
-        for part in (self.CORE, "At most 25 agents run at once", "rex-agent start --dir FOLDER", "## The other agents", "no fresh list"):
+        for part in (self.CORE, "Work that has a later date", "At most 25 agents run at once", "rex-agent start --dir FOLDER", "## The other agents", "no fresh list"):
             self.assertIn(part, text)
         self.assertNotIn("sandbox", text)
         # The list keeps the agents in a file, and the hook reads them there. The agent itself is not among them.
