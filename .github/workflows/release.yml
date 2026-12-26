@@ -3,15 +3,46 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: release
 jobs:
-  release:
+  passed:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      # Only a run of this repository counts, because a pull request from a fork can change the workflow.
+      - id: look
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$tree" \
+            --jq '.artifacts[] | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id) | .id' || true); do
+            if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq '.path + " " + (.conclusion // "")' || true)" = ".github/workflows/tests.yml success" ]; then
+              echo "run=$id" >> "$GITHUB_OUTPUT"
+              echo "The same files passed the tests in run $id." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "No run tested exactly these files, so the tests run now." >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  tests:
+    needs: passed
+    if: needs.passed.outputs.run == ''
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: /usr/bin/python3 tests/run.py -v
-      - run: gh release create "v$(/usr/bin/python3 bin/rex-agent --version | cut -d ' ' -f 2)" --target "$GITHUB_SHA" --generate-notes --latest
+  release:
+    needs: [passed, tests]
+    if: ${{ !cancelled() && needs.passed.result == 'success' && (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && needs.passed.outputs.run != '')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh release create "v$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' bin/rex_agent.py)" --target "$GITHUB_SHA" --generate-notes --latest
         env:
           GH_TOKEN: ${{ github.token }}
