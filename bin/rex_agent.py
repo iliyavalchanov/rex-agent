@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote
 
-VERSION = "1.44.0"
+VERSION = "1.45.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -65,6 +65,9 @@ ASIDE = os.path.join(STATE_DIR, "aside.json")
 START_LOCK = os.path.join(STATE_DIR, "start.lock")
 DOCK_LOCK = os.path.join(STATE_DIR, "dock.lock")
 BRIEFS = os.path.join(STATE_DIR, "briefs")
+RULES = os.path.join(STATE_DIR, "rules.json")
+RULES_LOCK = os.path.join(STATE_DIR, "rules.lock")
+RULES_MOST = 500
 INPUT_AGENT = os.path.join(STATE_DIR, "input-agent")
 INPUT_SEEN = os.path.join(STATE_DIR, "orchestrator-seen")
 INPUT_FROM = os.path.join(STATE_DIR, "orchestrator-from.json")
@@ -6867,7 +6870,8 @@ HOOK = {"type": "command", "command": '"$HOME/.local/bin/%s" hook 2>/dev/null ||
 # An agent waits for this one: its answer is the text that every agent gets when it starts.
 START_HOOK = {"type": "command", "command": HOOK["command"], "timeout": 10}
 
-HOOKS = {agent: (path, {"PostToolUse": {"matcher": "Bash", "hooks": [HOOK]}, "SessionStart": {"hooks": [START_HOOK]}})
+HOOKS = {agent: (path, {"PostToolUse": {"matcher": "Bash", "hooks": [HOOK]}, "SessionStart": {"hooks": [START_HOOK]},
+                        "UserPromptSubmit": {"hooks": [START_HOOK]}})
          for agent, path in (("claude", SETTINGS), ("codex", os.path.join(CODEX_HOME, "hooks.json")))}
 
 
@@ -6983,9 +6987,46 @@ def listed():
     return None
 
 
-def start_context(event):
+CHANGED = """rex-agent was updated on this Mac while you were open. The text below is its system prompt as it is now. It replaces the earlier text about your work in Rex, when you got one.
+
+"""
+
+
+def note_rules(one, text):
+    """Note that a conversation holds the system prompt as it is now."""
+    if not one:
+        return
+    with locked(RULES_LOCK):
+        known = load(RULES, {})
+        known = {k: v for k, v in known.items() if k != one} if isinstance(known, dict) else {}
+        known[one] = hashlib.sha256(text.encode()).hexdigest()[:12]
+        save(RULES, dict(list(known.items())[-RULES_MOST:]))
+
+
+def changed_rules(event):
+    """What an open agent gets with a message of the user after an update of rex-agent changed the system prompt: the
+    text as it is now, once. Nothing for a conversation that holds that text."""
+    agent = "claude" if os.environ.get("CLAUDECODE") else "codex"
+    if agent == "claude" and (not os.environ.get("REX_BLOCK") or headless(agent, [])):
+        # Claude Code outside Rex, or with no user: nothing to read and nothing to note. Codex does not say this so plainly.
+        return ""
+    if (event.get("prompt") or "").lstrip()[:1] in ("/", "!"):
+        # A command such as /exit does not go to the model, so the text would be lost with it. The next message brings it.
+        return ""
+    one, text = event.get("session_id"), system_prompt(agent)
+    known = load(RULES, {})
+    if not (one and text) or (isinstance(known, dict) and known.get(one) == hashlib.sha256(text.encode()).hexdigest()[:12]):
+        return ""
+    out = "" if holds(event.get("transcript_path"), text) else start_context(event, again=True)
+    # The answer is the same until the next update, so the checks run once for a conversation.
+    note_rules(one, text)
+    return out
+
+
+def start_context(event, again=False):
     """What an agent gets when it starts, as the answer of the hook: the system prompt and the agents that are open.
-    Nothing outside Rex, nothing for a run with no user, and nothing for an agent that rex-agent started with this text in a file."""
+    Nothing outside Rex, nothing for a run with no user, and nothing for an agent that rex-agent started with this text in a file.
+    With `again`, what an open agent gets after an update: the system prompt alone, unless the agent started with it."""
     agent = "claude" if os.environ.get("CLAUDECODE") else "codex"
     folder = os.path.realpath(event.get("cwd") or os.getcwd())
     rows, block = listed(), os.environ.get("REX_BLOCK")
@@ -7011,16 +7052,31 @@ def start_context(event):
     if not inside:
         return ""
     above = ancestors(os.getpid())
-    if any(BRIEFS in line for line in above) or headless(agent, above):
-        return ""
-    if agent == "codex" and folder == os.path.realpath(HISTORY) and os.path.exists(os.path.join(HISTORY, "AGENTS.override.md")):
-        return ""
     text = system_prompt(agent)
-    if not text:
+    if headless(agent, above) or not text:
         return ""
+    # An agent that rex-agent opened with more context has the text at the top of a file of its own.
+    files = re.findall(re.escape(BRIEFS) + r"/[\w.-]+?\.md", "\n".join(above))
+    given = any(BRIEFS in line for line in above)
+    override = os.path.join(HISTORY, "AGENTS.override.md")
+    if not again and agent == "codex" and folder == os.path.realpath(HISTORY) and os.path.exists(override):
+        # Each start of Codex in this folder writes the file again. So it says what this agent holds only now, at its start.
+        files, given = files + [override], True
+    if given or again:
+        for path in files:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    if text in f.read():
+                        note_rules(event.get("session_id"), text)
+                        return ""
+            except OSError:
+                pass
+        return CHANGED + text if again else ""
     if event.get("source") == "resume" and holds(event.get("transcript_path"), text.split("\n", 1)[0]):
         # A conversation that opens again still has the text of its first start. Only the list of the agents is new.
         text = ""
+    if text:
+        note_rules(event.get("session_id"), text)
     # Claude Code cuts an answer of more than 10,000 characters to its start, and the rules would be lost.
     lines = NO_STATE if rows is None else fitting([r for r in rows if r not in me], HOOK_ROOM - len(text) - len(OTHERS))
     return text + OTHERS % (time.strftime("%d %b %Y %H:%M"), lines)
@@ -7114,10 +7170,11 @@ def cmd_hook(args):
         event = json.load(sys.stdin)
     except ValueError:
         return
-    if event.get("hook_event_name") == "SessionStart":
-        text = start_context(event)
+    name = event.get("hook_event_name")
+    if name in ("SessionStart", "UserPromptSubmit"):
+        text = start_context(event) if name == "SessionStart" else changed_rules(event)
         if text:
-            json.dump({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}, sys.stdout, ensure_ascii=False)
+            json.dump({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}, sys.stdout, ensure_ascii=False)
         return
     command = (event.get("tool_input") or {}).get("command") or ""
     session_id = event.get("session_id")
@@ -7296,8 +7353,8 @@ def main():
     what.add_argument("--off", action="store_true", help="stop copying; the saved conversations stay")
     what.add_argument("--sync", action="store_true", help="copy now")
     past.set_defaults(func=cmd_history)
-    hook = sub.add_parser("hook", help="what Claude Code and Codex run: after each shell command, to note a commit for the ship mark, and at each start, to get the system prompt")
-    hook.add_argument("--install", action="store_true", help="add the two hooks to the settings of Claude Code and Codex")
+    hook = sub.add_parser("hook", help="what Claude Code and Codex run: after each shell command, to note a commit for the ship mark, at each start, to get the system prompt, and with each message of the user, to get a system prompt that an update changed")
+    hook.add_argument("--install", action="store_true", help="add the three hooks to the settings of Claude Code and Codex")
     hook.add_argument("--remove", action="store_true", help="remove the hooks from the settings of Claude Code and Codex")
     hook.set_defaults(func=cmd_hook)
     sub.add_parser("above", help="print the short list that stands above Codex on a phone").set_defaults(func=cmd_above)
