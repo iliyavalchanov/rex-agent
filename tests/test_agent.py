@@ -3373,9 +3373,7 @@ class Asleep(World):
         self.wait_for(master, "It sleeps in 2 hours")
         self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (2, [], []))
         # Rex keeps that report, so the agent is idle now. The second i lets it sleep.
-        world = self.get()
-        world["panes"][1]["state"] = "idle"
-        self.put(world)
+        self.change("b1", state="idle")
         os.write(master, b"r")
         self.until(lambda: "Done" not in self.settle(master, 0.3), master=master)
         os.write(master, b"i")

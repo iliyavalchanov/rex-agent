@@ -1,3 +1,4 @@
+import fcntl
 import glob
 import json
 import os
@@ -343,6 +344,14 @@ class World(unittest.TestCase):
     def get(self):
         with open(os.path.join(self.home, "rex.json")) as f:
             return json.load(f)
+
+    def change(self, block, **more):
+        """Change one pane under the lock of the fake Rex, or a command that runs now can undo the change."""
+        with open(os.path.join(self.home, "rex.json.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            world = self.get()
+            next(p for p in world["panes"] if p["block"] == block).update(more)
+            self.put(world)
 
     def cache(self, name):
         return os.path.join(self.home, ".cache", "rex-agent", name)
