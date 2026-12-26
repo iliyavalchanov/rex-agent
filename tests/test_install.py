@@ -92,7 +92,7 @@ class Install(unittest.TestCase):
         os.makedirs(self.path(".codex"))
         self.assertIn("asks you once to trust them", self.script("install.sh"))
         self.assertTrue(os.path.isfile(self.path(".agents/skills/rex-agent/SKILL.md")))
-        self.assertEqual(set(json.loads(self.read(".codex/hooks.json"))["hooks"]), {"PostToolUse", "SessionStart"})
+        self.assertEqual(set(json.loads(self.read(".codex/hooks.json"))["hooks"]), {"PostToolUse", "SessionStart", "UserPromptSubmit"})
         self.script("uninstall.sh")
         self.assertFalse(os.path.exists(self.path(".agents/skills/rex-agent")))
         self.assertEqual(json.loads(self.read(".codex/hooks.json")), {})
