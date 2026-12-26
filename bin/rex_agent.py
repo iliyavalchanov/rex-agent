@@ -851,22 +851,24 @@ def goal_and_model(session_id):
             if size < offset:
                 offset, goal, model = 0, None, None
             f.seek(offset)
-            data = f.read(size - offset)
+            # A long conversation has 100 MB, so it is never in memory as a whole.
+            for line in f:
+                if not line.endswith(b"\n"):
+                    break
+                offset += len(line)
+                model = model_in(line) or model
+                if b'"goal_status"' in line:
+                    try:
+                        a = json.loads(line).get("attachment") or {}
+                    except ValueError:
+                        continue
+                    if a.get("type") == "goal_status":
+                        goal = None if a.get("met") else (a.get("condition") or "goal")
+                elif goal and b"<command-name>/goal</command-name>" in line and b"<command-args>clear</command-args>" in line:
+                    goal = None
     except OSError:
         return goal, model
-    end = data.rfind(b"\n") + 1
-    for line in data[:end].split(b"\n"):
-        model = model_in(line) or model
-        if b'"goal_status"' in line:
-            try:
-                a = json.loads(line).get("attachment") or {}
-            except ValueError:
-                continue
-            if a.get("type") == "goal_status":
-                goal = None if a.get("met") else (a.get("condition") or "goal")
-        elif goal and b"<command-name>/goal</command-name>" in line and b"<command-args>clear</command-args>" in line:
-            goal = None
-    FOLLOWED[path] = (offset + end, goal, model)
+    FOLLOWED[path] = (offset, goal, model)
     return goal, model
 
 
@@ -3539,6 +3541,26 @@ def compiles():
     return True
 
 
+def share_once():
+    """The process behind the lists gives no answer. This one asks Rex a single time, for every open list, and ends."""
+    with locked(SHARED + ".once", wait=False) as mine:
+        if not mine:
+            return
+        asked, rows, problem = time.time(), None, ""
+        try:
+            rows = collect()[0]
+        except RexError as e:
+            problem = str(e)
+        except Exception as e:
+            problem = "refresh failed: %s" % e
+        before = load(SHARED + ".json", {})
+        if (before.get("at") or 0) > asked:
+            return
+        with open(SHARED + ".once.tmp", "w") as f:
+            json.dump({**before, "rows": rows, "problem": problem, "panes": LAST["panes"], "windows": LAST["windows"], "inputs": LAST["inputs"], "at": asked}, f)
+        os.replace(SHARED + ".once.tmp", SHARED + ".json")
+
+
 def cmd_share(args):
     """The process behind the open lists. It asks Rex, shares what it finds, and does the work that only one process may do."""
     import fcntl
@@ -3547,6 +3569,8 @@ def cmd_share(args):
     for name in ("REX_BLOCK", "REX_SESSION"):
         os.environ.pop(name, None)
     os.makedirs(STATE_DIR, exist_ok=True)
+    if args.once:
+        return share_once()
     fd = os.open(SHARED + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
     for left in range(5, -1, -1):
         try:
@@ -4144,7 +4168,7 @@ def cmd_ui(args):
         return True
 
     def refresher():
-        seen, heard, alone, wanted, lifted, queue = None, time.time(), 0, 0, {}, None
+        seen, heard, alone, wanted, latest, lifted, queue, helper = None, time.time(), 0, 0, 0, {}, None, None
         if not DEMO:
             reading()
             if lead():
@@ -4171,8 +4195,9 @@ def cmd_ui(args):
             now = time.time()
             if shot:
                 heard, lifted = now, shot.get("lifted") or {}
-            # This list can have asked Rex itself after the other process did.
-            if shot and shot.get("at", now) >= alone:
+            # A slow answer can come after a newer one.
+            if shot and shot.get("at", now) >= latest:
+                latest = shot.get("at", now)
                 settle(show(shot.get("rows"), shot.get("problem") or "", shot.get("panes") or [], shot.get("windows") or [], shot.get("inputs") or []), lifted)
                 if shot.get("at", now) >= wanted:
                     wanted = 0
@@ -4180,11 +4205,16 @@ def cmd_ui(args):
                 dirty.clear()
                 wanted = wanted or now
                 ask()
-            # To ask Rex reads every session file and takes 200 MB, so a list does it only without an answer.
-            if (wanted and (now - wanted > 3 or not state["loaded"])) or (now - heard > 90 and now - alone > 30):
-                alone, wanted = now, 0
-                rows, problem = poll()
-                settle(show(rows, problem, LAST["panes"], LAST["windows"]), lifted)
+            # To ask Rex takes much memory. So a list never does it itself: without an answer, one short process does it for all lists.
+            if helper and helper.poll() is not None:
+                helper = None
+            if not helper and ((wanted and now - max(wanted, alone) > 3) or (now - heard > 90 and now - alone > 30)):
+                alone = now
+                try:
+                    helper = subprocess.Popen([sys.executable, PROGRAM, "share", "--once"], cwd=HOME, stdin=subprocess.DEVNULL,
+                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                except OSError:
+                    pass
             if queue:
                 queue.control(None, 1, 0.2)
             else:
@@ -7774,7 +7804,9 @@ def main(event=None):
     fresh.add_argument("--on", action="store_true", help="look for a new version once an hour")
     fresh.add_argument("--off", action="store_true", help="do not look for new versions")
     fresh.set_defaults(func=cmd_update)
-    sub.add_parser("share").set_defaults(func=cmd_share)
+    p = sub.add_parser("share")
+    p.add_argument("--once", action="store_true")
+    p.set_defaults(func=cmd_share)
     sub.add_parser("report").set_defaults(func=cmd_report)
     sub.add_parser("sort").set_defaults(func=cmd_sort)
     move = sub.add_parser("move", help="move the tab of an agent to another Rex session, where it stays")
