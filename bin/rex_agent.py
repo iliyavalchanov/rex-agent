@@ -427,8 +427,11 @@ def note_commit(session_id, folder, fresh=900):
     if load(path, {}).get("sha") != sha:
         subject = git("-C", folder, "log", "-1", "--format=%s", sha)
         row = next((r for r in rex_log.rows() if r.get("session_id") == session_id), {})
-        rex_log.add("commit", "Commit%s: %s" % (" on %s" % mark["branch"] if mark["branch"] else "", subject or sha[:8]), session_id,
-                    row.get("agent"), rex_log.title(row), project_of(top))
+        text = "Commit%s: %s" % (" on %s" % mark["branch"] if mark["branch"] else "", subject or sha[:8])
+        said, _, _ = rex_log.between(max(0, rex_log.size() - rex_log.CHUNK), rex_log.size())
+        # A rebase or an amend makes the same commit again.
+        if not any(e["kind"] == "commit" and e.get("sid") == session_id and e["text"] == rex_log.plain(rex_log.masked(text), rex_log.AUTO_MOST) for e in said):
+            rex_log.add("commit", text, session_id, row.get("agent"), rex_log.title(row), project_of(top))
     with open(path + ".tmp", "w") as f:
         json.dump(mark, f)
     os.replace(path + ".tmp", path)
@@ -7438,7 +7441,7 @@ def start_context(event, again=False):
     if not again or rex_log.load_seen(event.get("session_id") or "") is None:
         # An open agent of an older version has no note of the place where it stopped to read the log.
         try:
-            log = rex_log.begin(event.get("session_id"), folder)
+            log = rex_log.begin(event.get("session_id"), folder, old=event.get("source") in ("resume", "compact"))
             rex_log.forget()
         except (OSError, ValueError):
             pass

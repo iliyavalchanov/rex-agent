@@ -104,13 +104,39 @@ class Log(World):
             self.assertIn(part, text)
         self.assertNotIn("near 0 ", text)
 
+    def begin(self, source="startup"):
+        return self.hook({"hook_event_name": "SessionStart", "source": source, "cwd": self.home, "session_id": "me"}, **self.CLAUDE)
+
     def test_the_first_real_message_is_the_goal(self):
+        self.begin()
         for prompt in ("yes", "/clear", "[rex-agent report] x, the agent that you started"):
             self.send(prompt)
         self.assertEqual(self.log(), [])
         self.send("Fix the login with the key sk-ant-REDACTED now")
         self.send("And then write the tests for it")
         self.assertEqual([(e["kind"], e["text"]) for e in self.log()], [("asked", "The user asked: “Fix the login with the key … now”")])
+
+    def test_a_later_message_of_an_old_conversation_is_not_the_goal(self):
+        self.send("What was the role of the second one?")
+        self.assertEqual(self.log(), [])
+        for source in ("resume", "compact"):
+            os.remove(self.cache("log-seen/me"))
+            self.begin(source)
+            self.send("What was the role of the second one?")
+            self.assertEqual(self.log(), [])
+
+    def test_a_commit_that_is_made_again_is_noted_once(self):
+        agent = self.module()
+        agent.SHIP_DIR = os.path.join(self.home, "ship")
+        repo = os.path.join(self.home, "shop")
+        run = lambda *args: subprocess.run(["git", "-C", repo, "-c", "user.name=a", "-c", "user.email=a@b.c", *args], check=True, capture_output=True)
+        subprocess.run(["git", "init", "-q", "-b", "fix/cart", repo], check=True)
+        run("remote", "add", "origin", "https://example.com/shop.git")
+        for args in (("commit", "--allow-empty", "-m", "Fix the cart"), ("commit", "--amend", "--allow-empty", "--date", "2020-01-01T00:00:00", "-m", "Fix the cart"),
+                     ("commit", "--allow-empty", "-m", "Test the cart")):
+            run(*args)
+            self.assertTrue(agent.note_commit("me", repo))
+        self.assertEqual([e["text"] for e in self.log()], ["Commit on fix/cart: Fix the cart", "Commit on fix/cart: Test the cart"])
 
     def test_a_run_without_a_user_and_a_run_outside_rex_get_nothing(self):
         self.put_log({})

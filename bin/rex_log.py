@@ -251,14 +251,15 @@ def forget(days=30):
         pass
 
 
-def begin(sid, folder, room=ROOM):
+def begin(sid, folder, room=ROOM, old=False):
     """An agent starts, or its conversation opens again: the last entries, and a note of the place where it stopped to
-    read. Only an agent with this note gets news later, so a run with no user in it gets none."""
+    read. Only an agent with this note gets news later, so a run with no user in it gets none. The next message in an
+    `old` conversation is not its goal."""
     if off() or not sid:
         return ""
     entries, _, end = newest()
     project = repository(folder)
-    save_seen(sid, {"at": end, "project": project, "asked": bool((load_seen(sid) or {}).get("asked"))})
+    save_seen(sid, {"at": end, "project": project, "asked": old or bool((load_seen(sid) or {}).get("asked"))})
     return digest(entries, sid, project, room)
 
 
@@ -276,7 +277,7 @@ def news(event):
         # An agent that started before the log. Codex has no sure sign here that it runs in Rex, so it needs the note.
         if not (claude and os.environ.get("REX_BLOCK") and os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli") == "cli"):
             return ""
-        seen = {"at": max(0, size() - CHUNK), "project": repository(event.get("cwd")), "asked": False}
+        seen = {"at": max(0, size() - CHUNK), "project": repository(event.get("cwd")), "asked": True}
     seen = dict(seen)
     end, text = size(), ""
     if end != seen["at"]:
