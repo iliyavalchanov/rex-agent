@@ -331,8 +331,8 @@ class AboveCodex(unittest.TestCase):
         self.agent.ROW_OFF = "/no/such/file"
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.agent.STATE_DIR, self.agent.ASIDE = folder.name, os.path.join(folder.name, "aside.json")
-        self.agent.STARTED = os.path.join(folder.name, "started.json")
+        self.agent.STATE_DIR, self.agent.RAISED = folder.name, os.path.join(folder.name, "raised.json")
+        self.agent.panes = lambda: None
         self.moves = []
         self.agent.rex = lambda *args, **more: self.moves.append(json.loads(args[-1]))
         self.agent.window_cells = lambda sessions: {"s1": (200, 60)}
@@ -344,74 +344,58 @@ class AboveCodex(unittest.TestCase):
     def row(self, **more):
         return dict({"agent": "codex", "state": "idle", "topic": "", "since": time.time() - 9, "rex": self.agent.LAST["panes"][0]}, **more)
 
-    def test_the_list_goes_up_and_comes_back(self):
+    ABOVE = [[0, 0.4, 1, 0.6], [0, 0, 1, 0.4]]
+
+    def above(self):
+        return [self.pane("b1", "shell", self.ABOVE[0]), self.pane("bar", "rex-agent", self.ABOVE[1])]
+
+    def test_the_list_stays_at_the_side_of_a_new_session_and_after_the_first_message(self):
         lifted = {}
-        for _ in range(2):
-            self.assertFalse(self.agent.lift_lists([self.row()], lifted))
-        self.assertEqual(lifted, {"b1": "w1"})
+        for row in (self.row(state="unknown", since=None), self.row(), self.row(state="working", topic="Fix it")):
+            self.agent.lift_lists([row], lifted)
+        self.assertEqual((lifted, self.moves), ({}, []))
+
+    def test_the_button_moves_the_list_above_and_the_first_message_moves_it_back(self):
+        lifted = {}
+        self.agent.move_aside("b1", False)
         self.assertEqual([(m["block_id"], m["anchor_block_id"], m["direction"], m["side"]) for m in self.moves], [("bar", "b1", "vertical", "before")])
+        self.agent.LAST["panes"] = self.above()
         for _ in range(2):
-            self.agent.lift_lists([self.row(state="working", topic="Fix it")], lifted)
+            self.agent.lift_lists([self.row()], lifted)
+        self.assertEqual((lifted, len(self.moves)), ({"b1": "w1"}, 1))
+        self.agent.lift_lists([self.row(state="working", topic="Fix it")], lifted)
         self.assertEqual(lifted, {})
         self.assertEqual([(m["direction"], m["side"]) for m in self.moves[1:]], [("horizontal", "after")])
 
-    def test_a_list_that_opened_above_does_not_move_until_the_first_message(self):
-        self.agent.LAST["panes"] = [self.pane("b1", "shell", [0, 0.4, 1, 0.6]), self.pane("bar", "rex-agent", [0, 0, 1, 0.4])]
-        lifted = {}
+    def test_the_button_moves_the_list_back_to_the_side_and_it_stays_there(self):
+        beside, lifted = self.agent.LAST["panes"], {}
+        self.agent.move_aside("b1", False)
+        self.agent.LAST["panes"] = self.above()
         self.agent.lift_lists([self.row()], lifted)
-        self.assertEqual((lifted, self.moves), ({"b1": "w1"}, []))
-        self.agent.lift_lists([self.row(state="working", topic="Fix it")], lifted)
-        self.assertEqual([(m["direction"], m["side"]) for m in self.moves], [("horizontal", "after")])
-
-    def test_a_list_above_a_codex_without_a_prompt_box_goes_to_the_side(self):
-        beside = self.agent.LAST["panes"]
-        self.agent.LAST["panes"] = [self.pane("b1", "shell", [0, 0.4, 1, 0.6]), self.pane("bar", "rex-agent", [0, 0, 1, 0.4])]
-        updating, lifted = self.row(state="unknown", since=None), {}
-        self.assertFalse(self.agent.lift_lists([updating], lifted))
-        self.agent.save(self.agent.STARTED, [{"block": "b1", "at": time.time(), "clean": "codex"}])
-        self.assertTrue(self.agent.lift_lists([updating], lifted))
-        self.assertEqual(self.moves, [])
-        self.agent.save(self.agent.STARTED, [{"block": "b1", "at": time.time() - 9, "clean": "codex"}])
-        self.assertFalse(self.agent.lift_lists([self.row()], {}))
-        self.agent.window_cells = lambda sessions: {"s1": (50, 60)}
-        self.agent.lift_lists([updating], lifted)
-        self.assertEqual(self.moves, [])
-        self.agent.window_cells = lambda sessions: {"s1": (200, 60)}
-        self.agent.lift_lists([updating], lifted)
-        self.agent.LAST["panes"] = beside
-        self.agent.lift_lists([updating], lifted)
-        self.assertEqual([(m["direction"], m["side"]) for m in self.moves], [("horizontal", "after")])
-        self.agent.lift_lists([self.row()], lifted)
-        self.assertEqual([(m["direction"], m["side"]) for m in self.moves[1:]], [("vertical", "before")])
-
-    def test_the_button_moves_the_list_to_the_side_and_it_stays_there(self):
-        above = [self.pane("b1", "shell", [0, 0.4, 1, 0.6]), self.pane("bar", "rex-agent", [0, 0, 1, 0.4])]
-        beside = self.agent.LAST["panes"]
-        self.agent.panes = lambda: None
-        self.agent.LAST["panes"], lifted = above, {"b1": "w1"}
         self.agent.move_aside("b1", True)
         self.agent.LAST["panes"] = beside
         for _ in range(2):
             self.agent.lift_lists([self.row()], lifted)
         self.assertEqual(lifted, {})
-        self.assertEqual([(m["direction"], m["side"]) for m in self.moves], [("horizontal", "after")])
-        self.agent.move_aside("b1", False)
-        self.agent.LAST["panes"] = above
+        self.assertEqual([(m["direction"], m["side"]) for m in self.moves], [("vertical", "before"), ("horizontal", "after")])
+
+    def test_a_list_that_an_older_version_put_above_goes_to_the_side(self):
+        self.agent.LAST["panes"], lifted = self.above(), {"b1": "w1"}
         self.agent.lift_lists([self.row()], lifted)
-        self.assertEqual(lifted, {"b1": "w1"})
-        self.assertEqual([(m["direction"], m["side"]) for m in self.moves[1:]], [("vertical", "before")])
+        self.assertEqual(lifted, {})
+        self.assertEqual([(m["direction"], m["side"]) for m in self.moves], [("horizontal", "after")])
 
     def test_the_height_comes_from_the_tab_itself(self):
         asked = []
         self.agent.window_cells = lambda panes: asked.extend(panes) or {"s1": (200, 60)}
         self.agent.LAST["panes"].append(dict(self.pane("b9", "phone", [0, 0.6, 1, 0.4]), window_id="w2"))
-        self.agent.lift_lists([self.row()], {})
+        self.agent.move_aside("b1", False)
         self.assertEqual({p["window_id"] for p in asked}, {"w1"})
 
     def test_the_list_stays(self):
+        self.agent.save(self.agent.RAISED, ["b1"])
         for rows in ([self.row(agent="claude")], [self.row(topic="Fix it")], [self.row(state="done")], [self.row(), self.row(agent="claude")]):
-            self.assertFalse(self.agent.lift_lists(rows, {}))
-        self.assertTrue(self.agent.lift_lists([self.row(since=time.time())], {}))
+            self.agent.lift_lists(rows, {})
         self.agent.ROW_OFF = AGENT
         self.agent.lift_lists([self.row()], {})
         self.assertEqual(self.moves, [])
@@ -894,7 +878,7 @@ class Tab(World):
         self.world(1)
         code = ("import importlib.machinery as m, importlib.util as u, sys; sys.dont_write_bytecode = True; "
                 "l = m.SourceFileLoader('agent', %r); a = u.module_from_spec(u.spec_from_loader('agent', l)); l.exec_module(a); "
-                "a.dock({'w1'}, above=True)" % CODE)
+                "a.window_cells = lambda panes: {'s1': (60, 50)}; a.dock({'w1'})" % CODE)
         subprocess.run([sys.executable, "-c", code], env=self.env, cwd=self.home, check=True, timeout=60)
         made = self.lists("w1")[0]
         self.assertFalse(made["asked"])
@@ -1283,7 +1267,7 @@ mv "$HOME/next" %s
         world = self.get()
         world["panes"].append({"block": "b5", "window": "w5", "label": "shell", "pid": 5, "runs": "codex", "dir": self.home, "title": "", "state": "idle", "session": "s2"})
         self.put(world)
-        self.assertEqual(self.lists_of_new_tab(8), [["vertical", "before", False]])
+        self.assertEqual(self.lists_of_new_tab(8), [["horizontal", "after", False]])
 
     def new_tab(self, agent, clean=True):
         """A tab that rex-agent opened for this agent a moment ago, as the open list hears of it."""
@@ -1321,10 +1305,10 @@ mv "$HOME/next" %s
         self.wait_for(self.open(), "topic 1.")
         self.assertEqual(self.lists_of_new_tab(5), [["horizontal", "after", False]])
 
-    def test_the_list_of_a_new_codex_session_opens_above_it(self):
+    def test_the_list_of_a_new_codex_session_opens_beside_it(self):
         self.new_tab("codex")
         self.wait_for(self.open(), "topic 1.")
-        self.assertEqual(self.lists_of_new_tab(5), [["vertical", "before", False]])
+        self.assertEqual(self.lists_of_new_tab(5), [["horizontal", "after", False]])
 
     def sharing(self):
         """The process behind the open lists, or None."""
@@ -1842,12 +1826,12 @@ mv "$HOME/next" %s
         self.wait_for(self.open(), "topic 1.")
         self.assertEqual(self.lists_of_new_tab(4, "w3"), [])
 
-    def test_the_list_of_a_waiting_codex_session_opens_above_it_in_its_tab(self):
+    def test_the_list_of_a_waiting_codex_session_opens_beside_it_in_its_tab(self):
         waiting = self.waiting("codex")
         self.run_agent("start", "--here", "b1", REX_BLOCK="")
         self.assertEqual([p["window"] for p in self.get()["panes"] if p["block"] == waiting], ["w3"])
         self.wait_for(self.open(), "topic 1.")
-        self.assertEqual(self.lists_of_new_tab(5, "w3"), [["vertical", "before", False]])
+        self.assertEqual(self.lists_of_new_tab(5, "w3"), [["horizontal", "after", False]])
 
     BOX = {"claude": "──────\n❯\xa0", "codex": "──────\n› Ask Codex"}
 
@@ -4082,7 +4066,7 @@ class Offer(World):
     def test_the_list_shows_the_offer_and_t_takes_it(self):
         self.in_the_list("claude", "❯ ", b"t")
 
-    def test_a_click_on_the_offer_above_codex_takes_it(self):
+    def test_a_click_on_the_offer_beside_codex_takes_it(self):
         self.in_the_list("codex", "› ", b"\033[<0;8;2M\033[<0;8;2m")
 
 
