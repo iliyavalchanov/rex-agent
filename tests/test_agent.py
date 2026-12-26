@@ -1043,7 +1043,8 @@ class List(World):
         path = os.path.join(self.home, "copy", "rex-agent")
         os.makedirs(os.path.dirname(path))
         shutil.copy(AGENT, path)
-        shutil.copy(CODE, os.path.dirname(path))
+        for code in (CODE, os.path.join(os.path.dirname(CODE), "rex_log.py")):
+            shutil.copy(code, os.path.dirname(path))
         return path
 
     def test_the_button_updates_and_the_list_starts_again(self):
@@ -2015,7 +2016,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 2.")
         self.wait_for(master, "s shortcuts")
         self.assertNotIn("q quit", self.seen)
-        for press, back in ((b"s", b"s"), (b"s", b"\x1b"), (b"\x1b[<0;36;24M", b"\x1b[<0;36;24M")):
+        for press, back in ((b"s", b"s"), (b"s", b"\x1b"), (b"\x1b[<0;48;24M", b"\x1b[<0;48;24M")):
             self.seen = ""
             os.write(master, press)
             self.wait_for(master, "make the selected agent idle")
@@ -2147,7 +2148,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "Agents")
         self.seen = ""
         self.wait_for_list(master)
-        os.write(master, b"\x1b[<0;18;24M")
+        os.write(master, b"\x1b[<0;31;24M")
         self.wait_for(master, "3 closed")
         self.settle(master)
         os.write(master, b"\x1b[<0;25;21M")
