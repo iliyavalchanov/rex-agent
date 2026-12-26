@@ -332,6 +332,7 @@ class AboveCodex(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.agent.STATE_DIR, self.agent.ASIDE = folder.name, os.path.join(folder.name, "aside.json")
+        self.agent.STARTED = os.path.join(folder.name, "started.json")
         self.moves = []
         self.agent.rex = lambda *args, **more: self.moves.append(json.loads(args[-1]))
         self.agent.window_cells = lambda sessions: {"s1": (200, 60)}
@@ -361,6 +362,27 @@ class AboveCodex(unittest.TestCase):
         self.assertEqual((lifted, self.moves), ({"b1": "w1"}, []))
         self.agent.lift_lists([self.row(state="working", topic="Fix it")], lifted)
         self.assertEqual([(m["direction"], m["side"]) for m in self.moves], [("horizontal", "after")])
+
+    def test_a_list_above_a_codex_without_a_prompt_box_goes_to_the_side(self):
+        beside = self.agent.LAST["panes"]
+        self.agent.LAST["panes"] = [self.pane("b1", "shell", [0, 0.4, 1, 0.6]), self.pane("bar", "rex-agent", [0, 0, 1, 0.4])]
+        updating, lifted = self.row(state="unknown", since=None), {}
+        self.assertFalse(self.agent.lift_lists([updating], lifted))
+        self.agent.save(self.agent.STARTED, [{"block": "b1", "at": time.time(), "clean": "codex"}])
+        self.assertTrue(self.agent.lift_lists([updating], lifted))
+        self.assertEqual(self.moves, [])
+        self.agent.save(self.agent.STARTED, [{"block": "b1", "at": time.time() - 9, "clean": "codex"}])
+        self.assertFalse(self.agent.lift_lists([self.row()], {}))
+        self.agent.window_cells = lambda sessions: {"s1": (50, 60)}
+        self.agent.lift_lists([updating], lifted)
+        self.assertEqual(self.moves, [])
+        self.agent.window_cells = lambda sessions: {"s1": (200, 60)}
+        self.agent.lift_lists([updating], lifted)
+        self.agent.LAST["panes"] = beside
+        self.agent.lift_lists([updating], lifted)
+        self.assertEqual([(m["direction"], m["side"]) for m in self.moves], [("horizontal", "after")])
+        self.agent.lift_lists([self.row()], lifted)
+        self.assertEqual([(m["direction"], m["side"]) for m in self.moves[1:]], [("vertical", "before")])
 
     def test_the_button_moves_the_list_to_the_side_and_it_stays_there(self):
         above = [self.pane("b1", "shell", [0, 0.4, 1, 0.6]), self.pane("bar", "rex-agent", [0, 0, 1, 0.4])]

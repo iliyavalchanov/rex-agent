@@ -3412,9 +3412,10 @@ def move_aside(block, aside, count=0):
         put_list(bar, count, None if aside else block)
 
 
-def lift_lists(rows, lifted, least=1.5):
+def lift_lists(rows, lifted, least=1.5, slow=5):
     """Codex cannot draw the list itself. So before the first message the list stands above Codex, and then it moves back.
-    Returns True when a session is too new to tell, because one with a prompt of its own rests for a moment too."""
+    Returns True when a session is too new to tell, because one with a prompt of its own rests for a moment too.
+    A Codex that shows no prompt box in time, for example while it updates itself, has the list at its side."""
     again, now = False, time.time()
     bars = {p["window_id"]: p for p in LAST["panes"] if p["pane_label"] in BAR_LABELS and p["tiled"]}
     there = {}
@@ -3440,6 +3441,16 @@ def lift_lists(rows, lifted, least=1.5):
         # The list of a session that rex-agent opened stands there from the start.
         if not is_above(bar, block):
             put_list(bar, len(rows), block)
+    opened = {s["block"]: now - s["at"] for s in load(STARTED, []) if s.get("clean") == "codex" and now - s["at"] < 60}
+    for r in rows:
+        block = r["rex"] and r["rex"]["block_id"]
+        bar = bars.get(r["rex"]["window_id"]) if block in opened and block not in waits else None
+        if bar and is_above(bar, block):
+            if opened[block] < slow:
+                again = True
+            # A narrow tab has no side.
+            elif not narrow([0, 0, 1, 1], window_cells([p for p in LAST["panes"] if p["window_id"] == bar["window_id"]]).get(bar["session_id"], CELLS)):
+                put_list(bar, len(rows))
     return again
 
 
