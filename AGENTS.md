@@ -6,6 +6,10 @@ rex-agent is a way to use Rex that gets the most use out of Rex. Build each feat
 
 Everything in rex-agent happens automatically. Do not give the user a step to do by hand, such as a key or a command that sorts, names, moves or starts something, when rex-agent can do that step itself.
 
+## As few things on the screen as possible
+
+The list is useful because it shows little. Before you add a text, a mark or a button, ask if the user needs it at every look. If not, show it only on demand, such as under the pointer or after a key, or leave it out.
+
 ## Claude Code and Codex are equal
 
 Everything that rex-agent does for Claude Code, it must also do for Codex. A feature is finished only when it works in both.

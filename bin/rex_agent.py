@@ -24,7 +24,7 @@ from urllib.parse import quote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.48.3"
+VERSION = "1.48.5"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -293,7 +293,13 @@ LAST = {"panes": [], "windows": [], "titled": set(), "plain": set(), "inputs": [
 GATHER = """
 local list, err = rex.call("session.list")
 if err ~= nil then error(err, 0) end
-local out = {}
+local out, touch = {}, {}
+for _, c in ipairs((rex.call("client.list") or {}).clients or {}) do
+  local info = c.info or {}
+  if info.kind == "app" and info.platform ~= "macos" and (c.principal or {}).transport ~= "unix" then
+    touch[#touch + 1] = c.client_id
+  end
+end
 for _, s in ipairs(list.sessions or {}) do
   local view = rex.call("session.view", { session_id = s.session_id })
   if view == nil then
@@ -320,6 +326,7 @@ for _, s in ipairs(list.sessions or {}) do
         status = rex.call("block.method", { session_id = s.session_id, block_id = b.block_id, method = "program_status" }) }
     end
   end
+  view.touch = touch
   out[#out + 1] = { session_id = s.session_id, view = view, info = info, inputs = inputs }
 end
 return { sessions = out }
@@ -385,6 +392,8 @@ def layout_of(views=None):
                         "position": position(scaled),
                         "rect": rect,
                         "tiled": layer.get("kind") == "tiled",
+                        # A phone or a tablet holds the pane, so a finger takes the lines.
+                        "touch": b.get("owner") in (view.get("touch") or []),
                     })
     return out, windows
 
@@ -3950,7 +3959,7 @@ def cmd_ui(args):
     state = {"rows": [], "selected": None, "note": "", "problem": "", "hit": {}, "loaded": False,
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
              "help": False, "feet": [], "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
-             "button": None, "codex": None, "aside": False, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "shape": "default", "theme": None,
+             "button": None, "codex": None, "aside": False, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "moved": 0, "hover": None, "touch": False, "shape": "default", "theme": None,
              "picker": None, "proposals": [], "asked": None, "there": None, "log": None}
     agents = [a for a in AGENTS if installed(a)]
     usage = {"running": False}
@@ -4232,7 +4241,7 @@ def cmd_ui(args):
                 stop.wait(0.2)
 
     def show(rows, problem, found, windows, inputs=None):
-        tab = None
+        tab = mine = None
         if me and rows is not None:
             mine = next((p for p in found if p["block_id"] == me), None)
             tab = next((w for w in windows if mine and w["window_id"] == mine["window_id"]), None)
@@ -4240,6 +4249,7 @@ def cmd_ui(args):
             if rows is not None:
                 state["rows"] = rows
                 state["orchestrator"] = input_of(inputs) if home else None
+                state["touch"] = bool(mine and mine.get("touch"))
                 if tab:
                     track(tab, rows)
             state["problem"], state["loaded"] = problem, True
@@ -4651,6 +4661,7 @@ def cmd_ui(args):
             opening, shortcuts = state["opening"], state["help"]
             beside, steers, chosen = state["beside"], state["orchestrator"], state["agent"]
             tint = TINTS[state["theme"]][0] if state["theme"] else None
+            touch, hovered = state["touch"], state["hover"]
             asking = state["proposals"][0] if state["proposals"] and not opening else None
             more = len(state["proposals"]) - 1
 
@@ -4683,7 +4694,7 @@ def cmd_ui(args):
             return lines
 
         def listing(airy):
-            """The whole list. An empty line above each group makes it airy."""
+            """The whole list. An empty line above each group makes it airy. On a phone each agent has two lines, so that a finger hits it."""
             waits = sum(1 for r in rows if to_ship(r))
             head = " · %d open%s" % (len(open_sessions(rows)), " · %d to ship" % waits if waits else "")
             lines = [("\033[1m Agents\033[0m\033[2m%s\033[0m" % head, [])]
@@ -4698,14 +4709,14 @@ def cmd_ui(args):
                 lines.append(("\033[2m loading…\033[0m", []))
             group, mixed = None, len({r["agent"] for r in rows}) > 1
 
-            def parts(r, named):
+            def parts(r, named, full=False):
                 """The text after the topic, the project before it, and the cells that are left for the topic."""
                 tail = "%s · %s" % (r["agent"], age(r)) if named else age(r)
                 if r["state"] == "needs you" and r["kind"]:
                     tail = "%s · %s" % (r["kind"], tail)
                 rem = r.get("reminder")
                 if rem and not rem["due"]:
-                    tail = "%s %s · %s" % (MARK["reminder"], when_text(rem["at"], now), tail)
+                    tail = "%s%s · %s" % (MARK["reminder"], " " + when_text(rem["at"], now) if full else "", tail)
                 elif rem and rem["note"]:
                     tail = "%s · %s" % (clip(rem["note"], max(8, cols // 3)), tail)
                 if r.get("closed") and not r.get("asleep"):
@@ -4722,7 +4733,7 @@ def cmd_ui(args):
                     lines += [("", [])] if airy else []
                     lines.append((" \033[%sm%s\033[0m" % (COLOR.get(group, "0"), GROUPS.get(group, group.capitalize())), []))
                 key = row_key(r)
-                tail, tag, room = parts(r, named)
+                tail, tag, room = parts(r, named, key == hovered)
                 if tag and room < TOPIC:
                     short = len(tag) - (TOPIC - room)
                     tag, room = (clip(tag, short), TOPIC) if short >= 4 else ("", room + len(tag) + 3)
@@ -4733,6 +4744,7 @@ def cmd_ui(args):
                     mark_of(r, 1), " " + WAIT if wait else "", " " + GOAL if goal else "", " \033[2m·\033[0m" if goal or wait else "",
                     "%s \033[2m·\033[0m " % tag if tag else "", "7" if here and not tint else "0", topic)
                 lines.append((spread(left, "\033[2m%s\033[0m " % tail, cols - 1, tint if here else None), [(1, cols, key)]))
+                lines += [("", [(1, cols, key)])] if touch else []
             return lines
 
         def helped():
@@ -5287,6 +5299,15 @@ def cmd_ui(args):
             sys.stdout.write("\033]22;%s\033\\" % shape)
             sys.stdout.flush()
 
+    def hover():
+        """The line of an agent under the pointer. Rex does not say when the pointer leaves the pane, so a pointer that rests counts for a moment only."""
+        fresh = state["mouse"] and time.time() - state["moved"] < HOVER
+        does, key = under(*state["mouse"]) if fresh else (None, None)
+        key = key if does == "go" else None
+        if key != state["hover"]:
+            state["hover"] = key
+            redraw.set()
+
     def type_past(token):
         """A key on the sessions screen. Letters go to the search."""
         one = state["past"]
@@ -5400,7 +5421,7 @@ def cmd_ui(args):
                 if button & 64:
                     move(1 if button & 1 else -1)
                 elif button & 32:
-                    state["mouse"] = (x, y)
+                    state["mouse"], state["moved"] = (x, y), time.time()
                 elif mouse.group(4) == "M" and button & 3 == 0:
                     does, key = under(x, y)
                     with lock:
@@ -5567,6 +5588,7 @@ def cmd_ui(args):
                 title = named
                 sys.stdout.write("\033]0;%s\007" % title)
                 sys.stdout.flush()
+            hover()
             if redraw.is_set() or time.time() - last > 20:
                 redraw.clear()
                 draw()
@@ -5634,6 +5656,7 @@ PAST_BUTTONS = (("Enter", "Continue", "Continue", "continue"), ("Tab", "Open a c
 INPUT_MARKS = {"working": ("36", "● working"), "needs you": ("1;33", "▲ needs you"), "error": ("1;31", "✖ failed"), "done": ("32", "✔ answered")}
 MAX_SESSIONS = 25
 FRAMED = 36
+HOVER = 4
 SETTLED = {"claude": 0, "codex": 1.5}
 IMAGE = re.compile(r"\.(png|jpe?g|gif|webp)$", re.I)
 MAX_QUEUE = 50
