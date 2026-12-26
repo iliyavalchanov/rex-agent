@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """The demo workspace: a Rex session with made-up agents, for the pictures and the videos of the site. `up` opens it and `down` closes it."""
+import contextlib
+import fcntl
 import json
 import os
 import shutil
@@ -67,6 +69,16 @@ CLOSED = [
     (68.0, "claude", "shop", "Calendar sync drops events", "some events do not arrive in the calendar", "The time zone was wrong for all-day events."),
     (80.0, "codex", "website", "Faster first load", "the home page loads slowly", "Two fonts blocked the first paint."),
 ]
+
+
+@contextlib.contextmanager
+def unsorted():
+    """An installed rex-agent moves each tab with an agent to the Rex session of its project, also a tab of the demo. It needs this lock for that."""
+    path = os.path.expanduser("~/.cache/rex-agent/sort.lock")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def rex(*args):
@@ -204,10 +216,10 @@ def up():
     places["resumed"], places["resumed-list"] = [window, alone_in_tab], [window, top]
     lists.append(top)
 
-    # A phone has 48 columns, and Rex shows one pane at a time there.
-    window, small = tab(session, "Phone", lister(DATA))
-    rex("block", "rename", "-s", session, small, "rex-agent")
-    chat = split(session, small, "horizontal", "after", 0.29, SCENES["phone"]["title"], pane("phone"))
+    # A phone has 48 columns, and Rex shows one pane at a time there. The list comes second, because an installed rex-agent closes a tab with only a list.
+    window, chat = tab(session, "Phone", pane("phone"))
+    rex("block", "rename", "-s", session, chat, SCENES["phone"]["title"])
+    small = split(session, chat, "horizontal", "before", 0.29, "rex-agent", lister(DATA))
     close_up = split(session, chat, "horizontal", "after", 0.405, "rex-agent", lister(MARKS))
     for one in (small, chat, close_up):
         split(session, one, "vertical", "after", 0.72 if one != close_up else 0.45, SCENES["contract"]["title"], pane("contract"))

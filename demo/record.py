@@ -170,23 +170,24 @@ def main():
     view = json.loads(out("rex", "session", "inspect", mine, "--json"))
     back = next([w["window_id"], w["focused_block_id"]] for w in view["windows"] if w["window_id"] == view["active_window_id"])
     problem = 0
-    try:
-        setup.up()
-        rec = Recorder(folder, out(tool).split()[0])
-        for key in ("followup", "investor", "orchestrator", "resumed", "phone"):
-            rec.go(key, 2.5)
-        for name, key in () if "clips" in sys.argv else (("s0", "flaky"), ("s_api", "followup"), ("s_docs", "investor"), ("phone", "phone")):
-            rec.go(key)
-            rec.shot(name)
-        rec.go("orchestrator")
-        orchestrate(rec)
-        sessions(rec)
-    except KeyboardInterrupt:
-        problem = "Somebody used the Mac, so the recording stopped."
-    finally:
-        see(mine, back)
-        setup.down()
-        awake.terminate()
+    with setup.unsorted():
+        try:
+            setup.up()
+            rec = Recorder(folder, out(tool).split()[0])
+            for key in ("followup", "investor", "orchestrator", "resumed", "phone"):
+                rec.go(key, 2.5)
+            for name, key in () if "clips" in sys.argv else (("s0", "flaky"), ("s_api", "followup"), ("s_docs", "investor"), ("phone", "phone")):
+                rec.go(key)
+                rec.shot(name)
+            rec.go("orchestrator")
+            orchestrate(rec)
+            sessions(rec)
+        except KeyboardInterrupt:
+            problem = "Somebody used the Mac, so the recording stopped."
+        finally:
+            see(mine, back)
+            setup.down()
+            awake.terminate()
     sys.exit(problem)
 
 
