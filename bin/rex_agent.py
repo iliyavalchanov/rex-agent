@@ -24,7 +24,7 @@ from urllib.parse import quote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.47.0"
+VERSION = "1.48.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -3271,7 +3271,7 @@ def cmd_sound(args):
 
 GROUPS = {"reminder": "Reminders", "needs you": "Needs you", "error": "Failed", "done": "Done, not read yet", "working": "Working", "idle": "Idle", "unknown": "Unknown"}
 # The colours of the selected line and of a button, for the dark and the light theme of Rex.
-TINTS = {"dark": ("48;2;46;36;80;38;2;232;230;238", "48;2;32;35;46;38;2;232;230;238"), "light": ("48;2;236;228;253;38;2;23;19;31", "48;2;238;235;242;38;2;23;19;31")}
+TINTS = {"dark": ("48;2;38;43;51;38;2;232;234;238", "48;2;28;32;39;38;2;232;234;238"), "light": ("48;2;233;235;238;38;2;22;24;29", "48;2;239;240;242;38;2;22;24;29")}
 SELF = os.path.join(HOME, ".local", "bin", NAME)
 if not os.path.exists(SELF):
     SELF = PROGRAM
@@ -3919,7 +3919,7 @@ def cmd_ui(args):
     me = os.environ.get("REX_BLOCK")
     docked = getattr(args, "docked", False)
 
-    fitted, started = {"done": False, "lifted": False}, {"file": None, "key": 0, "share": 0, "open": None}
+    fitted, started = {"done": False, "lifted": False, "at": 0, "ratio": None, "cols": PANEL_COLS}, {"file": None, "key": 0, "share": 0, "open": None}
     poked, poke = os.pipe()
 
     def row_key(r):
@@ -3931,8 +3931,11 @@ def cmd_ui(args):
         return side_by_side(rows, projects), projects
 
     def fit():
-        if fitted["done"] or not (docked and me and home):
+        """Give the list its size. Rex keeps the share of a pane when the window changes, so the list then takes its width back.
+        A new share is a border that the user moved, and its width stays."""
+        if not (docked and me and home) or fitted["done"] and not fitted["at"]:
             return
+        again, fitted["at"] = fitted["done"], 0
         size = rex_json("block", "call", "-s", home, "-b", me, "size", check=False)
         if not size.get("desired"):
             return
@@ -3964,19 +3967,31 @@ def cmd_ui(args):
         ratio = split.get("ratio") or 0.5
         with lock:
             count = len(state["rows"])
-        if split.get("direction") == "vertical" and side == "before":
+        if again and split.get("direction") == "horizontal" and side == "after":
+            have = size["columns"]
+            if fitted["ratio"] is None or abs(ratio - fitted["ratio"]) > 0.001:
+                fitted.update(ratio=ratio, cols=have)
+                return
+            want = min(fitted["cols"], int(have / (1 - ratio) / 2))
+            new, pair = 1 - (1 - ratio) * (want + 0.5) / have, (neighbour, me)
+        elif again:
+            fitted["ratio"] = None
+            return
+        elif split.get("direction") == "vertical" and side == "before":
             want, have = min(32, max(PANEL_ROWS, count + 10)), size["rows"]
             new, pair = ratio * (want + 0.5) / have, (me, neighbour)
         elif split.get("direction") == "horizontal" and side == "after":
             want, have = PANEL_COLS, size["columns"]
             new, pair = 1 - (1 - ratio) * (want + 0.5) / have, (neighbour, me)
+            fitted["cols"] = want
         else:
             return
+        fitted["ratio"] = ratio
         if abs(have - want) < 2:
             return
+        fitted["ratio"] = round(min(0.9, max(0.05, new)), 4)
         rex("api", "call", "-s", home, "session.resize_pane", json.dumps({
-            "direction": split["direction"], "before_block_id": pair[0], "after_block_id": pair[1],
-            "ratio": round(min(0.9, max(0.05, new)), 4)}), check=False)
+            "direction": split["direction"], "before_block_id": pair[0], "after_block_id": pair[1], "ratio": fitted["ratio"]}), check=False)
 
     def track(tab, rows):
         if tab["focused"] not in (None, me):
@@ -4146,6 +4161,8 @@ def cmd_ui(args):
                     stop.wait(1)
                 continue
             lead()
+            if fitted["done"] and fitted["at"] and time.time() - fitted["at"] > 0.5:
+                refit()
             shot, seen = shared(seen)
             now = time.time()
             if shot:
@@ -4183,16 +4200,20 @@ def cmd_ui(args):
             state["problem"], state["loaded"] = problem, True
         return tab
 
+    def refit():
+        try:
+            fit()
+        except Exception:
+            pass
+
     def settle(tab, lifted):
         redraw.set()
         os.write(poke, b".")
         high = state["window"] in list(lifted.values())
         if high != fitted["lifted"]:
             fitted.update(done=False, lifted=high)
-        try:
-            fit()
-        except Exception:
-            pass
+        if not fitted["done"]:
+            refit()
         if docked and tab and tab["blocks"] <= 1:
             stop.set()
 
@@ -5453,7 +5474,7 @@ def cmd_ui(args):
             elif token in ("q", "\x03"):
                 stop.set()
 
-    signal.signal(signal.SIGWINCH, lambda *_: (redraw.set(), fitted["done"] or dirty.set()))
+    signal.signal(signal.SIGWINCH, lambda *_: (redraw.set(), fitted.update(at=time.time()), fitted["done"] or dirty.set()))
     signal.signal(signal.SIGTERM, lambda *_: (killed.set(), stop.set()))
     signal.signal(signal.SIGHUP, lambda *_: (killed.set(), stop.set()))
     started["file"] = source()

@@ -667,7 +667,7 @@ export const register: Register = on => {
       const used = 6 + marks.length + (agent.marks ? 2 : 0) + (tag ? tag.length + 3 : 0) + cellsOf(label) + end.length
       const gap = ' '.repeat(Math.max(2, columns - used))
       const body = isHere ? (
-        <Text color="merged" inverse>
+        <Text color="text" backgroundColor="subtle">
           {`${mark}${marks}${agent.marks ? '· ' : ''}${tag ? `${tag} · ` : ''}${label}${gap}${end}`}
         </Text>
       ) : (

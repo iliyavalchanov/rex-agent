@@ -41,12 +41,12 @@ def view(sid="s1"):
             continue
         windows.setdefault(p["window"], []).append(p)
     return {"session_id": sid, "label": next((s["label"] for s in sessions if s["id"] == sid), ""), "active_window_id": world.get("active", "w0"), "windows": [
-        {"window_id": w, "label": "Window 1", "focused_block_id": next((p["block"] for p in ps if p["block"] == world.get("focused")), ps[0]["block"]), "layers": [{"kind": "tiled", "layout": {"block_id": ps[0]["block"], "rect": [0, 0, 1, 1]},
+        {"window_id": w, "label": "Window 1", "focused_block_id": next((p["block"] for p in ps if p["block"] == world.get("focused")), ps[0]["block"]), "layers": [{"kind": "tiled", "layout": world.get("layout") or {"block_id": ps[0]["block"], "rect": [0, 0, 1, 1]},
          "blocks": [{"block_id": p["block"], "label": p["label"], "creator_name": "com.superlogical.terminal", "owner": "c1"} for p in ps]}]}
         for w, ps in windows.items()]}
 
 def info(p):
-    return {"process": {"child": {"pid": p.get("child", p["pid"]), "name": p.get("host", p["runs"])}, "foreground": {"pid": p["pid"], "name": p["runs"], "argv0": p.get("argv0", p["runs"]), "cwd": p["dir"]}}, "title": {"title": p["title"]},
+    return {"process": {"child": {"pid": p.get("child", p["pid"]), "name": p.get("host", p["runs"])}, "foreground": {"pid": p["pid"], "name": p["runs"], "argv0": p.get("argv0", p["runs"]), "cwd": p["dir"]}}, "title": {"title": p["title"]}, "size": p.get("size"),
             "program_status": {"records": [{"state": p["state"], "kind": p.get("kind"), "updated_at": p.get("at")}] if p["runs"] in ("claude", "codex") and p["state"] else []}}
 
 out = {}
