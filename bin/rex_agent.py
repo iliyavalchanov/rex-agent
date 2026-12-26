@@ -24,7 +24,7 @@ from urllib.parse import quote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.48.3"
+VERSION = "1.48.4"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -1193,7 +1193,7 @@ def merge_state(state, line):
 
 
 def ended_merged(row):
-    """Whether the last work of a session was to merge its pull request: no commit came after it, and no edit for a newer prompt."""
+    """The number of the pull request, or True without one, when the last work of a session was to merge it: no commit came after it, and no edit for a newer prompt."""
     path = codex_thread(row)[1] if row["agent"] == "codex" else transcript(row["session_id"]) if row["session_id"] else None
     if not path:
         return False
@@ -1211,7 +1211,7 @@ def ended_merged(row):
     except OSError:
         return False
     MERGE_STATES[path] = (offset, state)
-    return bool(state and state["seen"])
+    return bool(state and state["seen"]) and (state["number"] or True)
 
 
 def codex_folder(thread):
@@ -1712,7 +1712,8 @@ def collect(with_detail=False):
         r["clear"] = nothing_left({**r, "clear": True}) and (
             clear_of(threads.get(r["pid"]), codex_ended_clear) if r["agent"] == "codex"
             else clear_of(transcript(r["claude_session_id"]) if r["claude_session_id"] else None, ended_clear))
-        r["merged"] = merged({**r, "merged": True}) and ended_merged(r)
+        r["pull"] = merged({**r, "merged": True}) and ended_merged(r)
+        r["merged"] = bool(r["pull"])
         if r["state"] == "idle":
             # The state of an idle session gets a new time when Rex starts again, so its age counts from the last message.
             at = prompted_at(threads.get(r["pid"]) if r["agent"] == "codex" else transcript(r["session_id"]) if r["session_id"] else None)
@@ -2662,7 +2663,7 @@ def log_changes(rows, known, now=None):
         state, one = own_state(r), known.get(sid)
         if one is None:
             # The conversation of a new agent can show up here after its first note. So every note of it counts.
-            known[sid] = one = {"state": state, "merged": r.get("merged"), "mark": rex_log.size() if first else 0, "worked": first, "ended": None, "needs": state == "needs you"}
+            known[sid] = one = {"state": state, "merged": r.get("pull"), "mark": rex_log.size() if first else 0, "worked": first, "ended": None, "needs": state == "needs you"}
         note = lambda kind, text: rex_log.add(kind, text, sid, r["agent"], rex_log.title(r), r["project"])
         one.update(gone=None, agent=r["agent"], name=rex_log.title(r), project=r["project"])
         if state == "working":
@@ -2679,9 +2680,10 @@ def log_changes(rows, known, now=None):
             one["ended"] = now
         if state != "needs you":
             one["needs"] = False
-        if r.get("merged") and not one["merged"]:
-            note("merged", "Merged its pull request.")
-        one["merged"], one["state"] = r.get("merged"), state
+        # A merge shows only while the agent rests, so it comes back after each turn. Only a new one counts.
+        if r.get("pull") and r["pull"] != one["merged"]:
+            note("merged", "Merged its pull request%s." % ("" if r["pull"] is True else " #%s" % r["pull"]))
+        one["merged"], one["state"] = r.get("pull") or one["merged"], state
         if one["ended"] is None:
             continue
         if now - one["ended"] < LOG_SETTLE:
