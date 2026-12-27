@@ -3664,6 +3664,20 @@ class Asleep(World):
             waits.communicate()
             self.assertEqual((self.get()["sent"], len(self.claudes())), ([], 1), case)
 
+    def test_a_command_of_codex_with_the_address_of_a_dead_rex_server_finds_the_usual_one(self):
+        def server(told):
+            code = "import os, sys; sys.path.insert(0, %r); import rex_agent; print(os.environ.get('REX_SERVER'))" % os.path.dirname(CODE)
+            return subprocess.run([sys.executable, "-c", code], env=dict(self.env, REX_SERVER=told), text=True, capture_output=True, check=True).stdout.strip()
+
+        dead = "unix://" + self.home + "/gone/s.sock"
+        self.assertEqual(server(dead), dead)
+        for folder in ("Library/Application Support/rex", "test server"):
+            os.makedirs(os.path.join(self.home, folder))
+            open(os.path.join(self.home, folder, "server.sock"), "w").close()
+        self.assertEqual(server(dead), "unix://" + self.home + "/Library/Application%20Support/rex/server.sock")
+        for alive in ("unix://" + self.home + "/test%20server/server.sock", "rex.example.com:7000"):
+            self.assertEqual(server(alive), alive)
+
     def test_close_without_a_name_needs_an_agent_in_the_pane(self):
         self.world(1)
         self.claude(state="done")

@@ -19,7 +19,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
@@ -115,6 +115,18 @@ REX_CONFIG = os.environ.get("REX_CONFIG") or os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "rex", "init.lua")
 DEMO = os.environ.get("REX_AGENT_DEMO") or os.environ.get("REX_CLAUDE_SESSIONS_DEMO")
 DEMO_HISTORY = os.environ.get("REX_AGENT_DEMO_HISTORY")
+
+
+def reach_rex():
+    """All Codex agents share one background process, and their commands get its environment. It can hold the address of a
+    Rex server that ended long ago. The commands then go to the Rex server of the user."""
+    usual = os.path.join(HOME, "Library", "Application Support", "rex", "server.sock")
+    told = os.environ.get("REX_SERVER") or ""
+    if told.startswith("unix://") and not os.path.exists(unquote(told[len("unix://"):])) and os.path.exists(usual):
+        os.environ["REX_SERVER"] = "unix://" + quote(usual)
+
+
+reach_rex()
 SHARED = os.path.join(STATE_DIR, "list-%s" % hashlib.sha1(("1 " + (os.environ.get("REX_SERVER") or "")).encode()).hexdigest()[:8])
 AWAKE = SHARED + ".awake"
 AWAKE_LOCK = SHARED + ".awake.lock"
