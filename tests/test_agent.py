@@ -279,6 +279,17 @@ class Codex(World):
         self.assertTrue(all(len(line) < 48 for line in lines), lines)
         self.assertEqual(len(self.run_agent("above", COLUMNS="48", LINES="44").splitlines()), 15)
 
+    def test_the_list_on_a_phone_starts_with_the_orchestrator_that_runs(self):
+        self.world(14)
+        world = self.get()
+        world["panes"].append({"block": "b99", "window": "w99", "label": "Orchestrator", "pid": 900099, "runs": "codex", "dir": self.home,
+                               "title": "", "state": "blocked", "kind": "permission", "at": self.stamp()})
+        self.put(world)
+        lines = re.sub(r"\x1b\[[\d;]*m", "", self.run_agent("above", COLUMNS="48", LINES="22")).splitlines()
+        self.assertEqual((lines[0], len(lines)), (" Agents \u00b7 14 open", 12))
+        self.assertRegex(lines[1], r"^ \u25c6  Orchestrator +needs you \u00b7 permission \u00b7 1m $")
+        self.assertTrue(all(len(line) < 48 for line in lines), lines)
+
     def test_the_list_on_a_phone_folds_the_idle_agents(self):
         self.world(14)
         world = self.get()
@@ -1573,19 +1584,21 @@ mv "$HOME/next" %s
                 self.assertIn("13m", frame)
             self.assertEqual("codex" in frame, cols == 67)
 
-    BUTTONS = "\033[2m│ n\033[0m New agent\033[2m │\033[0m \033[2m│ o\033[0m Orchestrate\033[2m │\033[0m  \033[2mClaude Code · Tab\033[0m"
+    BUTTONS = "\033[2m│ n\033[0m New agent\033[2m │\033[0m  \033[2mClaude Code · Tab\033[0m"
 
-    def test_two_buttons_at_the_bottom(self):
+    def test_the_button_at_the_bottom_and_the_line_of_the_orchestrator(self):
         self.world(2)
         master = self.open()
         self.wait_for(master, "s shortcuts")
         self.wait_for(master, "topic 2.")
         self.wait_for(master, self.BUTTONS)
         self.assertIn("\033[20;2H\033[2m╭", self.seen)
-        os.write(master, b"\033[<0;30;7M")
+        self.assertNotIn("Orchestrate ", self.seen)
+        self.assertEqual([line.strip() for line in self.lines()[:4]], ["Agents · 2 open", "◆  Orchestrator · ask about all your agents", "", "Idle"])
+        os.write(master, b"\033[<0;30;10M")
         time.sleep(0.5)
         self.assertNotIn("you can write now", self.seen)
-        os.write(master, b"\033[<0;30;21M")
+        os.write(master, b"\033[<0;30;2M")
         self.wait_for(master, "Starting Claude Code · you can write now")
         self.wait_for(master, "╭─ Claude Code ")
 
@@ -1599,10 +1612,14 @@ mv "$HOME/next" %s
         lines = [re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line).strip() for line in frame.split("\r\n")]
         first, second = (next(n for n, line in enumerate(lines) if "topic %d." % one in line) for one in (1, 2))
         self.assertEqual((abs(second - first), lines[second + 1]), (2, ""))
+        self.assertEqual((lines[1], lines[2], lines[3]), ("◆  Orchestrator · ask about all your agents", "", "Idle"))
         hand = "\033]22;pointer\033\\"
         self.seen = ""
         os.write(master, b"\033[<35;5;%dM" % (second + 2))
         self.wait_for(master, hand)
+        # Its second line takes the tap too.
+        os.write(master, b"\033[<0;5;3M")
+        self.wait_for(master, "Starting Claude Code")
 
     def lines(self):
         """The lines of the last whole frame, without colors."""
@@ -1657,7 +1674,7 @@ mv "$HOME/next" %s
         self.wait_for(master, "topic 2.")
         self.wait_for(master, self.BUTTONS)
         hand, arrow = "\033]22;pointer\033\\", "\033]22;default\033\\"
-        for x, y in ((5, 4), (5, 21), (30, 20), (45, 21), (30, 24)):
+        for x, y in ((5, 2), (5, 5), (5, 21), (12, 20), (30, 21), (30, 24)):
             self.seen = ""
             os.write(master, b"\033[<35;%d;%dM" % (x, y))
             self.wait_for(master, hand)
@@ -1676,7 +1693,7 @@ mv "$HOME/next" %s
         self.world(1)
         master = self.open()
         self.wait_for(master, "Claude Code · Tab")
-        os.write(master, b"\033[<0;45;21M")
+        os.write(master, b"\033[<0;30;21M")
         self.wait_for(master, "Codex · Tab")
 
     def test_the_selected_line_follows_the_theme_of_rex(self):
@@ -1688,7 +1705,7 @@ mv "$HOME/next" %s
         time.sleep(0.3)
         os.write(master, b";1n")
         self.wait_for(master, " New agent \033[0m")
-        os.write(master, b"\033[B")
+        os.write(master, b"\033[B\033[B")
         self.wait_for(master, "\033[48;2;38;43;51;38;2;232;234;238m ")
         line = self.seen[self.seen.rindex("\033[48;2;38;43;51;38;2;232;234;238m "):].split("\r\n")[0]
         plain = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line)
@@ -1755,9 +1772,9 @@ mv "$HOME/next" %s
 
     def test_a_long_list_and_a_narrow_pane_get_plain_buttons(self):
         self.world(12)
-        self.wait_for(self.open(rows=18), "\033[16;2H\033[2mn\033[0m New agent  \033[2mo\033[0m Orchestrate")
+        self.wait_for(self.open(rows=18), "\033[17;2H\033[2mn\033[0m New agent  ")
         self.assertIn("topic 12.", self.seen)
-        self.wait_for(self.open(cols=34), "\033[2mn\033[0m New  \033[2mo\033[0m Orchestrate")
+        self.wait_for(self.open(cols=34), "\033[2mn\033[0m New agent  ")
         self.assertNotIn("╭", self.seen)
 
     def test_new_agent_opens_a_tab_in_rex_sessions(self):
@@ -2044,23 +2061,126 @@ mv "$HOME/next" %s
             self.seen = ""
             os.write(master, b"\x0c")
 
-        # It works on the message. It is no session of the list.
+        # It works on the message. It has a line of its own, and it is no session of the list.
         self.until(lambda: self.seen.rstrip().endswith("s shortcuts\033[0m\033[K"), master=master)
         orchestrator(state="working")
-        # The same key brings the user back to where they came from. It runs on, and the button shows its state.
+        # The same key brings the user back to where they came from. It runs on, and its line shows its state.
         self.run_agent("ask", "--focus", pane["block"])
         self.assertEqual(self.went_to(), "b0")
-        self.wait_for(master, "\033[36m● working\033[0m")
+        self.wait_for(master, "\033[36mworking\033[0m")
+        self.assertIn("2 open", self.seen)
         self.assertNotIn(pane["title"], self.seen)
         orchestrator(state="done", at="2999-01-01T00:00:00Z")
-        self.wait_for(master, "\033[32m✔ answered\033[0m")
+        self.wait_for(master, "\033[32manswered\033[0m")
         orchestrator(state="blocked", kind="permission")
-        self.wait_for(master, "▲ needs you")
-        # The button goes to the same session again, at once.
-        os.write(master, b"o")
+        self.wait_for(master, "\033[1;33m◆\033[0m  \033[1;33mOrchestrator\033[0m")
+        self.assertIn("needs you · permission", self.seen)
+        # The line stays first, and it goes to the same session again, at once.
+        os.write(master, b"\033[<0;9;2M")
         self.until(lambda: self.went_to() == pane["block"], master=master)
         self.until(lambda: "Starting" in self.seen and self.seen.rstrip().endswith("s shortcuts\033[0m\033[K"), master=master)
         self.assertEqual((len(self.claudes()), beside(), len(self.get()["sessions"])), (4, [("rex-agent", "s2")], 2))
+
+    def steered(self, count=2, **more):
+        self.world(count)
+        world = self.get()
+        world["panes"].append(dict({"block": "b9", "window": "w9", "label": "Orchestrator", "pid": 900009, "runs": "claude", "dir": self.home,
+                                    "title": "", "state": "working", "at": self.stamp(), "session": "s2"}, **more))
+        world["sessions"] = [{"id": "s1", "label": "s1"}, {"id": "s2", "label": "orchestrator"}]
+        self.put(world)
+
+    def test_the_line_of_the_orchestrator_stays_first_in_each_state(self):
+        for runs in ("claude", "codex"):
+            for state, said in (("working", "working · 1m"), ("blocked", "needs you · question · 1m"), ("done", "answered · 1m"), ("idle", "1m")):
+                with self.subTest((runs, state)):
+                    self.steered(runs=runs, state=state, kind="question" if state == "blocked" else None)
+                    master = self.open()
+                    self.wait_for(master, "topic 2.")
+                    lines = List.whole(self, master)
+                    self.assertRegex(lines[1], r"^ ◆  Orchestrator {2,}%s$" % said)
+                    self.assertEqual((lines[0], len(lines[1])), (" Agents · 2 open", 68))
+        # In a narrow pane its name stays whole.
+        for cols in (48, 34, 24, 20):
+            self.steered(state="blocked", kind="permission", at="2026-01-01T00:00:00Z")
+            line = List.whole(self, self.shown(cols=cols))[1]
+            self.assertIn("Orchestrator", line)
+            self.assertLess(len(line), cols)
+
+    def shown(self, **size):
+        master = self.open(**size)
+        self.wait_for(master, "Orchestrator")
+        self.wait_for(master, "s shortcuts")
+        return master
+
+    def test_an_answer_that_the_user_read_is_no_news(self):
+        self.steered(state="done", at="2026-01-01T00:00:00Z")
+        self.assertEqual(json.loads(self.run_agent("--json"))["orchestrator"]["state"], "idle")
+        self.steered(state="done", app="claude-code")
+        self.assertEqual(json.loads(self.run_agent("--json"))["orchestrator"]["state"], "done")
+        time.sleep(1.1)
+        with open(self.cache("orchestrator-seen"), "w"):
+            pass
+        found = json.loads(self.run_agent("--json"))
+        self.assertEqual((found["orchestrator"]["state"], found["orchestrator"]["agent"], len(found["sessions"])), ("idle", "claude", 2))
+        self.world(1)
+        self.assertIsNone(json.loads(self.run_agent("--json"))["orchestrator"])
+
+    def test_the_arrows_reach_the_orchestrator_and_the_numbers_count_the_agents(self):
+        self.steered(screen="❯ ")
+        self.env["REX_BLOCK"] = "b1"
+        master = self.shown()
+        os.write(master, b"k" * 5)
+        self.wait_for(master, "\033[7mOrchestrator\033[0m")
+        for key, said in ((b"i", "does not sleep"), (b"m", "takes no reminder"), (b"x", "keeps its line")):
+            os.write(master, key)
+            self.wait_for(master, said)
+        self.assertEqual((self.get()["sent"], self.went_to()), ([], None))
+        os.write(master, b"2")
+        self.until(lambda: self.went_to() == "b2", master=master)
+        os.write(master, b"k" * 5)
+        time.sleep(0.3)
+        os.write(master, b"\r")
+        self.until(lambda: self.went_to() == "b9", master=master)
+        with open(self.cache("orchestrator-from.json")) as f:
+            self.assertEqual(json.load(f), {"block": "b1"})
+
+    def test_the_line_stays_when_a_long_list_moves(self):
+        self.steered(20)
+        master = self.shown(rows=14)
+        os.write(master, b"j" * 30)
+        self.wait_for(master, "\033[7mtopic 20.")
+        lines = List.whole(self, master)
+        self.assertRegex(lines[0], "Orchestrator")
+        self.assertRegex("\n".join(lines[1:12]), r"topic 20\.")
+        self.assertEqual(sum("Orchestrator" in line for line in lines), 1)
+        # In a pane with a few lines it is the first cell.
+        self.assertRegex(List.whole(self, self.open(rows=6, cols=150))[0], r"^ ◆ Orchestrator  1m +. ")
+
+    def test_beside_the_orchestrator_its_line_is_the_selected_one(self):
+        self.steered(state="done", screen="❯ ")
+        world = self.get()
+        world["panes"].append(dict(world["panes"][0], block="b8", window="w9", label="rex-agent", session="s2"))
+        self.put(world)
+        os.makedirs(self.cache(""), exist_ok=True)
+        with open(self.cache("orchestrator-from.json"), "w") as f:
+            json.dump({"block": "b2"}, f)
+        self.env["REX_BLOCK"] = "b8"
+        master = self.shown()
+        self.wait_for(master, "\033[7mOrchestrator\033[0m")
+        self.wait_for(master, "\033]0;Orchestrator\007")
+        # The user reads the answer here, so it is no news.
+        self.assertNotIn("answered", self.settle(master))
+        os.write(master, b"\r")
+        self.until(lambda: self.went_to() == "b9", master=master)
+        with open(self.cache("orchestrator-from.json")) as f:
+            self.assertEqual(json.load(f), {"block": "b2"})
+
+    def test_a_command_for_an_agent_never_takes_the_orchestrator_for_another_one(self):
+        self.steered(screen="❯ ")
+        World.change(self, "b1", title="Orchestrator line in the list")
+        for command in (("close", "orchestrator"), ("idle", "Orchestrator"), ("show", "orchestrator"), ("go", "orchestrator")):
+            self.assertIn("rex-agent tell orchestrator", self.run_agent(*command, code=2))
+        self.assertEqual(self.get()["sent"], [])
 
     def test_tab_switches_the_agent_and_the_list_remembers_it(self):
         self.world(1, screen="starting")
@@ -3634,7 +3754,7 @@ class Asleep(World):
         master = self.open()
         self.wait_for(master, "Calendar repair")
         self.wait_for(master, "2 open")
-        os.write(master, b"\x1b[B")
+        os.write(master, b"\x1b[B\x1b[B")
         time.sleep(0.3)
         os.write(master, b"i")
         # The first i writes the idle report to the terminal of the agent. The agent keeps its process and its tab.
@@ -3943,7 +4063,7 @@ class Asleep(World):
         master = self.open()
         self.wait_for(master, "Fix the cart")
         self.wait_for(master, "1 open")
-        os.write(master, b"\x1b[B")
+        os.write(master, b"\x1b[B\x1b[B")
         time.sleep(0.3)
         os.write(master, b"i")
         self.until(lambda: self.claudes() == [], master=master)
@@ -4153,7 +4273,7 @@ class Asleep(World):
         self.run_agent("idle", "fix the cart")
         master = self.open()
         self.wait_for(master, "Fix the cart")
-        os.write(master, b"\x1b[B")
+        os.write(master, b"\x1b[B\x1b[B")
         time.sleep(0.3)
         os.write(master, b"x")
         self.until(lambda: self.asleep() == [], master=master)
@@ -4335,8 +4455,8 @@ class Offer(World):
     def test_a_click_on_the_offer_beside_codex_takes_it(self):
         self.in_the_list("codex", "› ", lambda line: b"\033[<0;8;%dM\033[<0;8;%dm" % (line, line))
 
-    def stays_visible(self, rows):
-        master, _ = self.offers("codex", "› ", sessions=20, rows=rows)
+    def stays_visible(self, rows, sessions=20):
+        master, _ = self.offers("codex", "› ", sessions=sessions, rows=rows)
         os.write(master, b"j" * 25)
         lines = List.whole(self, master)
         at = next(n for n, line in enumerate(lines) if "Start in shop instead" in line)
@@ -4347,7 +4467,7 @@ class Offer(World):
         self.stays_visible(16)
 
     def test_the_offer_stays_visible_in_a_low_pane(self):
-        self.stays_visible(6)
+        self.stays_visible(6, 19)
 
 
 class Reminders(World):
@@ -4451,7 +4571,7 @@ class Reminders(World):
         master = self.open()
         self.wait_for(master, "Reminders")
         self.assertIn("1 open", self.settle(master))
-        os.write(master, b"\x1b[B")
+        os.write(master, b"\x1b[B\x1b[B")
         time.sleep(0.3)
         os.write(master, b"\r")
         self.assertEqual(self.opened(master)["command"][:3], ["claude", "--resume", "aaaa1111"])
@@ -4512,7 +4632,7 @@ class Reminders(World):
         self.world(1)
         master = self.open()
         self.wait_for(master, "topic 1.")
-        os.write(master, b"\x1b[B")
+        os.write(master, b"\x1b[B\x1b[B")
         time.sleep(0.3)
         os.write(master, b"m")
         self.wait_for(master, "Remind me")
@@ -4530,7 +4650,7 @@ class Reminders(World):
         self.wait_for(master, "\u25f7 \u00b7 ")
         self.wait_for(master, "s shortcuts")
         self.assertNotIn(when, self.seen)
-        os.write(master, b"\033[<35;10;4M")
+        os.write(master, b"\033[<35;10;5M")
         self.wait_for(master, "\u25f7 %s \u00b7 " % when)
         # The pointer can leave the pane without a word, so the time goes by itself.
         self.seen = ""
@@ -4692,7 +4812,7 @@ class Reminders(World):
         self.keep(("claude-900001", 5, "look", {}))
         master = self.open()
         self.wait_for(master, "\u25f7 \u00b7 ")
-        os.write(master, b"\x1b[B")
+        os.write(master, b"\x1b[B\x1b[B")
         for key, left in ((b"n", 1), (b"y", 0)):
             time.sleep(0.3)
             self.seen = ""
@@ -4769,7 +4889,7 @@ class Reminders(World):
         self.wait_for(master, "topic 1.")
         os.write(master, b"\033[?997;1n")
         self.wait_for(master, "\u2615off")
-        self.wait_for(master, "Claude \u00b7 Tab")
+        self.wait_for(master, "Claude Code \u00b7 Tab")
         self.settle(master)
         self.assertRegex(self.seen, r"\x1b\[2mr \x1b\[0m\x1b\[2m\u25f7 1\x1b\[0m")
         self.assertRegex(self.seen, r"\x1b\[2mw \x1b\[0m\x1b\[2m\u2615off")
@@ -4856,7 +4976,7 @@ class Outside(World):
     def ask(self, **size):
         master = self.open(**size)
         self.wait_for(master, "Claude app")
-        os.write(master, b"\x1b[B\x1b[B\r")
+        os.write(master, b"\x1b[B\x1b[B\x1b[B\r")
         self.wait_for(master, "separate copy")
         return master
 
@@ -4928,14 +5048,14 @@ class Outside(World):
         self.app()
         master = self.open(rows=5)
         self.wait_for(master, "Baby nap")
-        os.write(master, b"\x1b[B\x1b[B\r")
+        os.write(master, b"\x1b[B\x1b[B\x1b[B\r")
         self.wait_for(master, "do not share new messages")
 
     def test_another_terminal_offers_only_the_copy(self):
         self.app("cli", cwd=os.path.join(self.home, "shop"))
         master = self.open()
         self.wait_for(master, "another terminal")
-        os.write(master, b"\x1b[B\x1b[B\r")
+        os.write(master, b"\x1b[B\x1b[B\x1b[B\r")
         self.wait_for(master, "separate copy")
         self.assertNotIn("Go to it", self.seen)
         os.write(master, b"\r")
@@ -4979,7 +5099,7 @@ class Outside(World):
         self.says(time.time() - 600, "two")
         master = self.open()
         self.wait_for(master, "Claude app")
-        os.write(master, b"\x1b[Bx")
+        os.write(master, b"\x1b[B\x1b[Bx")
         self.wait_for(master, "Removed Baby nap")
         self.assertNotIn("Baby nap", self.names())
         os.kill(pid, 0)
@@ -5033,9 +5153,6 @@ class Awake(World):
         self.wait_for(master, "Fix the cart")
         self.wait_for(master, "\u2615off")
         return master
-
-    def stamp(self, ago=60):
-        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
 
     def held(self):
         """The caffeinate that runs now."""
@@ -5240,16 +5357,6 @@ class Awake(World):
         self.assertEqual([cup(one, 14, now) for one in ({}, {"on": True}, {"on": True, "until": now + 3600}, name)],
                          ["w \u2615off", "w \u2615on", "w \u26151h 00m", "w \u26151 agent"])
         self.assertEqual((cup(name, 10, now), cup({}, 6, now)), ("w \u2615on", ""))
-
-    def test_the_cup_leaves_room_for_the_orchestrator_on_a_phone(self):
-        self.world(1)
-        world = self.get()
-        world["panes"].append({"block": "b9", "window": "w9", "label": "Orchestrator", "pid": 900009, "runs": "claude", "dir": self.home,
-                               "title": "", "state": "working", "at": self.stamp()})
-        self.put(world)
-        master = self.open(rows=40, cols=48)
-        self.wait_for(master, "\033[36m\u25cf\033[0m\033[K")
-        self.wait_for(master, "\u2615off")
 
     def test_agents_have_no_command_for_it(self):
         self.run_agent("awake", code=2)

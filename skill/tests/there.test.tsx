@@ -30,7 +30,7 @@ const ROW = {
 
 // A new agent with no message, in a pane of Rex. `note` is what the New agent button wrote for it. The command of the
 // offer ends only after `held`, as it does while Rex opens the new tab.
-const world = (on: On, note: object, held?: Promise<void>, row = ROW, isTouch = false, rows = [row]) => {
+const world = (on: On, note: object, held?: Promise<void>, row = ROW, isTouch = false, rows = [row], orchestrator: object | null = null) => {
   const runs: string[][] = []
 
   mock.clock(on, { now: 1_000_000 })
@@ -40,7 +40,7 @@ const world = (on: On, note: object, held?: Promise<void>, row = ROW, isTouch = 
     value: e.path.endsWith('/new-agent.json')
       ? JSON.stringify(note)
       : e.path.endsWith('/list-a1.json')
-        ? JSON.stringify({ rows, panes: [{ block_id: 'b9', window_id: 'w9', pane_label: '', touch: true }] })
+        ? JSON.stringify({ rows, orchestrator, panes: [{ block_id: 'b9', window_id: 'w9', pane_label: '', touch: true }] })
         : '',
   }))
   on('process.run', async (_, e) => {
@@ -50,7 +50,7 @@ const world = (on: On, note: object, held?: Promise<void>, row = ROW, isTouch = 
       await held
     }
 
-    const stdout = e.argv[1] === '--json' ? JSON.stringify({ sessions: rows }) : ''
+    const stdout = e.argv[1] === '--json' ? JSON.stringify({ sessions: rows, orchestrator }) : ''
 
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -148,16 +148,16 @@ test('on a phone an agent has two lines, and a press on them goes to it', async 
   await ui.unmount()
 })
 
-// Eight agents that work, in one group: ten lines with the title of the list and the title of the group.
+// Eight agents that work, in one group: eleven lines with the title of the list, the orchestrator and the title of the group.
 const EIGHT = Array.from({ length: 8 }, (_, n) => ({ ...ROW, topic: `task ${n + 1}`, state: 'working', pid: n, rex: { block_id: `b${n + 20}` } }))
 
 for (const { name, maxRows, bodyRows, offset, isTouch, end } of [
   { name: 'with room, below an empty line', maxRows: 30, bodyRows: 30, offset: 0, isTouch: false, end: ['task 8', '', 'OFFER'] },
-  { name: 'in the last line that is free', maxRows: 11, bodyRows: 10, offset: 0, isTouch: false, end: ['task 7', 'task 8', 'OFFER'] },
+  { name: 'in the last line that is free', maxRows: 12, bodyRows: 11, offset: 0, isTouch: false, end: ['task 7', 'task 8', 'OFFER'] },
   { name: 'on a phone, below the second line of the last agent', maxRows: 30, bodyRows: 30, offset: 0, isTouch: true, end: ['task 7', 'task 8', 'OFFER'] },
-  { name: 'in a list that is cut, as the last line that shows', maxRows: 10, bodyRows: 9, offset: 0, isTouch: false, end: ['task 5', 'task 6', 'OFFER'] },
-  { name: 'in a list that is cut and scrolled', maxRows: 10, bodyRows: 9, offset: 2, isTouch: false, end: ['task 7', 'task 8', 'OFFER'] },
-  { name: 'on a phone with its keyboard open', maxRows: 4, bodyRows: 3, offset: 0, isTouch: true, end: ['task 1', 'task 2', 'OFFER'] },
+  { name: 'in a list that is cut, as the last line that shows', maxRows: 11, bodyRows: 10, offset: 0, isTouch: false, end: ['task 5', 'task 6', 'OFFER'] },
+  { name: 'in a list that is cut and scrolled', maxRows: 11, bodyRows: 10, offset: 2, isTouch: false, end: ['task 7', 'task 8', 'OFFER'] },
+  { name: 'on a phone with its keyboard open', maxRows: 4, bodyRows: 3, offset: 0, isTouch: true, end: ['STEER', 'task 1', 'OFFER'] },
 ]) {
   test(`the offer stands at the bottom: ${name}`, async ($, on) => {
     world(on, { block: 'b9', from: '/code/shop' }, undefined, ROW, isTouch, EIGHT)
@@ -169,7 +169,7 @@ for (const { name, maxRows, bodyRows, offset, isTouch, end } of [
     const lines = children.map(line => {
       const text = JSON.stringify(line)
 
-      return text.includes('Start in shop instead') ? 'OFFER' : text.match(/task \d/)?.[0] ?? ''
+      return text.includes('Start in shop instead') ? 'OFFER' : text.includes('Orchestrator') ? 'STEER' : text.match(/task \d/)?.[0] ?? ''
     })
     const last = maxRows > bodyRows && lines.length > maxRows ? offset + bodyRows : lines.length
 
@@ -288,4 +288,47 @@ test('the last line of a reply is the suggestion in the input', async ($, on) =>
   expect(await end('')).toBe('work on the leftovers')
   expect(await end('Next: close this session', { agentId: 'a1' })).toBeUndefined()
   expect(await end('Next: the tests run. Then I merge.\nDone.')).toBeUndefined()
+})
+
+for (const { state, kind, text } of [
+  { state: 'working', kind: null, text: /^◆ {2}Orchestrator {2,}working · 3m$/ },
+  { state: 'needs you', kind: 'permission', text: /^◆ {2}Orchestrator {2,}needs you · permission · 3m$/ },
+  { state: 'done', kind: null, text: /^◆ {2}Orchestrator {2,}answered · 3m$/ },
+  { state: 'idle', kind: null, text: /^◆ {2}Orchestrator {2,}3m$/ },
+  { state: null, kind: null, text: /^◆ {2}Orchestrator · ask about all your agents +$/ },
+]) {
+  test(`the orchestrator is the first line, and a press goes to it: ${state}`, async ($, on) => {
+    const one = state === null ? null : { state, kind, age: '3m', agent: 'claude' }
+    const runs = world(on, { block: 'b2', from: null }, undefined, ROW, false, [ROW], one)
+
+    await $.session.start({ cwd: '/code/shop', surface: 'terminal', isInteractive: true })
+
+    const ui = await $.ui.mount(BAND)
+    const line = await ui.find({ type: 'Button', text: /Orchestrator/ })
+    const { children } = (await ui.drawn()) as unknown as { children: unknown[] }
+
+    expect(line?.text).toMatch(text)
+    expect(line?.text.length).toBe(96)
+    expect(JSON.stringify(children[1])).toContain('Orchestrator')
+    expect(JSON.stringify(children[0])).toContain('1 open')
+    await ui.press({ key: 'orchestrator' })
+    expect(runs.at(-1)).toEqual(['/home/.local/bin/rex-agent', 'ask', '--focus', 'b9'])
+    await ui.unmount()
+  })
+}
+
+test('the orchestrator keeps its name in a narrow pane, and stays first when the list moves', async ($, on) => {
+  world(on, { block: 'b2', from: null }, undefined, ROW, true, EIGHT, { state: 'needs you', kind: 'permission', age: '3m', agent: 'claude' })
+
+  await $.session.start({ cwd: '/code/shop', surface: 'terminal', isInteractive: true })
+
+  for (const bodyColumns of [30, 38, 48]) {
+    const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns, maxRows: 9, scroll: { offset: 4, bodyRows: 8 } } })
+    const { children } = (await ui.drawn()) as unknown as { children: unknown[] }
+
+    expect((await ui.find({ type: 'Button', text: /Orchestrator/ }))?.text.length).toBe(bodyColumns - 4)
+    expect(JSON.stringify(children[4])).toContain('Orchestrator')
+    expect(children.filter(line => JSON.stringify(line).includes('Orchestrator'))).toHaveLength(1)
+    await ui.unmount()
+  }
 })

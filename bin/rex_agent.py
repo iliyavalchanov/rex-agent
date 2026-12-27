@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.56.0"
+VERSION = "1.57.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -1354,7 +1354,8 @@ def codex_detail(row, limit=3_000_000, whole=False):
 
 def demo_rows():
     with open(DEMO) as f:
-        rows = json.load(f)["sessions"]
+        found = json.load(f)
+    rows, LAST["inputs"] = found["sessions"], found.get("inputs") or []
     now = time.time()
     me = os.environ.get("REX_BLOCK")
     blank = {"topic": "", "kind": None, "activity": None, "subtasks": [], "project": "", "cwd": "",
@@ -1939,7 +1940,7 @@ def reset_text(resets):
 
 
 def limits_lines(width, color=True, rows=None, chosen="claude"):
-    """One line for each plan. The line of Codex shows while a Codex session is open. When the buttons of the list open
+    """One line for each plan. The line of Codex shows while a Codex session is open. When New agent opens
     Codex and no Codex session is open, its line takes the place of the other one."""
     plans, running = [("Claude", limits())], rows is None or any(r["agent"] == "codex" for r in rows)
     if running or chosen == "codex":
@@ -1984,6 +1985,29 @@ def limits_line(found, width, color=True):
 CODEX_ROWS = 10
 
 
+def orchestrator_line(one, width, named=False, picked=False, tint=None):
+    """The first line of the list. No group title stands above it, so it says its state itself."""
+    if one is None:
+        name = "\033[7m%s\033[0;2m" % INPUT_LABEL if picked and not tint else INPUT_LABEL
+        return spread(crop("\033[2m %s  %s · %s" % (INPUT_MARK, name, INPUT_HINT), width - 3) + "\033[0m", "", width - 1, tint)
+    color, word = COLOR.get(one["state"], "2"), INPUT_WORDS.get(one["state"])
+    calls = one["state"] == "needs you"
+    parts = [word, one["kind"] if calls else None, one["agent"] if named else None, one["age"]]
+    # In a narrow pane the age stays longest, as in the other lines.
+    for drop in (None, 2, 1, 0):
+        if drop is not None:
+            parts[drop] = None
+        if len(INPUT_LABEL) + 7 + len(" · ".join(p for p in parts if p)) < width:
+            break
+    said = [p for p in parts if p]
+    if calls:
+        tail = "\033[%sm%s\033[0m " % (color, " · ".join(said))
+    else:
+        tail = "%s\033[2m%s\033[0m " % ("\033[%sm%s\033[0m\033[2m · \033[0m" % (color, word) if parts[0] else "", " · ".join(said[1:] if parts[0] else said))
+    style = "7" if picked and not tint else color if calls else "0"
+    return spread(" \033[%sm%s\033[0m  \033[%sm%s\033[0m" % (color, INPUT_MARK, style, INPUT_LABEL), tail, width - 1, tint)
+
+
 def cmd_above(args):
     """The list as plain text, for a screen that shows one pane. It leaves the rows that Codex needs for its first screen."""
     if os.path.exists(ROW_OFF):
@@ -1992,7 +2016,9 @@ def cmd_above(args):
     if not rows:
         sys.exit(1)
     cols, height = shutil.get_terminal_size((48, 22))
-    most = max(3, height - CODEX_ROWS - 1)
+    # Nothing here takes a tap, so without an orchestrator there is no line that offers one.
+    steers = orchestrator_row()
+    most = max(3, height - CODEX_ROWS - (2 if steers else 1))
     shown, resting = rows, [r for r in rows if r["state"] == "idle"]
     folded = len(rows) > most and 1 < len(resting) < len(rows)
     if folded:
@@ -2002,6 +2028,8 @@ def cmd_above(args):
     if others > most:
         shown = shown[:most - 1]
     print("\033[1m Agents\033[0m\033[2m · %d open\033[0m" % len(open_sessions(rows)))
+    if steers:
+        print(orchestrator_line(steers, cols))
     for r in shown:
         marks = (" " + WAIT if backgrounded(r) else "") + (" " + GOAL if r["goal"] else "")
         tail = r["age"] + (COST if costly(r) else "") + (" · " + MARK["reminder"] if waits_reminder(r) else "")
@@ -2219,6 +2247,9 @@ def find(rows, ref):
     exact = [r for r in rows if r["name"].lower() == ref_l]
     if len(exact) == 1:
         return exact[0]
+    if ref_l == INPUT_LABEL.lower():
+        # An agent with this word in its name must not get what is meant for the orchestrator.
+        die("The orchestrator has a line of its own in the list, and only `rex-agent tell orchestrator \"text\"` reaches it.", 2)
     hits = [r for r in rows if ref_l in r["name"].lower() or ref_l in r["topic"].lower()
             or (r["rex"] and r["rex"]["block_id"].endswith(ref_l)) or ((r.get("closed") or r.get("outside")) and str(r["pid"]) == ref)]
     if len(hits) == 1:
@@ -3543,7 +3574,7 @@ def awake_words(one, width, now=None):
 
 
 def cup(one, room, now=None):
-    """The switch beside the buttons of the list, as wide as the room lets it be: a cup, and what it is set to.
+    """The switch beside the button of the list, as wide as the room lets it be: a cup, and what it is set to.
     The cup takes two cells and Rex draws it in the first one, so the second one is the space."""
     now, words = now or time.time(), ["off"]
     if one.get("on"):
@@ -3552,7 +3583,7 @@ def cup(one, room, now=None):
 
 
 def switches(one, count, room, now=None):
-    """The clock with the number of reminders, and the cup, for the cells that are free beside the buttons. Without reminders
+    """The clock with the number of reminders, and the cup, for the cells that are free beside the button. Without reminders
     there is no clock. In a small space the keys go first, because a finger needs none, and then the time of the cup."""
     if count:
         full, short = cup(one, 40, now)[3:], "on" if one.get("on") else "off"
@@ -3660,7 +3691,7 @@ def list_split(rect, cells, count, above=False):
     """Where the list goes in the space of a pane: on its right, or above it when the pane is narrow."""
     pane_cols, pane_rows = cells[0] * rect[2], cells[1] * rect[3]
     if above or narrow(rect, cells):
-        want = min(32, max(PANEL_ROWS, count + 11))
+        want = min(32, max(PANEL_ROWS, count + 12))
         return {"direction": "vertical", "side": "before", "ratio": round(min(0.6, (want + 0.6) / max(pane_rows, 1)), 4)}
     return {"direction": "horizontal", "side": "after", "ratio": round(max(0.3, 1 - (PANEL_COLS + 1) / pane_cols), 4)}
 
@@ -3895,7 +3926,8 @@ def share_once():
         if (before.get("at") or 0) > asked:
             return
         with open(SHARED + ".once.tmp", "w") as f:
-            json.dump({**before, "rows": rows, "problem": problem, "panes": LAST["panes"], "windows": LAST["windows"], "inputs": LAST["inputs"], "at": asked}, f)
+            json.dump({**before, "rows": rows, "problem": problem, "panes": LAST["panes"], "windows": LAST["windows"], "inputs": LAST["inputs"],
+                       "orchestrator": orchestrator_row(), "at": asked}, f)
         os.replace(SHARED + ".once.tmp", SHARED + ".json")
 
 
@@ -4072,7 +4104,7 @@ def cmd_share(args):
     def share(rows, problem):
         try:
             with open(SHARED + ".tmp", "w") as f:
-                json.dump({"rows": rows, "problem": problem, "panes": LAST["panes"], "windows": LAST["windows"], "inputs": LAST["inputs"],
+                json.dump({"rows": rows, "problem": problem, "panes": LAST["panes"], "windows": LAST["windows"], "inputs": LAST["inputs"], "orchestrator": orchestrator_row(),
                            "owned": owned, "settled": settled, "lifted": lifted, "lead": None, "at": asked}, f)
             os.replace(SHARED + ".tmp", SHARED + ".json")
         except (OSError, TypeError, ValueError):
@@ -4405,7 +4437,7 @@ def cmd_ui(args):
             fitted["ratio"] = None
             return
         elif split.get("direction") == "vertical" and side == "before":
-            want, have = min(32, max(PANEL_ROWS, count + 10)), size["rows"]
+            want, have = min(32, max(PANEL_ROWS, count + 11)), size["rows"]
             new, pair = ratio * (want + 0.5) / have, (me, neighbour)
         elif split.get("direction") == "horizontal" and side == "after":
             want, have = PANEL_COLS, size["columns"]
@@ -4424,11 +4456,14 @@ def cmd_ui(args):
         if tab["focused"] not in (None, me):
             state["before"] = tab["focused"]
         here = [r["rex"]["block_id"] for r in rows if r["rex"] and r["rex"]["window_id"] == tab["window_id"]]
-        current = state["current"]
-        if tab["focused"] in here:
-            current = tab["focused"]
-        elif current not in here:
-            current = here[0] if here else None
+        current, steers = state["current"], state["orchestrator"]
+        spots = {block: block for block in here}
+        if steers and steers["window"] == tab["window_id"]:
+            spots[steers["block"]] = STEER
+        if tab["focused"] in spots:
+            current = spots[tab["focused"]]
+        elif current not in spots.values():
+            current = next(iter(spots.values()), None)
         state["beside"] = tab["input"]
         alone = [r for r in rows if r["rex"] and r["rex"]["window_id"] == tab["window_id"]]
         state["codex"] = here[0] if docked and len(alone) == 1 and fresh(alone[0]) and not os.path.exists(ROW_OFF) else None
@@ -4444,6 +4479,8 @@ def cmd_ui(args):
         """Rex names a tab after its focused pane. While that is the list, the tab keeps the name of its session."""
         with lock:
             row = next((r for r in state["rows"] if row_key(r) == state["current"]), None)
+            if state["current"] == STEER:
+                return INPUT_LABEL
         return re.sub(r"[\x00-\x1f\x7f-\x9f]", "", label_of(row)) if row else BAR_LABEL
 
     def shared(seen):
@@ -4627,7 +4664,7 @@ def cmd_ui(args):
         with lock:
             if rows is not None:
                 state["rows"] = rows
-                state["orchestrator"] = input_of(inputs) if home else None
+                state["orchestrator"] = input_of(inputs)
                 state["touch"] = bool(mine and mine.get("touch"))
                 if tab:
                     track(tab, rows, mine, found)
@@ -5055,6 +5092,9 @@ def cmd_ui(args):
             tint = TINTS[state["theme"]][0] if state["theme"] else None
             touch, hovered, held = state["touch"], state["hover"], state["awake"]
             origin = state["there"]
+            if steers:
+                # In its own tab, the user reads the answer as it comes.
+                steers = orchestrator_row(dict(steers, state="idle") if beside and steers["state"] == "done" else steers, now)
             asking = state["proposals"][0] if state["proposals"] and not opening else None
             more, dated = len(state["proposals"]) - 1, state["reminders"]
 
@@ -5062,16 +5102,25 @@ def cmd_ui(args):
             return age_text(now - r["since"]) if r.get("since") else "-"
 
         def grid():
-            if not rows:
-                return [("\033[2m %s\033[0m" % ("no agents" if loaded else "loading…"), [])]
+            if not loaded:
+                return [("\033[2m loading…\033[0m", [])]
+            every = [None] + rows
             per_line = max(1, cols // CELL)
-            while per_line < len(rows) and -(-len(rows) // per_line) > height - len(offer):
+            while per_line < len(every) and -(-len(every) // per_line) > height - len(offer):
                 per_line += 1
             width = max(12, cols // per_line)
             lines = []
-            for start in range(0, len(rows), per_line):
+            for start in range(0, len(every), per_line):
                 text, spans, x = "", [], 1
-                for r in rows[start:start + per_line]:
+                for r in every[start:start + per_line]:
+                    if r is None:
+                        name, tail = clip(INPUT_LABEL, max(4, width - 7 - len(steers["age"]) if steers else width - 4)), steers["age"] if steers else ""
+                        style = (tint or "7") if selected == STEER else "2" if not steers else "1;33" if steers["state"] == "needs you" else "0"
+                        text += " \033[%sm%s\033[0m \033[%sm%s\033[0m\033[2m  %s\033[0m%s" % (
+                            COLOR.get(steers["state"], "2") if steers else "2", INPUT_MARK, style, name, tail, " " * max(0, width - 5 - len(name) - len(tail)))
+                        spans.append((x, x + width - 1, STEER))
+                        x += width
+                        continue
                     key, tail = row_key(r), age(r) + (COST if costly(r) else "") + (" · " + MARK["reminder"] if waits_reminder(r) else "")
                     ship = 1 if to_ship(r) else 0
                     goal = GOAL_CELLS if r["goal"] else 0
@@ -5120,9 +5169,13 @@ def cmd_ui(args):
                 return tail, tag, cols - 8 - goal - wait - (2 if goal or wait else 0) - len(tail) - (len(tag) + 3 if tag else 0)
 
             named = mixed and all(parts(r, True)[2] >= TOPIC for r in rows)
+            if loaded:
+                here = selected == STEER
+                lines.append((orchestrator_line(steers, cols, named, here, tint if here else None), [(1, cols, STEER)]))
+                lines += [("", [(1, cols, STEER)])] if touch else []
             for r in rows:
                 if r["state"] != group:
-                    lines += [("", [])] if airy and not (touch and group) else []
+                    lines += [("", [])] if airy and not touch else []
                     group = r["state"]
                     lines.append((" \033[%sm%s\033[0m" % (COLOR.get(group, "0"), GROUPS.get(group, group.capitalize())), []))
                 key = row_key(r)
@@ -5170,14 +5223,16 @@ def cmd_ui(args):
                 lines = listing(False)
             if offer and lines[-1][0] and len(lines) + (7 if asking else 4) <= end:
                 offer = [("", [])] + offer
-            # The border is for a pane with room. With a long list or on a narrow pane the buttons take one line.
+            # The border is for a pane with room. With a long list or on a narrow pane the button takes one line.
             framed = not opening and not asking and not tint and cols >= FRAMED and len(lines) + len(offer) + 4 <= end
             body = max(1, end - (5 if asking else 4 if boxed or framed else 2) - len(offer))
         top = 0
         picked = [i for i, (_, spans) in enumerate(lines) if any(k == selected for _, _, k in spans)]
         if picked and picked[-1] >= body:
             top = picked[-1] - body + 1
-        view = lines[top:top + body] + offer
+        # The line of the orchestrator stays in place while the agents move under it.
+        fixed = [line for line in lines if any(k == STEER for _, _, k in line[1])][:body - 1] if top and not compact else []
+        view = fixed + lines[top + len(fixed):top + body] + offer
         out, hit = ["\033[H"], {}
         for y, (text, spans) in enumerate(view, 1):
             out.append(crop(text, cols - 1) + "\033[K" + ("\r\n" if y < height else ""))
@@ -5217,25 +5272,19 @@ def cmd_ui(args):
             high = 3 if framed else 1
             y = end - high + 1 - (1 if len(view) + high + 2 <= end else 0)
             drawn, found, x = row_of_buttons(BUTTONS, framed, cols)
-            waits = steers and not beside and INPUT_MARKS.get(steers["state"])
-            if waits and steers["state"] == "done" and (steers["since"] or 0) <= seen_input():
-                waits = None
-            tail = waits[1] if waits else "%s · Tab" % TITLES[chosen] if len(agents) > 1 else ""
-            # The cup stands at the right end, under the ages. It takes the room that the text beside the buttons leaves.
-            # On a phone the mark of the orchestrator stays, without its words.
+            tail = "%s · Tab" % TITLES[chosen] if len(agents) > 1 else ""
+            # The cup stands at the right end, under the ages. It takes the room that the text beside the button leaves.
             # With reminders, their clock stands before the cup. "Claude" is enough then, so that both keys stay in a list of the usual width.
-            if dated and not waits and tail and x + 3 + len(tail) + cells(" ".join(switches(held, len(dated), cols, now)[:2])) + 1 > cols:
+            if dated and tail and x + 3 + len(tail) + cells(" ".join(switches(held, len(dated), cols, now)[:2])) + 1 > cols:
                 tail = tail.replace("Claude Code", "Claude")
             least = cells("%s %d ☕off" % (MARK["reminder"], len(dated)) if dated else "w ☕off")
-            if waits and x + 3 + len(tail) + least > cols >= x + 4 + least:
-                tail = tail[0]
-            elif not waits and x + 3 + len(tail) + least > cols >= x + 1 + least:
+            if x + 3 + len(tail) + least > cols >= x + 1 + least:
                 tail = ""
             used = x + 1 + len(tail) if tail and x + 1 + len(tail) < cols else x - 1
             clock, mug, gap = switches(held, len(dated), cols - 2 - used, now)
             if tail and x + 1 + len(tail) < cols:
-                drawn[1] += " \033[%sm%s\033[0m" % (waits[0] if waits else "2", tail)
-                found.append([x + 1, x + 1 + len(tail), "ask" if waits else "switch"])
+                drawn[1] += " \033[2m%s\033[0m" % tail
+                found.append([x + 1, x + 1 + len(tail), "switch"])
             if framed:
                 out.append("\033[%d;2H\033[2m%s\033[0m" % (y, drawn[0]))
                 out.append("\033[%d;2H\033[2m%s\033[0m" % (y + 2, drawn[2]))
@@ -5285,7 +5334,7 @@ def cmd_ui(args):
         return "Starting %s · you can write now%s · Esc leave" % (TITLES[one["agent"]], tab)
 
     def switch():
-        """The other agent for the two buttons. The list remembers it."""
+        """The other agent for the New agent button and for the next orchestrator. The list remembers it."""
         if len(agents) < 2:
             return
         state["agent"] = next(a for a in agents if a != state["agent"])
@@ -5340,7 +5389,7 @@ def cmd_ui(args):
         threading.Thread(target=run, daemon=True).start()
 
     def write():
-        """The Orchestrate button: one agent session that stays open, in a tab of its own. Rex goes there, and the list keeps
+        """The line of the orchestrator: one agent session that stays open, in a tab of its own. Rex goes there, and the list keeps
         what the user types until the agent can read it."""
         agent = state["agent"] = input_agent()
         with lock:
@@ -5441,9 +5490,22 @@ def cmd_ui(args):
             time.sleep(0.05)
 
     def keys():
-        return [row_key(r) for r in shown()[0]]
+        return [STEER] + [row_key(r) for r in shown()[0]]
+
+    def steer():
+        """The user goes to the orchestrator. Beside it, the note of the pane that they came from must stay."""
+        with lock:
+            beside = state["beside"]
+            state["selected"] = STEER if beside else state["current"]
+        if not beside:
+            came_from(me)
+        write()
 
     def go(key):
+        if key == STEER:
+            return steer()
+        if state["beside"]:
+            see_input()
         with lock:
             row = next((r for r in state["rows"] if row_key(r) == key), None)
             state["selected"] = key
@@ -5466,7 +5528,7 @@ def cmd_ui(args):
                 note = focus_pane(row["rex"], home)
                 if not note and me and home and row["rex"]["session_id"] != home:
                     with lock:
-                        back = state["before"] or state["current"]
+                        back = state["before"] or (state["orchestrator"] or {}).get("block") if state["current"] == STEER else state["before"] or state["current"]
                     if back:
                         rex("focus", "-s", home, back, check=False)
                 note = note or ""
@@ -6350,10 +6412,7 @@ def cmd_ui(args):
                         if does == "help":
                             state["help"] = not state["help"]
                     redraw.set()
-                    if does == "ask":
-                        came_from(me)
-                        write()
-                    elif does == "new":
+                    if does == "new":
                         start()
                     elif does == "past":
                         browse()
@@ -6376,8 +6435,7 @@ def cmd_ui(args):
                     elif does in ("accept", "change", "dismiss"):
                         answer(does)
             elif token in ("/", "o") and not state["pasting"]:
-                came_from(me)
-                write()
+                steer()
                 rest = data[data.index(token) + len(token):]
                 if rest and state["opening"]:
                     handle(rest)
@@ -6396,6 +6454,10 @@ def cmd_ui(args):
                 switch()
             elif token in ("y", "e", "n") and state["proposals"]:
                 answer({"y": "accept", "e": "change", "n": "dismiss"}[token])
+            elif token in KEPT and state["selected"] == STEER:
+                with lock:
+                    state["note"] = KEPT[token] if state["orchestrator"] else "No orchestrator is open. Press Enter to start one."
+                redraw.set()
             elif token == "m":
                 pick(row=selected_row())
             elif token == "x":
@@ -6433,7 +6495,7 @@ def cmd_ui(args):
                 if key:
                     go(key)
             elif token.isdigit() and token != "0":
-                order = keys()
+                order = keys()[1:]
                 if int(token) <= len(order):
                     go(order[int(token) - 1])
             elif token == "i":
@@ -6566,10 +6628,10 @@ SHORTCUTS = (
     ("Cmd+R", "go to the list, and back to your pane"),
     ("↑ ↓", "select an agent"),
     ("Enter", "go to the selected agent"),
-    ("1-9", "go to an agent, counted from the top"),
+    ("1-9", "go to an agent, counted from the one under the orchestrator"),
     ("n", "new agent in a new tab"),
     ("o", "orchestrator: tell your agents what to do"),
-    ("Tab", "Claude Code or Codex for both"),
+    ("Tab", "Claude Code or Codex for a new agent and for a new orchestrator"),
     ("l", "closed conversations: continue one, or open a copy"),
     ("a", "activity: what your agents work on; also Cmd+Shift+L in any pane"),
     ("i", "make the selected agent idle: it sleeps in 2 hours; i again: now"),
@@ -6585,6 +6647,10 @@ SHORTCUTS = (
     ("q", "quit"),
 )
 SIDE = "side"
+STEER = "orchestrator"
+KEPT = {"i": "The orchestrator does not sleep. It stays open for your next request.",
+        "m": "The orchestrator takes no reminder. Select an agent first.",
+        "x": "The orchestrator keeps its line. To close it, type /exit in it."}
 THERE = "there"
 AWAKE_SPOT = "awake"
 CLOCK_SPOT = "clock"
@@ -6592,12 +6658,13 @@ CLOCK_SPOT = "clock"
 FOOTERS = ("Cmd+R focus · a activity · l conversations · s shortcuts", "a activity · l conversations · s shortcuts", "s shortcuts · a activity · l conversations")
 # What the shortcut of Rex pastes into the list, to open and to close the activity log there.
 OPEN_LOG, SHUT_LOG = "rex-agent:open-log", "rex-agent:shut-log"
-BUTTONS = (("n", "New agent", "New", "new"), ("o", "Orchestrate", "Orchestrate", "ask"))
+BUTTONS = (("n", "New agent", "New agent", "new"),)
 PAST_BUTTONS = (("Enter", "Continue", "Continue", "continue"), ("Tab", "Open a copy", "Copy", "copy"), ("^R", "Remind me", "Remind", "remind"))
 SET_BUTTONS = (("Enter", "Open", "Open", "open"), ("e", "Change", "Time", "change"), ("x", "Remove", "Remove", "remove"))
 ASKED_BUTTONS = (("Enter", "Open", "Open", "open"), ("y", "Set", "Set", "accept"), ("e", "Change", "Time", "change"), ("n", "Dismiss", "No", "dismiss"))
 SURE_BUTTONS = (("y", "Remove", "Remove", "sure"), ("n", "Keep", "Keep", "keep"))
-INPUT_MARKS = {"working": ("36", "● working"), "needs you": ("1;33", "▲ needs you"), "error": ("1;31", "✖ failed"), "done": ("32", "✔ answered")}
+INPUT_MARK, INPUT_HINT = "◆", "ask about all your agents"
+INPUT_WORDS = {"working": "working", "needs you": "needs you", "error": "failed", "done": "answered"}
 MAX_SESSIONS = 25
 FRAMED = 36
 HOVER = 4
@@ -6610,7 +6677,7 @@ STARTING = 90
 INDEX_MOST = 1000
 FROM_LIST = "The user wrote their first message to you in the list that shows all their agents, and it opened you in a new tab."
 FROM_REX = """The user typed `rex` in a terminal, and it opened you in ~/rex-agents. That folder keeps a copy of every Claude Code and Codex conversation, and INDEX.md in it lists them all. The index is below, so you know what the user worked on and where. A line that ends with "codex" is a Codex conversation. `rex-agent history` searches, reads and opens the conversations of both. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project."""
-FROM_BUTTON = """The user opened you with the Orchestrate button of the list that shows all their agents, to tell their agents what to do. You are their orchestrator: one agent that stays open for many requests, in a tab and a Rex session of its own. The user leaves you and comes back. You run in ~/rex-agents. That folder keeps a copy of every Claude Code and Codex conversation, and INDEX.md in it lists them all. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project, or start an agent there with `rex-agent start`. The state below gets old while you stay open, so before each answer about the agents, run `rex-agent --json --detail`."""
+FROM_BUTTON = """The user opened you with the Orchestrator line at the top of the list that shows all their agents, to tell their agents what to do. You are their orchestrator: one agent that stays open for many requests, in a tab and a Rex session of its own. The user leaves you and comes back. You run in ~/rex-agents. That folder keeps a copy of every Claude Code and Codex conversation, and INDEX.md in it lists them all. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project, or start an agent there with `rex-agent start`. The state below gets old while you stay open, so before each answer about the agents, run `rex-agent --json --detail`."""
 NOTE = """## How you started
 
 The user opened you with the New agent button of the list that shows all their agents. You run in ~/rex-agents, because the work can be about anything. That folder keeps a copy of every Claude Code and Codex conversation, and INDEX.md in it lists them all. `rex-agent history "words"` searches them. rex-agent writes the files in this folder, so do not change them and put no other files here. For work on a project, use the folder of that project, or start an agent there.
@@ -6754,7 +6821,7 @@ def own_instructions():
 
 
 def input_agent():
-    """The agent that the two buttons of the list open: the last choice of the user, when it is still on this Mac."""
+    """The agent that the New agent button and a new orchestrator open: the last choice of the user, when it is still on this Mac."""
     there = [a for a in AGENTS if installed(a)] or list(AGENTS)
     chosen = load(INPUT_AGENT, None)
     return chosen if chosen in there else there[0]
@@ -7242,7 +7309,19 @@ def input_of(found=None):
     blocked = next((r for r in records if r.get("state") == "blocked"), None)
     told = blocked or next((r for r in records if not r.get("id")), None) or {}
     return {"block": one["block_id"], "window": one.get("window_id"), "state": "needs you" if blocked else told.get("state") or "idle",
-            "since": parse_time(told.get("updated_at"))}
+            "since": parse_time(told.get("updated_at")), "kind": (blocked or {}).get("kind"),
+            "agent": {"claude-code": "claude"}.get(told.get("app"), told.get("app"))}
+
+
+def orchestrator_row(one=None, now=None):
+    """The line of the orchestrator, or None when none runs. It is done only until the user has read its answer."""
+    one, now = one or input_of(), now or time.time()
+    if one is None:
+        return None
+    since = one["since"]
+    read = one["state"] == "done" and since and (since <= seen_input() or now - since > READ_AFTER)
+    return {"agent": one["agent"], "state": "idle" if read else one["state"], "kind": one["kind"],
+            "age": age_text(now - since) if since else "-", "block": one["block"]}
 
 
 def see_input():
@@ -8731,7 +8810,7 @@ def cmd_list(args):
     rows, other = collect(with_detail=getattr(args, "detail", False))
     if getattr(args, "json", False):
         json.dump({"generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-                   "limits": limits(), "codex_limits": codex_limits(), "sessions": rows, "other_panes": other,
+                   "limits": limits(), "codex_limits": codex_limits(), "sessions": rows, "orchestrator": orchestrator_row(), "other_panes": other,
                    "reminders": sorted(reminders(), key=lambda x: x["at"])}, sys.stdout, ensure_ascii=False, indent=1)
         print()
     else:
