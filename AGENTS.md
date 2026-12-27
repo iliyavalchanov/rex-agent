@@ -45,7 +45,7 @@ The windows on the home page are text in `site/index.html`, so they stay sharp a
 
 ## Tests
 
-`/usr/bin/python3 tests/run.py` runs all tests in 6 to 12 processes, one for each core, in about 1 minute on a Mac with 12 cores or more. `/usr/bin/python3 -m unittest discover -s tests` runs them one by one and takes over 10 minutes, so use it only with `-k NAME` for a few tests.
+`/usr/bin/python3 tests/run.py` runs all tests in 6 to 12 processes, one for each core, in about 1 minute on a Mac with 12 cores or more. `/usr/bin/python3 -m unittest discover -s tests` runs them one by one and takes about 10 minutes, so use it only with `-k NAME` for a few tests.
 
 GitHub runs the tests for a pull request not after a merge. The release run skips them when a pull request passed them with exactly the same files, and else runs them again. So bring `main` into the branch before the last test run of a pull request.
 
