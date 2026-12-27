@@ -262,3 +262,30 @@ for (const { web, isTold } of [
     await ui.unmount()
   })
 }
+
+test('the last line of a reply is the suggestion in the input', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const shown: string[] = []
+
+  on('prompt.suggest', (_, e) => {
+    shown.push(e.text)
+
+    return { isShown: true }
+  })
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+
+  const end = async (answer: string, more: object = {}) => {
+    shown.length = 0
+    await $.turn.complete({ answer, durationMs: 1, isAborted: false, reason: 'answer', turnId: 't', ...more })
+    await clock.advance(200)
+
+    return shown.at(-1)
+  }
+
+  expect(await end('Released.\n\nNext: close this session')).toBe('close this session')
+  expect(await end('Two files are left.\n\n**Next:** `work on the leftovers`.')).toBe('work on the leftovers')
+  // A background task ends a turn without words, and the proposal stays. A subagent has no say.
+  expect(await end('')).toBe('work on the leftovers')
+  expect(await end('Next: close this session', { agentId: 'a1' })).toBeUndefined()
+  expect(await end('Next: the tests run. Then I merge.\nDone.')).toBeUndefined()
+})

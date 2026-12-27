@@ -433,7 +433,45 @@ async function clearTab($: EngineInterface) {
   }
 }
 
+// The next message that the agent proposes, in the last line of its reply: "Next: close this session".
+const NEXT = /(?:^|\n)[\s>*_`-]*Next:[\s*_`]+([^\n]{1,80}?)[\s*_`.]*$/
+// The input takes a suggestion only after the turn has ended.
+const SUGGEST_MS = [100, 1000]
+let proposed: string | null = null
+
+async function suggest($: EngineInterface, text: string) {
+  if (proposed === text && !isBusy) {
+    await $.prompt.suggest({ text })
+  }
+}
+
 export const register: Register = on => {
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+
+    if (e.agentId !== undefined) {
+      return done
+    }
+
+    // A turn that a background task started can end without words. The last proposal still holds then.
+    if (e.isAborted || !['', 'No response requested.'].includes(e.answer.trim())) {
+      proposed = e.isAborted ? null : (NEXT.exec(e.answer)?.[1] ?? null)
+    }
+
+    const text = proposed
+
+    if (text !== null) {
+      for (const wait of SUGGEST_MS) {
+        $.clock.after(wait, () => void suggest($, text).catch(() => undefined))
+      }
+    }
+
+    return done
+  })
+
+  // Claude Code guesses a next message too, and its guess must not take the place of the one from the agent.
+  on('prompt.suggest', { origin: { kind: 'suggestion' } }, ($, e, next) => (proposed === null ? next(e) : { isShown: false }))
+
   on('session.start', async ($, e, next) => {
     const started = await next(e)
 

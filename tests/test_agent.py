@@ -505,6 +505,12 @@ class NothingLeft(unittest.TestCase):
                      'It is committed. Say "ship" and I push it.', "\u0414\u0430 \u0433\u043e \u043f\u0440\u0430\u0442\u044f \u043b\u0438?"):
             self.assertFalse(self.reply(text), text)
 
+    def test_the_next_step_says_if_something_is_left(self):
+        self.assertTrue(self.reply("It is live.\n\nNext: close this session"))
+        self.assertTrue(self.reply("It is live.\n\n**Next:** close this session"))
+        for text in ("Two files are left.\n\nNext: work on the leftovers", "Two files are left.\n\n**Next:** work on the leftovers"):
+            self.assertFalse(self.reply(text), text)
+
     def test_an_unfinished_turn_is_not_clear(self):
         done = ("assistant", [{"type": "text", "text": "Done."}])
         self.assertFalse(self.ended())
