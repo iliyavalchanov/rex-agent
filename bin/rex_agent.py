@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.53.1"
+VERSION = "1.54.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -2454,9 +2454,12 @@ def cmd_show(args):
     print(screen(row, args.lines))
 
 
+HAND_OVER = "When the user asked for this, hand it over: `rex-agent tell orchestrator \"what to do in this pane\"`."
+
+
 def guard(row, force, action):
     if row["me"]:
-        die("%s is this pane. Refusing to %s it." % (row["name"], action), 2)
+        die("%s is this pane. Refusing to %s it. %s" % (row["name"], action, HAND_OVER), 2)
     if force:
         return
     if row["state"] == "needs you":
@@ -2880,13 +2883,49 @@ def cmd_log(args):
     print("\n".join(log_line(e, known) for e in found[:most][::-1]) or "The activity log is empty.")
 
 
+REQUEST = "[rex-agent request] From the agent %s, and not from the user:\n\n%s"
+NOT_TAKEN = "Give it to another open agent, or start one."
+
+
+def tell_orchestrator(text, back):
+    """Type into the orchestrator, which is in no row of the list. It starts when it is not open, and the view of the user does not move."""
+    one = input_of()
+    if back and one and back["block"] == one["block"]:
+        die("You are the orchestrator. Refusing to type into your own pane.", 2)
+    if one and one["state"] == "needs you":
+        die("The orchestrator waits for an answer of the user. %s" % NOT_TAKEN, 3)
+    agent = input_agent()
+    if not (one or installed(agent)):
+        die("The orchestrator needs Claude Code or Codex. Install one and log in once.")
+    pane, ran = orchestrator(agent)
+    # One that was open already can be of the other agent.
+    kinds, begun, since = AGENTS if ran else (agent,), time.time(), None
+    while True:
+        kind = next((a for a in kinds if can_write(pane, a)), None)
+        since = (since or time.time()) if kind else None
+        if kind and (ran or time.time() - since >= SETTLED[kind]):
+            break
+        if time.time() - begun > (2 if ran else ORCHESTRATOR_WAIT):
+            die("The orchestrator shows no prompt box, so it did not get the text. %s" % NOT_TAKEN, 3)
+        time.sleep(0.2)
+    if unsent_text({"rex": pane, "agent": kind}):
+        die("The prompt box of the orchestrator holds unsent text: the user is typing there. %s" % NOT_TAKEN, 3)
+    type_into(pane, REQUEST % (back["name"] if back else "that ran this command", text) if in_agent() else text)
+    print("Typed into the orchestrator and pressed Enter.%s" % (
+        " It decides what to do, and it writes to you when it does not do it. No report comes back, so do not wait." if in_agent() else ""))
+
+
 def cmd_tell(args):
     rows, _ = collect()
-    row = find(rows, args.session)
+    to_orchestrator = args.session.lower() == INPUT_LABEL.lower()
+    row = None if to_orchestrator else find(rows, args.session)
     text = " ".join(args.text).strip() if args.text else sys.stdin.read().strip()
     if not text:
         die("No text to send.", 2)
     back = sender(rows, "instructed")
+    if to_orchestrator:
+        tell_orchestrator(text, back)
+        return
     if row.get("asleep"):
         # An agent that sleeps opens again with the text as its next message.
         found = saved_by_id(row["session_id"])
@@ -6562,6 +6601,7 @@ MAX_SESSIONS = 25
 FRAMED = 36
 HOVER = 4
 SETTLED = {"claude": 0, "codex": 1.5}
+ORCHESTRATOR_WAIT = 30
 IMAGE = re.compile(r"\.(png|jpe?g|gif|webp)$", re.I)
 MAX_QUEUE = 50
 QUEUE_AGE = 86400
@@ -6904,7 +6944,7 @@ def cmd_press(args):
     row = find(rows, args.session)
     p = need_pane(row)
     if row["me"]:
-        die("%s is this pane. Refusing to press keys in it." % row["name"], 2)
+        die("%s is this pane. Refusing to press keys in it. %s" % (row["name"], HAND_OVER), 2)
     for key in args.keys:
         press(p, key)
         time.sleep(0.15)

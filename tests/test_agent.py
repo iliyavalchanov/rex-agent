@@ -1801,7 +1801,7 @@ mv "$HOME/next" %s
             note = f.read()
         self.assertIn("New agent button", note)
         self.assertIn("outside the sandbox", note)
-        self.assertNotIn("orchestrator", note)
+        self.assertNotIn("You are their orchestrator", note)
 
     def test_a_start_notes_if_the_session_has_a_message(self):
         self.world(1)
@@ -2504,7 +2504,7 @@ class Prompt(World):
 
         self.world(2)
         text = self.hook(CLAUDECODE="1", REX_BLOCK="b1")
-        for part in (self.CORE, "Work that has a later date", "At most 25 agents run at once", "rex-agent start --dir FOLDER", "asks to close this session", "is out of date", "## The other agents", "no fresh list"):
+        for part in (self.CORE, "Work that has a later date", "At most 25 agents run at once", "rex-agent start --dir FOLDER", "asks to close this session", "rex-agent tell orchestrator", "is out of date", "## The other agents", "no fresh list"):
             self.assertIn(part, text)
         self.assertNotIn("sandbox", text)
         # The list keeps the agents in a file, and the hook reads them there. The agent itself is not among them.
@@ -3129,6 +3129,47 @@ class Reports(World):
         self.run_agent("report")
         self.assertIn("The cart is fixed.", self.typed("b9"))
         self.assertEqual(self.waits(), [])
+
+    def test_tell_reaches_the_open_orchestrator(self):
+        for agent, box in (("claude", "\u2500\u2500\u2500\u2500\n\u276f "), ("codex", "\u203a ")):
+            self.world(1, screen=box)
+            world = self.get()
+            world["panes"].append({"block": "b9", "window": "w9", "label": "Orchestrator", "pid": 900009, "runs": agent, "dir": self.home, "title": "", "state": "idle", "session": "s2"})
+            world["sessions"] = [{"id": "s1", "label": "s1"}, {"id": "s2", "label": "orchestrator"}]
+            self.put(world)
+            # The refusal in the own pane names the way.
+            for command in ("tell", "press"):
+                self.assertIn("rex-agent tell orchestrator", self.run_agent(command, "topic 1.", "x", code=2, CLAUDECODE="1", REX_BLOCK="b1"))
+            out = self.run_agent("tell", "orchestrator", "type /rename shop", CLAUDECODE="1", REX_BLOCK="b1")
+            self.assertIn("it writes to you when it does not do it", out)
+            text = self.typed("b9")
+            self.assertTrue(text.startswith("[rex-agent request] From the agent ") and "not from the user" in text and text.endswith("type /rename shop"), text)
+            self.assertEqual((self.typed("b1"), self.waits(), len(self.get()["panes"])), ("", [], len(world["panes"])))
+            self.assertIn("You are the orchestrator", self.run_agent("tell", "orchestrator", "x", code=2, CLAUDECODE="1", REX_BLOCK="b9"))
+            # The words of the user go out as they are.
+            self.put(dict(self.get(), sent=[]))
+            self.run_agent("tell", "Orchestrator", "hello")
+            self.assertEqual(self.typed("b9"), "hello")
+            # A question on its screen, or text of the user in its prompt box, stays.
+            self.put(dict(self.get(), sent=[], screen=box + "half a thought"))
+            self.assertIn("unsent text", self.run_agent("tell", "orchestrator", "x", code=3))
+            world = self.get()
+            world["screen"], world["panes"][-1]["state"] = box, "blocked"
+            self.put(world)
+            self.assertIn("Give it to another open agent", self.run_agent("tell", "orchestrator", "x", code=3))
+            self.assertEqual(self.get()["sent"], [])
+
+    def test_tell_starts_the_orchestrator_when_it_is_not_open(self):
+        for agent, box in (("claude", "\u2500\u2500\u2500\u2500\n\u276f "), ("codex", "\u203a ")):
+            self.world(1, screen=box)
+            os.makedirs(os.path.dirname(self.cache("input-agent")), exist_ok=True)
+            with open(self.cache("input-agent"), "w") as f:
+                json.dump(agent, f)
+            before = self.get().get("focused")
+            self.run_agent("tell", "orchestrator", "type /rename shop", CLAUDECODE="1", REX_BLOCK="b1")
+            pane = next(p for p in self.get()["panes"] if p["label"] == "Orchestrator")
+            self.assertEqual((pane["runs"], pane["env"], self.get().get("focused")), (agent, {"REX_AGENT_ORCHESTRATOR": "1"}, before))
+            self.assertIn("type /rename shop", self.typed(pane["block"]))
 
     def test_a_closed_agent_gives_a_note_and_a_closed_asker_gets_nothing(self):
         self.world(1)
