@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.51.2"
+VERSION = "1.51.3"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -147,6 +147,7 @@ ORDER = {"reminder": -1, "needs you": 0, "error": 1, "done": 2, "working": 3, "i
 COLOR = {"reminder": "1;35", "needs you": "1;33", "error": "1;31", "done": "32", "working": "36", "idle": "2", "unknown": "2"}
 MARK = {"reminder": "◷", "needs you": "▲", "error": "✖", "done": "✔", "working": "●", "idle": "○", "unknown": "?"}
 SHIP = "🚢"
+LOOKING = "One moment: the list still looks for the open agents."
 MERGED = "38;5;141"
 GOAL = "◎"
 GOAL_CELLS = 2
@@ -1925,15 +1926,24 @@ def cmd_above(args):
         sys.exit(1)
     cols, height = shutil.get_terminal_size((48, 22))
     most = max(3, height - CODEX_ROWS - 1)
-    shown = rows if len(rows) <= most else rows[:most - 1]
+    shown, resting = rows, [r for r in rows if r["state"] == "idle"]
+    folded = len(rows) > most and 1 < len(resting) < len(rows)
+    if folded:
+        # As in Claude Code on a phone: the idle agents share one line, so that the others stay on the screen.
+        shown, most = [r for r in rows if r["state"] != "idle"], most - 1
+    others = len(shown)
+    if others > most:
+        shown = shown[:most - 1]
     print("\033[1m Agents\033[0m\033[2m · %d open\033[0m" % len(open_sessions(rows)))
     for r in shown:
         marks = (" " + WAIT if backgrounded(r) else "") + (" " + GOAL if r["goal"] else "")
         tail = r["age"] + (COST if costly(r) else "") + (" · " + MARK["reminder"] if waits_reminder(r) else "")
         used = 7 + (WAIT_CELLS if backgrounded(r) else 0) + (GOAL_CELLS if r["goal"] else 0) + len(tail)
         print(" %s%s %s\033[2m  %s\033[0m" % (mark_of(r, 1), marks, clip(r["topic"] or r["name"], max(4, cols - used)), tail))
-    if len(shown) < len(rows):
-        print("\033[2m    %d more\033[0m" % (len(rows) - len(shown)))
+    if len(shown) < others:
+        print("\033[2m    %d more\033[0m" % (others - len(shown)))
+    if folded:
+        print("\033[2m %s %d idle\033[0m" % (MARK["idle"], len(resting)))
 
 
 def cmd_limits(args):
@@ -5695,6 +5705,12 @@ def cmd_ui(args):
         row = row_of(item)
         if DEMO and (row is None or row.get("closed")):
             return
+        if row is None and not state["loaded"]:
+            # The agent can be open. Another moment, and the list knows.
+            with lock:
+                state["note"] = LOOKING
+            redraw.set()
+            return
         mine = {"id": item["id"], "due": item["at"] <= time.time()} if item.get("status") == "set" else None
         if row and not row.get("closed"):
             try:
@@ -5808,6 +5824,10 @@ def cmd_ui(args):
             picked, items, note, touch = picked_reminder(), list(state["reminders"]), state["note"], state["touch"]
             tint = TINTS[state["theme"]][0] if state["theme"] else None
             sure = bool(picked) and one["sure"] == picked.get("id")
+            # Until Rex says which agents are open, nothing here is closed.
+            known = state["loaded"] and not state["problem"]
+            if note == LOOKING and state["loaded"]:
+                note = state["note"] = ""
             one["sure"] = one["sure"] if sure else None
         asks = sum(1 for x in items if x.get("status") == "proposed")
         head = "\033[1m Reminders\033[0m\033[2m · %d set%s\033[0m" % (len(items) - asks, " · %d proposed" % asks if asks else "")
@@ -5829,8 +5849,8 @@ def cmd_ui(args):
                     lines += [("", None)] if airy else []
                     lines.append((" \033[%sm%s\033[0m" % ("2" if title == "Coming up" else COLOR["reminder"], title), None))
                 row = row_of(x)
-                when, tail = when_text(x["at"], now).ljust(wide), own_state(row) if row and (row.get("rex") or row.get("asleep")) else "closed"
-                tail = "%s · %s" % (x["agent"], tail) if mixed and x.get("agent") else tail
+                when, tail = when_text(x["at"], now).ljust(wide), own_state(row) if row and (row.get("rex") or row.get("asleep")) else "closed" if known else ""
+                tail = " · ".join(part for part in (x["agent"], tail) if part) if mixed and x.get("agent") else tail
                 room = cols - 9 - len(when) - len(tail)
                 if room < TOPIC:
                     room, tail = room + len(tail), ""

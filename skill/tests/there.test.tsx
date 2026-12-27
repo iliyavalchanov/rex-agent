@@ -179,3 +179,44 @@ for (const { name, maxRows, bodyRows, offset, isTouch, end } of [
     await ui.unmount()
   })
 }
+
+// Three agents that work and eight that rest: too many for two lines each in the 18 lines that a phone leaves.
+const MANY = Array.from({ length: 11 }, (_, n) => ({ ...ROW, topic: `task ${n + 1}`, state: n < 3 ? 'working' : 'idle', pid: n, rex: { block_id: `b${n + 20}` } }))
+const PHONE = { ...BAND, props: { ...BAND.props, bodyColumns: 48, maxRows: 18, scroll: { offset: 0, bodyRows: 18 } } }
+
+test('on a phone the idle agents share one line, and a tap shows and hides them', async ($, on) => {
+  world(on, { block: 'b9', from: null }, undefined, ROW, true, MANY)
+
+  await $.session.start({ cwd: '/home/rex-agents', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount(PHONE)
+  const tasks = async () => new Set(JSON.stringify(await ui.drawn()).match(/task \d+/g)).size
+
+  expect(await tasks()).toBe(3)
+  expect(JSON.stringify(await ui.find({ type: 'Button', text: /task 1/ }))).toContain(`"${' '.repeat(44)}"`)
+  expect((await ui.find({ type: 'Button', text: /8 idle/ }))?.text.trim()).toContain('○  8 idle')
+  await ui.press({ key: 'idle' })
+  expect(await tasks()).toBe(11)
+  expect(await ui.find({ type: 'Button', text: /8 idle/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', text: /^Idle/ }))?.text.length).toBe(44)
+  await ui.press({ key: 'fold' })
+  expect(await tasks()).toBe(3)
+  await ui.unmount()
+})
+
+for (const { name, isTouch, rows, maxRows } of [
+  { name: 'on the Mac', isTouch: false, rows: MANY, maxRows: 18 },
+  { name: 'on a phone with room for two lines each', isTouch: true, rows: MANY, maxRows: 30 },
+  { name: 'when every agent is idle', isTouch: true, rows: MANY.slice(3), maxRows: 10 },
+]) {
+  test(`the idle agents keep their lines: ${name}`, async ($, on) => {
+    world(on, { block: 'b9', from: null }, undefined, ROW, isTouch, rows)
+
+    await $.session.start({ cwd: '/home/rex-agents', surface: 'terminal', isInteractive: true })
+
+    const ui = await $.ui.mount({ ...PHONE, props: { ...PHONE.props, maxRows } })
+
+    expect(new Set(JSON.stringify(await ui.drawn()).match(/task \d+/g)).size).toBe(rows.length)
+    await ui.unmount()
+  })
+}
