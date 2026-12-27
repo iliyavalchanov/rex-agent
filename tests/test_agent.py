@@ -4348,6 +4348,202 @@ class Reminders(World):
         self.wait_for(master, "Reminders")
         self.wait_for(master, "retry the password")
 
+    def keep(self, *items):
+        """Reminders as the file holds them: name, hours from now, note, and what else differs."""
+        os.makedirs(self.cache(""), exist_ok=True)
+        with open(self.cache("reminders.json"), "w") as f:
+            json.dump([dict({"id": "r%d" % n, "session_id": None, "name": name, "topic": name, "agent": "claude", "cwd": self.home,
+                             "at": int(time.time() + hours * 3600), "note": note, "status": "set", "made": 0}, **more)
+                       for n, (name, hours, note, more) in enumerate(items, 1)], f)
+
+    def screen(self, master):
+        """The lines of the reminders screen, without their styles."""
+        self.seen = ""
+        os.write(master, b"c")
+        self.wait_for(master, "Esc back")
+        return self.text(master)
+
+    def text(self, master):
+        return [re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line).rstrip() for line in self.settle(master).rpartition("\033[H")[2].split("\r\n")]
+
+    def three(self, **more):
+        self.world(1)
+        self.keep(("claude-900001", 48, "retry the password", {}), ("Calendar repair", 5, "ask for the invoice", dict({"session_id": "aaaa1111"}, **more)),
+                  ("Check CI", 24, "is it green", {"status": "proposed", "agent": "codex"}))
+
+    def test_c_shows_every_reminder_by_date_also_of_closed_agents(self):
+        self.three()
+        master = self.open(rows=30)
+        self.wait_for(master, "proposes a reminder")
+        lines = self.screen(master)
+        whole = "\n".join(lines)
+        self.assertIn("Reminders \u00b7 2 set \u00b7 1 proposed", whole)
+        order = [whole.index(text) for text in ("Waits for your answer", "Check CI", "is it green", "Coming up", "Calendar repair",
+                                                "ask for the invoice", "claude-900001", "retry the password")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("claude \u00b7 closed", next(line for line in lines if "Calendar" in line))
+        self.assertIn("claude \u00b7 idle", next(line for line in lines if "claude-900001" in line))
+        for key in (b"\x1b", b"c"):
+            self.seen = ""
+            os.write(master, key)
+            self.wait_for(master, "s shortcuts")
+            self.screen(master)
+
+    def test_enter_opens_a_closed_agent_and_its_waiting_reminder_stays(self):
+        self.saved("aaaa1111", "Calendar repair", 3)
+        self.world(1)
+        self.keep(("Calendar repair", 5, "ask", {"session_id": "aaaa1111"}))
+        master = self.open()
+        self.wait_for(master, "topic 1.")
+        self.screen(master)
+        os.write(master, b"\r")
+        self.assertEqual(self.opened(master)["command"][:3], ["claude", "--resume", "aaaa1111"])
+        self.wait_for(master, "s shortcuts")
+        self.assertEqual([x["id"] for x in self.items()], ["r1"])
+
+    def test_two_taps_open_a_closed_codex_agent_and_a_due_reminder_ends(self):
+        shop = os.path.join(self.home, "shop")
+        os.makedirs(shop)
+        self.saved(List.CODEX_ID, "Fix the cart", 3, folder=shop, agent="codex")
+        self.world(1)
+        self.keep(("claude-900001", -2, "first", {}), ("Fix the cart", -1, "ask", {"session_id": List.CODEX_ID, "agent": "codex", "cwd": shop}))
+        master = self.open(rows=30)
+        self.wait_for(master, "Reminders")
+        row = next(n for n, line in enumerate(self.screen(master), 1) if "Fix the cart" in line)
+        tap = b"\x1b[<0;10;%dM\x1b[<0;10;%dm" % (row, row)
+        os.write(master, tap)
+        time.sleep(0.5)
+        self.assertEqual(len(self.claudes()), 1)
+        os.write(master, tap)
+        self.assertEqual(self.opened(master)["command"][:3], ["codex", "resume", List.CODEX_ID])
+        self.until(lambda: [x["id"] for x in self.items()] == ["r1"], master=master)
+
+    def test_enter_goes_to_an_open_agent_and_only_a_due_reminder_ends(self):
+        for hours, left in ((5, ["r1"]), (-1, [])):
+            with self.subTest(hours):
+                self.world(1)
+                self.keep(("claude-900001", hours, "look", {}))
+                if os.path.exists(self.cache("go.json")):
+                    os.remove(self.cache("go.json"))
+                master = self.open()
+                self.wait_for(master, "topic 1.")
+                self.screen(master)
+                os.write(master, b"\r")
+                self.until(lambda: os.path.exists(self.cache("go.json")), master=master)
+                self.wait_for(master, "s shortcuts")
+                self.assertEqual([x["id"] for x in self.items()], left)
+                os.write(master, b"q")
+                time.sleep(0.5)
+                self.end_share()
+
+    def test_the_time_of_a_closed_agent_changes_and_a_reminder_goes(self):
+        self.three()
+        master = self.open(rows=30)
+        self.wait_for(master, "topic 1.")
+        self.screen(master)
+        os.write(master, b"j")
+        time.sleep(0.3)
+        os.write(master, b"e")
+        self.wait_for(master, "Now it is set for")
+        os.write(master, b"5d\r")
+        self.wait_for(master, "A note for then")
+        os.write(master, b" today\r")
+        self.wait_for(master, "Reminder set for")
+        one = next(x for x in self.items() if x["id"] == "r2")
+        self.assertEqual((one["note"], one["status"], one["session_id"], round((one["at"] - time.time()) / 86400)), ("ask for the invoice today", "set", "aaaa1111", 5))
+        # It comes last now, and it is still the selected one.
+        self.wait_for(master, "ask for the invoice today")
+        os.write(master, b"x")
+        self.wait_for(master, "Removed the reminder of Calendar repair.")
+        self.assertEqual(sorted(x["id"] for x in self.items()), ["r1", "r3"])
+
+    def test_a_proposal_is_set_or_dismissed_on_the_screen(self):
+        for key, left in ((b"y", ["set", "set", "set"]), (b"n", ["set", "set"])):
+            with self.subTest(key):
+                self.three()
+                master = self.open(rows=30)
+                self.wait_for(master, "topic 1.")
+                self.assertIn("Dismiss", "\n".join(self.screen(master)))
+                os.write(master, key)
+                self.wait_for(master, "Reminder set: Check CI" if key == b"y" else "Dismissed the proposal of Check CI.")
+                self.assertEqual([x["status"] for x in self.items()], left)
+                # On a reminder that is set, these two keys do nothing.
+                os.write(master, b"kkyn")
+                time.sleep(0.5)
+                self.assertEqual(len(self.items()), len(left))
+                os.write(master, b"\x1bq")
+                time.sleep(0.5)
+                self.end_share()
+
+    def test_on_a_phone_a_tap_on_the_clock_opens_the_screen_and_the_buttons_fit(self):
+        self.env["REX_BLOCK"] = "b1"
+        self.world(1, phone=True)
+        self.keep(("Retry the import after the cutover", 5, "look", {}))
+        master = self.open(rows=22, cols=48)
+        self.wait_for(master, "\u2615 off")
+        self.wait_for(master, "\u25f7 1\033[0m")
+        at = [m for m in re.findall(r"\x1b\[(\d+);(\d+)H\x1b\[2m(?:c )?\x1b\[0m\x1b\[2m\u25f7", self.seen)][-1]
+        self.seen = ""
+        os.write(master, b"\033[<0;%d;%dM" % (int(at[1]) + 1, int(at[0])))
+        self.wait_for(master, "Reminders")
+        self.wait_for(master, "Remove")
+        self.wait_for(master, "Esc back")
+        # The title gives way, and the state at the end of the line stays whole.
+        self.assertRegex("\n".join(self.text(master)), r"Retry the[^\n]*\u2026 +closed\n")
+        os.write(master, b"\033[<0;5;22M")
+        self.wait_for(master, "s shortcuts")
+
+    def test_both_keys_show_in_a_list_of_the_usual_width(self):
+        self.world(1)
+        self.keep(("Calendar repair", 5, "look", {}))
+        master = self.open(cols=self.agent.PANEL_COLS)
+        self.wait_for(master, "topic 1.")
+        os.write(master, b"\033[?997;1n")
+        self.wait_for(master, "\u2615 off")
+        self.wait_for(master, "Claude \u00b7 Tab")
+        self.settle(master)
+        self.assertRegex(self.seen, r"\x1b\[2mc \x1b\[0m\x1b\[2m\u25f7 1\x1b\[0m")
+        self.assertRegex(self.seen, r"\x1b\[2mw \x1b\[0m\x1b\[2m\u2615 off")
+
+    def test_the_screen_without_reminders(self):
+        self.world(1)
+        master = self.open()
+        self.wait_for(master, "\u2615 off")
+        self.assertNotIn("\u25f7", self.settle(master))
+        self.assertIn("No reminders. Press m on an agent", "\n".join(self.screen(master)))
+        os.write(master, b"\rexyn")
+        time.sleep(0.3)
+        os.write(master, b"\x1b")
+        self.wait_for(master, "s shortcuts")
+
+    def test_a_long_screen_keeps_the_selected_reminder_in_view(self):
+        self.world(1)
+        self.keep(*[("Agent %02d" % n, n, "a note that takes more than one line " * 4, {}) for n in range(1, 21)])
+        master = self.open(rows=20, cols=48)
+        self.wait_for(master, "topic 1.")
+        self.assertIn("Agent 01", "\n".join(self.screen(master)))
+        os.write(master, b"j" * 25)
+        self.wait_for(master, "Agent 20")
+        whole = "\n".join(self.text(master))
+        self.assertIn("Agent 20", whole)
+        self.assertNotIn("Agent 01", whole)
+        os.write(master, b"k" * 25)
+        self.seen = ""
+        self.wait_for(master, "Coming up")
+        self.assertIn("Agent 01", "\n".join(self.text(master)))
+
+    def test_the_clock_and_the_cup_share_the_room(self):
+        def shown(one, count, room):
+            clock, mug, gap = self.agent.switches(one, count, room, 1000)
+            return clock + " " * gap + mug
+
+        timed = {"on": True, "until": 1000 + 3900}
+        self.assertEqual([shown({}, 4, room) for room in (15, 14, 13, 10, 9, 7)],
+                         ["c \u25f7 4  w \u2615 off", "c \u25f7 4 w \u2615 off", "\u25f7 4 \u2615 off", "\u25f7 4 \u2615 off", "w \u2615 off", ""])
+        self.assertEqual([shown(timed, 4, room) for room in (18, 13, 12)],
+                         ["c \u25f7 4  w \u2615 1h 05m", "\u25f7 4 \u2615 1h 05m", "\u25f7 4 \u2615 on"])
+        self.assertEqual(shown({}, 0, 15), "w \u2615 off")
+
 
 CAFFEINATE = """#!/bin/sh
 echo "$$ $*" >> "$HOME/caffeinate.calls"

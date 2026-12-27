@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.50.0"
+VERSION = "1.51.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -3410,6 +3410,19 @@ def cup(one, room, now=None):
     return next((text for text in ("w ☕ " + word for word in words) if cells(text) <= room), "")
 
 
+def switches(one, count, room, now=None):
+    """The clock with the number of reminders, and the cup, for the cells that are free beside the buttons. Without reminders
+    there is no clock. In a small space the keys go first, because a finger needs none, and then the time of the cup."""
+    if count:
+        full, short = cup(one, 40, now)[4:], "on" if one.get("on") else "off"
+        for word in (full, short):
+            for clock, mug, gap in (("c %s %d", "w ☕ ", 2), ("c %s %d", "w ☕ ", 1), ("%s %d", "☕ ", 1)):
+                clock, mug = clock % (MARK["reminder"], count), mug + word
+                if cells(clock) + gap + cells(mug) <= room:
+                    return clock, mug, gap
+    return "", cup(one, room, now), 0
+
+
 def can_finish(row):
     """The agents that the user can wait for: they work, they have a question, or a task or a goal brings them back."""
     return not row.get("closed") and (own_state(row) in ("working", "needs you") or bool(
@@ -4185,7 +4198,7 @@ def cmd_ui(args):
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
              "help": False, "feet": [], "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
              "button": None, "codex": None, "aside": False, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "moved": 0, "hover": None, "touch": False, "shape": "default", "theme": None,
-             "picker": None, "proposals": [], "asked": None, "there": None, "log": None, "awake": awake(), "waking": None}
+             "picker": None, "proposals": [], "asked": None, "there": None, "log": None, "awake": awake(), "waking": None, "reminders": [], "coming": None}
     agents = [a for a in AGENTS if installed(a)]
     usage = {"running": False}
     home = my_rex_session()
@@ -4556,7 +4569,7 @@ def cmd_ui(args):
         with lock:
             if state["opening"] or state["starting"]:
                 return
-            state["help"], state["note"], state["past"], state["picker"], state["waking"] = False, "", None, None, None
+            state["help"], state["note"], state["past"], state["picker"], state["waking"], state["coming"] = False, "", None, None, None, None
             state["log"] = {"pages": rex_log.Pages(), "picked": 0, "first": 0, "lines": {}, "cols": 0}
         redraw.set()
 
@@ -4877,6 +4890,8 @@ def cmd_ui(args):
         waking = state["waking"]
         if waking:
             return draw_awake(waking, cols, height)
+        if state["coming"]:
+            return draw_coming(state["coming"], cols, height)
         log = state["log"]
         if log:
             return draw_log(log, cols, height)
@@ -4891,7 +4906,7 @@ def cmd_ui(args):
             tint = TINTS[state["theme"]][0] if state["theme"] else None
             touch, hovered, held = state["touch"], state["hover"], state["awake"]
             asking = state["proposals"][0] if state["proposals"] and not opening else None
-            more = len(state["proposals"]) - 1
+            more, dated = len(state["proposals"]) - 1, state["reminders"]
 
         def age(r):
             return age_text(now - r["since"]) if r.get("since") else "-"
@@ -5049,13 +5064,16 @@ def cmd_ui(args):
             tail = waits[1] if waits else "%s · Tab" % TITLES[chosen] if len(agents) > 1 else ""
             # The cup stands at the right end, under the ages. It takes the room that the text beside the buttons leaves.
             # On a phone the mark of the orchestrator stays, without its words.
-            least = cells("w ☕ off")
+            # With reminders, their clock stands before the cup. "Claude" is enough then, so that both keys stay in a list of the usual width.
+            if dated and not waits and tail and x + 3 + len(tail) + cells(" ".join(switches(held, len(dated), cols, now)[:2])) + 1 > cols:
+                tail = tail.replace("Claude Code", "Claude")
+            least = cells("%s %d ☕ off" % (MARK["reminder"], len(dated)) if dated else "w ☕ off")
             if waits and x + 3 + len(tail) + least > cols >= x + 4 + least:
                 tail = tail[0]
             elif not waits and x + 3 + len(tail) + least > cols >= x + 1 + least:
                 tail = ""
             used = x + 1 + len(tail) if tail and x + 1 + len(tail) < cols else x - 1
-            mug = cup(held, cols - 2 - used, now)
+            clock, mug, gap = switches(held, len(dated), cols - 2 - used, now)
             if tail and x + 1 + len(tail) < cols:
                 drawn[1] += " \033[%sm%s\033[0m" % (waits[0] if waits else "2", tail)
                 found.append([x + 1, x + 1 + len(tail), "ask" if waits else "switch"])
@@ -5065,7 +5083,14 @@ def cmd_ui(args):
             out.append("\033[%d;2H%s\033[K" % (y + 1 if framed else y, crop(drawn[1], cols - 2)))
             if mug:
                 at = cols - 1 - cells(mug)
-                out.append("\033[%d;%dH\033[2mw\033[0m \033[%sm%s\033[0m" % (y + 1 if framed else y, at, "36" if held.get("on") else "2", mug[2:]))
+                key, sign = ("w ", mug[2:]) if mug.startswith("w ") else ("", mug)
+                out.append("\033[%d;%dH\033[2m%s\033[0m\033[%sm%s\033[0m" % (y + 1 if framed else y, at, key, "36" if held.get("on") else "2", sign))
+                if clock:
+                    left = at - gap - cells(clock)
+                    key, sign = ("c ", clock[2:]) if clock.startswith("c ") else ("", clock)
+                    calls = any(x.get("status") == "proposed" or x["at"] <= now for x in dated)
+                    out.append("\033[%d;%dH\033[2m%s\033[0m\033[%sm%s\033[0m" % (y + 1 if framed else y, left, key, COLOR["reminder"] if calls else "2", sign))
+                    found.append([left, at - 1, CLOCK_SPOT])
                 found.append([at, at + cells(mug), AWAKE_SPOT])
             taps = (range(y, y + 3) if framed else range(y - 1, min(y + 2, end + 1)), found)
         for n, line in enumerate(usage_lines):
@@ -5319,8 +5344,9 @@ def cmd_ui(args):
             return
 
         def run():
+            pane = None
             try:
-                note = wake_closed(row, home)[1]
+                pane, note = wake_closed(row, home)
                 if note is None:
                     note = "This conversation is not in the history, so it cannot open again. Press x to remove %s." % (
                         "the reminder" if row.get("reminder") else "its line")
@@ -5328,6 +5354,8 @@ def cmd_ui(args):
                 note = str(e) if isinstance(e, RexError) else "The conversation did not open. Try again."
             with lock:
                 state["starting"], state["note"] = False, note
+                if pane:
+                    state["coming"] = None
             dirty.set()
             redraw.set()
 
@@ -5338,7 +5366,7 @@ def cmd_ui(args):
             return next((r for r in state["rows"] if row_key(r) == state["selected"]), None)
 
     def pick(row=None, proposal=None):
-        """The m key, or e on a proposal: choose when the session comes back, then write a note."""
+        """The m key, or e on a proposal or on a line of the reminders: choose when the session comes back, then write a note."""
         if row is None and proposal is None:
             return
         with lock:
@@ -5369,7 +5397,7 @@ def cmd_ui(args):
         try:
             if one["proposal"]:
                 item = accept_reminder(one["proposal"]["id"], at, note)
-                done = "Reminder set for %s" % when_text(at) if item else "That proposal is gone."
+                done = "Reminder set for %s" % when_text(at) if item else "That reminder is gone."
             else:
                 if one["row"].get("closed") and one["row"].get("reminder"):
                     drop_reminders(lambda x: x.get("id") == one["row"]["reminder"]["id"])
@@ -5438,7 +5466,8 @@ def cmd_ui(args):
         lines, hit = [(title, None)], {}
         if one["step"] == "when":
             if one["proposal"]:
-                lines.append(("\033[2m The agent proposed %s.\033[0m" % when_text(one["proposal"]["at"], now), None))
+                lines.append(("\033[2m %s %s.\033[0m" % ("The agent proposed" if one["proposal"].get("status") == "proposed" else "Now it is set for",
+                                                        when_text(one["proposal"]["at"], now)), None))
             lines.append(("", None))
             for n, (label, words) in enumerate(PRESETS):
                 at = parse_when(words, now)
@@ -5587,18 +5616,19 @@ def cmd_ui(args):
         if mark == state.get("rmark") and not force:
             return
         state["rmark"] = mark
-        found = [x for x in reminders() if x.get("status") == "proposed"] if mark else []
+        found = reminders() if mark else []
+        every = sorted(found, key=lambda x: (x.get("status") != "proposed", x["at"]))
         with lock:
-            changed = [x["id"] for x in found] != [x["id"] for x in state["proposals"]]
-            state["proposals"] = found
+            changed, state["reminders"] = every != state["reminders"], every
+            state["proposals"] = [x for x in found if x.get("status") == "proposed"]
         if changed:
             redraw.set()
         dirty.set()
 
-    def answer(how):
+    def answer(how, one=None):
         """y sets the proposal, e changes its time first, n dismisses it."""
         with lock:
-            one = state["proposals"][0] if state["proposals"] else None
+            one = one or (state["proposals"][0] if state["proposals"] else None)
         if one is None:
             return
         if how == "change":
@@ -5616,6 +5646,192 @@ def cmd_ui(args):
             state["note"] = done
         look_at_proposals(True)
         redraw.set()
+
+    def open_coming():
+        """The c key, or a tap on the clock: every reminder and proposal, also of the agents that sleep or are closed."""
+        with lock:
+            if state["opening"] or state["starting"]:
+                return
+            state["help"], state["note"] = False, ""
+            state["coming"] = {"picked": None, "at": 0, "first": 0}
+        redraw.set()
+
+    def leave_coming():
+        with lock:
+            state["coming"], state["note"] = None, ""
+        redraw.set()
+
+    def picked_reminder():
+        """The selected reminder. When it is gone, the one that took its place."""
+        one, items = state["coming"], state["reminders"]
+        if not items:
+            return None
+        at = next((n for n, x in enumerate(items) if x.get("id") == one["picked"]), min(one["at"], len(items) - 1))
+        one["at"], one["picked"] = at, items[at].get("id")
+        return items[at]
+
+    def row_of(item):
+        with lock:
+            return next((r for r in state["rows"] if belongs(item, r)), None)
+
+    def open_reminder(item):
+        """Go to the agent, or continue its closed conversation in a new tab. Only a reminder that is due is done then."""
+        row = row_of(item)
+        if DEMO and (row is None or row.get("closed")):
+            return
+        mine = {"id": item["id"], "due": item["at"] <= time.time()} if item.get("status") == "set" else None
+        if row and not row.get("closed"):
+            try:
+                clear_due({"reminder": mine})
+            except OSError:
+                pass
+            leave_coming()
+            go(row_key(row))
+        else:
+            wake({"name": item.get("name") or "session", "topic": item.get("topic") or "", "session_id": item.get("session_id"),
+                  "closed": True, "reminder": mine or {"id": item["id"], "due": False}})
+
+    def remove_reminder(item):
+        try:
+            gone = drop_reminders(lambda x: x.get("id") == item["id"])
+            note = "Removed the reminder of %s." % (item.get("topic") or item.get("name")) if gone else ""
+        except OSError as e:
+            note = str(e)
+        with lock:
+            state["note"] = note
+        look_at_proposals(True)
+        redraw.set()
+
+    def act_coming(does):
+        with lock:
+            item = picked_reminder()
+        if item is None or state["starting"]:
+            return
+        proposed = item.get("status") == "proposed"
+        if does == "open":
+            open_reminder(item)
+        elif does == "change":
+            pick(proposal=item)
+        elif does == "accept" and proposed:
+            answer("accept", item)
+        elif does in ("dismiss", "remove") and proposed:
+            answer("dismiss", item)
+        elif does == "remove":
+            remove_reminder(item)
+
+    def step_coming(step):
+        with lock:
+            one, items = state["coming"], state["reminders"]
+            if picked_reminder():
+                one["at"] = max(0, min(len(items) - 1, one["at"] + step))
+                one["picked"], state["note"] = items[one["at"]].get("id"), ""
+        redraw.set()
+
+    def type_coming(token):
+        steps = {"\x1b[A": -1, "\x1bOA": -1, "k": -1, "\x1b[B": 1, "\x1bOB": 1, "j": 1, "\x1b[5~": -10, "\x1b[6~": 10}
+        does = {"\r": "open", "\n": "open", "e": "change", "m": "change", "y": "accept", "n": "dismiss", "x": "remove"}
+        if token in ("\x1b[200~", "\x1b[201~"):
+            state["pasting"] = token == "\x1b[200~"
+        elif state["pasting"]:
+            return
+        elif token in ("\x1b", "\x03", "c", "q"):
+            leave_coming()
+        elif token in steps:
+            step_coming(steps[token])
+        elif token in does:
+            act_coming(does[token])
+
+    def tap_coming(button, x, y, down):
+        """The first click on a reminder selects it, and the second one opens its agent."""
+        if button & 64:
+            step_coming(1 if button & 1 else -1)
+        elif button & 32:
+            state["mouse"] = (x, y)
+        elif down and button & 3 == 0:
+            does, rid = under(x, y)
+            if does == "back":
+                leave_coming()
+            elif does == "go" and rid != state["coming"]["picked"]:
+                with lock:
+                    state["coming"]["picked"], state["note"] = rid, ""
+                redraw.set()
+            elif does:
+                act_coming("open" if does == "go" else does)
+
+    def draw_coming(one, cols, height):
+        now = time.time()
+        with lock:
+            picked, items, note, touch = picked_reminder(), list(state["reminders"]), state["note"], state["touch"]
+            tint = TINTS[state["theme"]][0] if state["theme"] else None
+        asks = sum(1 for x in items if x.get("status") == "proposed")
+        head = "\033[1m Reminders\033[0m\033[2m · %d set%s\033[0m" % (len(items) - asks, " · %d proposed" % asks if asks else "")
+        compact = height <= 6
+        framed = not compact and not tint and height >= BOXED and row_of_buttons(ASKED_BUTTONS, True, cols)[1][-1][1] <= cols
+        body = max(1, height - 1 - (0 if compact else 6 if framed else 3))
+        wide = max([len(when_text(x["at"], now)) for x in items] or [0]) if cols >= 60 else 0
+        mixed = len({x.get("agent") for x in items}) > 1
+
+        def listing(airy):
+            lines, group = [], None
+            for x in items:
+                proposed, due = x.get("status") == "proposed", x["at"] <= now
+                title = "Waits for your answer" if proposed else "Due" if due else "Coming up"
+                if title != group:
+                    group = title
+                    lines += [("", None)] if airy else []
+                    lines.append((" \033[%sm%s\033[0m" % ("2" if title == "Coming up" else COLOR["reminder"], title), None))
+                row = row_of(x)
+                when, tail = when_text(x["at"], now).ljust(wide), own_state(row) if row and (row.get("rex") or row.get("asleep")) else "closed"
+                tail = "%s · %s" % (x["agent"], tail) if mixed and x.get("agent") else tail
+                room = cols - 9 - len(when) - len(tail)
+                if room < TOPIC:
+                    room, tail = room + len(tail), ""
+                here = x is picked
+                name = "".join(c if c.isprintable() else " " for c in x.get("topic") or x.get("name") or "session")
+                left = " \033[%sm%s\033[0m %s  \033[%sm%s\033[0m" % (COLOR["reminder"] if proposed or due else "2", MARK["reminder"], when,
+                                                                     "7" if here and not tint else "0", clip(name, max(4, room)))
+                lines.append((spread(left, "\033[2m%s\033[0m " % tail, cols - 1, tint if here else None), x["id"]))
+                text = "".join(c if c.isprintable() else " " for c in x.get("note") or "").strip()
+                lines += [("   \033[2m%s\033[0m" % part, x["id"]) for part in (wrapped(text, max(10, cols - 5)) if text else [])]
+                lines += [("", x["id"])] if touch else []
+            return lines
+
+        lines = listing(True)
+        if len(lines) > body:
+            lines = listing(False)
+        if not items:
+            lines = [("", None)] + [("\033[2m %s\033[0m" % part, None) for part in wrapped(
+                "No reminders. Press m on an agent in the list, and it comes back at the time you pick. Your agents propose reminders too.", max(10, cols - 3))]
+        # The selected reminder stays on the screen as a whole, and its group title too when it is the first one.
+        mine = [n for n, (_, rid) in enumerate(lines) if picked and rid == picked["id"]] or [0]
+        top = mine[0] if mine[0] > 2 else 0
+        first = min(max(min(one["first"], top), mine[-1] - body + 1), mine[0])
+        one["first"] = first = max(0, min(first, len(lines) - body))
+        out, hit, taps = ["\033[H", crop(head, cols - 1) + "\033[K\r\n"], {}, ((), [])
+        for y, (line, rid) in enumerate(lines[first:first + body], 2):
+            out.append(crop(line, cols - 1) + "\033[K" + ("\r\n" if y < height else ""))
+            if rid:
+                hit[y] = [(1, cols, rid)]
+        out.append("\033[J")
+        if not compact:
+            y = height - (4 if framed else 1)
+            if picked:
+                buttons = ASKED_BUTTONS if picked.get("status") == "proposed" else SET_BUTTONS
+                drawn, places, _ = row_of_buttons(buttons, framed, cols)
+                if places[-1][1] > cols:
+                    drawn, places, _ = row_of_buttons(buttons, framed, 0)
+                if places[-1][1] > cols:
+                    # A second tap on the line opens the agent too.
+                    drawn, places, _ = row_of_buttons(buttons[1:], framed, 0)
+                for n in (0, 1, 2) if framed else (1,):
+                    out.append("\033[%d;2H%s\033[K" % (y + n if framed else y, crop(drawn[n] if n == 1 else "\033[2m%s\033[0m" % drawn[n], cols - 2)))
+                taps = (range(y, y + 3) if framed else range(y, y + 1), places)
+            out.append("\033[%d;1H\033[2m %s\033[0m\033[K" % (height, clip(note or "Esc back", max(10, cols - 2))))
+        with lock:
+            state["button"], state["feet"] = None, [] if compact else [(height, 1, cols, "back")]
+            state["hit"], state["taps"] = hit, taps
+        sys.stdout.write("".join(out))
+        sys.stdout.flush()
 
     def move(step):
         order = keys()
@@ -5757,6 +5973,12 @@ def cmd_ui(args):
                 elif token != "\x1b" or data == token:
                     type_awake(token)
                 continue
+            if state["coming"]:
+                if mouse:
+                    tap_coming(int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3)), mouse.group(4) == "M")
+                elif token != "\x1b" or data == token:
+                    type_coming(token)
+                continue
             if state["log"]:
                 if mouse:
                     tap_log(int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3)), mouse.group(4) == "M")
@@ -5805,6 +6027,8 @@ def cmd_ui(args):
                         go_there()
                     elif does == AWAKE_SPOT:
                         open_awake()
+                    elif does == CLOCK_SPOT:
+                        open_coming()
                     elif does == "go":
                         go(key)
                     elif does in ("accept", "change", "dismiss"):
@@ -5880,6 +6104,8 @@ def cmd_ui(args):
                 go_there()
             elif token == "w":
                 open_awake()
+            elif token == "c":
+                open_coming()
             elif token == "g":
                 view = (project_view() + 1) % 3
                 try:
@@ -5999,6 +6225,7 @@ SHORTCUTS = (
     ("i", "make the selected agent idle: it sleeps in 2 hours; i again: now"),
     ("m", "remind me: bring the selected agent back later"),
     ("x", "remove the reminder of the selected agent, or the line of an idle one"),
+    ("c", "all reminders: open the agent, change the time, or remove one"),
     ("w", "keep the Mac awake: for a time, or until an agent is done"),
     ("y e n", "set, change or dismiss a reminder that an agent proposes"),
     ("g", "show or hide project names"),
@@ -6011,12 +6238,15 @@ SHORTCUTS = (
 SIDE = "side"
 THERE = "there"
 AWAKE_SPOT = "awake"
+CLOCK_SPOT = "clock"
 # A narrow pane, such as one on a phone, has no Cmd key and room for the start of the line only.
 FOOTERS = ("Cmd+R focus · a activity · l conversations · s shortcuts", "a activity · l conversations · s shortcuts", "s shortcuts · a activity · l conversations")
 # What the shortcut of Rex pastes into the list, to open and to close the activity log there.
 OPEN_LOG, SHUT_LOG = "rex-agent:open-log", "rex-agent:shut-log"
 BUTTONS = (("n", "New agent", "New", "new"), ("o", "Orchestrate", "Orchestrate", "ask"))
 PAST_BUTTONS = (("Enter", "Continue", "Continue", "continue"), ("Tab", "Open a copy", "Copy", "copy"), ("^R", "Remind me", "Remind", "remind"))
+SET_BUTTONS = (("Enter", "Open", "Open", "open"), ("e", "Change", "Time", "change"), ("x", "Remove", "Remove", "remove"))
+ASKED_BUTTONS = (("Enter", "Open", "Open", "open"), ("y", "Set", "Set", "accept"), ("e", "Change", "Time", "change"), ("n", "Dismiss", "No", "dismiss"))
 INPUT_MARKS = {"working": ("36", "● working"), "needs you": ("1;33", "▲ needs you"), "error": ("1;31", "✖ failed"), "done": ("32", "✔ answered")}
 MAX_SESSIONS = 25
 FRAMED = 36
