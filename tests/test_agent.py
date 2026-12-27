@@ -4724,8 +4724,8 @@ class Outside(World):
     open, wait_for, until, screen = List.open, List.wait_for, List.until, Reminders.screen
 
 
-    def app(self, entrypoint="claude-desktop", status="idle", cwd=None):
-        self.world(1)
+    def app(self, entrypoint="claude-desktop", status="idle", cwd=None, web="session_1a", **more):
+        self.world(1, **more)
         self.link = os.path.join(self.home, "opened")
         path = os.path.join(self.home, "tools", "open")
         with open(path, "w") as f:
@@ -4742,7 +4742,7 @@ class Outside(World):
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "%d.json" % pid), "w") as f:
             json.dump({"pid": pid, "sessionId": "c1", "name": "Baby nap", "cwd": self.cwd, "status": status, "entrypoint": entrypoint,
-                       "hostSessionId": "local_1-a"}, f)
+                       "hostSessionId": "local_1-a", "bridgeSessionId": web}, f)
         return pid
 
     def copies(self):
@@ -4790,6 +4790,28 @@ class Outside(World):
                 with open(self.link) as f:
                     self.assertEqual(f.read(), "claude://code/continue?session=local_1-a\n")
                 self.assertEqual(self.copies(), [])
+                os.remove(self.link)
+                shutil.rmtree(os.path.join(self.home, ".claude", "sessions"))
+
+    def test_from_a_phone_it_opens_on_the_phone(self):
+        self.app(phone=True)
+        master = self.ask(rows=44, cols=48)
+        self.wait_for(master, "on this device")
+        os.write(master, b"a")
+        self.until(lambda: self.get().get("shown") == "https://claude.ai/code/session_1a")
+        time.sleep(0.3)
+        self.assertFalse(os.path.exists(self.link))
+        self.assertEqual(self.copies(), [])
+
+    def test_from_a_phone_it_says_when_it_opens_on_the_mac(self):
+        for web in (None, "session_1/../x"):
+            with self.subTest(web):
+                self.app(phone=True, web=web)
+                master = self.ask(rows=44, cols=48)
+                self.wait_for(master, "on your Mac")
+                os.write(master, b"a")
+                self.until(lambda: os.path.exists(self.link))
+                self.assertNotIn("claude.ai", str(self.get().get("shown")))
                 os.remove(self.link)
                 shutil.rmtree(os.path.join(self.home, ".claude", "sessions"))
 
