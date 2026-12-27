@@ -6634,6 +6634,7 @@ The message can be about the other agents, about earlier work, or about somethin
 
 BRIEF_FILE = "Before you answer the first message, read the file %s. It describes the user's other agents and how to reach them."
 BRIEF_SANDBOX = """
+- An agent from `rex-agent start` is a full agent in a tab of the user, and no sub-agent. These instructions explicitly ask you to delegate with it: work in another project, and each large separate part of your own work.
 - `rex-agent` talks to the Rex app, and the sandbox of Codex blocks that. When a command fails for this reason, ask to run it outside the sandbox. `rex-agent log` is the exception: when the sandbox blocks a note, go on without it. rex-agent then notes the start of your last reply itself."""
 
 
