@@ -1187,7 +1187,7 @@ mv "$HOME/next" %s
         self.until(lambda: glob.glob(self.cache("list-*.json")), master=master)
         world["panes"][1]["state"] = "done"
         self.put(world)
-        os.write(master, b"r")
+        os.write(master, b"\x0c")
         self.wait_for(master, "Done")
         self.seen = ""
         deadline = time.time() + 6
@@ -1371,7 +1371,7 @@ mv "$HOME/next" %s
         os.kill(pid, signal.SIGSTOP)
         try:
             self.world(2)
-            os.write(lists[0], b"r")
+            os.write(lists[0], b"\x0c")
             for master in lists:
                 self.wait_for(master, "topic 2.", 15)
             self.assertEqual(self.sharing(), pid)
@@ -1972,7 +1972,7 @@ mv "$HOME/next" %s
             next(p for p in world["panes"] if p["block"] == pane["block"]).update(more)
             self.put(world)
             self.seen = ""
-            os.write(master, b"r")
+            os.write(master, b"\x0c")
 
         # It works on the message. It is no session of the list.
         self.until(lambda: self.seen.rstrip().endswith("s shortcuts\033[0m\033[K"), master=master)
@@ -2171,7 +2171,7 @@ mv "$HOME/next" %s
         world = self.get()
         world["panes"] = [p for p in world["panes"] if p["block"] != "b1"]
         self.put(world)
-        os.write(master, b"r")
+        os.write(master, b"\x0c")
         self.until(lambda: not os.path.lexists(old) and not os.path.exists(self.cache("moved.json")), master=master)
         self.assertTrue(os.path.isdir(new))
 
@@ -2248,6 +2248,12 @@ mv "$HOME/next" %s
                 self.seen += os.read(master, 65536).decode("utf-8", "ignore")
         return re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", self.seen[self.seen.rindex("\033[H"):])
 
+    def whole(self, master):
+        """The lines of the last screen that was drawn to its end. A busy Mac can stop the reading in the middle of one."""
+        List.settle(self, master)
+        drawn = [part for part in self.seen.split("\033[H")[1:] if "\033[J" in part]
+        return [re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line).rstrip() for line in drawn[-1].split("\r\n")]
+
     def test_l_shows_the_closed_sessions_of_both_agents(self):
         master = self.past()
         shown = self.settle(master, 0.1)
@@ -2269,7 +2275,7 @@ mv "$HOME/next" %s
         self.assertEqual(len(self.claudes()), 1)
 
     def wait_for_list(self, master):
-        os.write(master, b"r")
+        os.write(master, b"\x0c")
         self.wait_for(master, "topic 1.")
         self.wait_for(master, "l conversations · s shortcuts")
 
@@ -3523,7 +3529,7 @@ class Asleep(World):
         self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (2, [], []))
         # Rex keeps that report, so the agent is idle now. The second i lets it sleep.
         self.change("b1", state="idle")
-        os.write(master, b"r")
+        os.write(master, b"\x0c")
         self.until(lambda: "Done" not in self.settle(master, 0.3), master=master)
         os.write(master, b"i")
         self.until(lambda: [p["block"] for p in self.claudes()] == ["b2"], master=master)
@@ -4180,10 +4186,10 @@ class Offer(World):
         self.run_agent("start", "--here", "b1", REX_BLOCK="")
         self.assertEqual(self.noted()["from"], os.path.realpath(shop))
 
-    def in_the_list(self, agent, box, take):
-        """The list stands in the tab of the new agent. It shows the offer, and a key or a click takes it."""
+    def offers(self, agent, box, sessions=1, **size):
+        """The list stands in the tab of the new agent and shows the offer."""
         shop = Places.repository(self, "shop")
-        self.world(1, screen=box)
+        self.world(sessions, screen=box)
         world = self.get()
         world["panes"][1].update(window="w0", dir=os.path.join(self.home, "rex-agents"), runs=agent, title="")
         world["new_runs"] = agent
@@ -4191,16 +4197,39 @@ class Offer(World):
         os.makedirs(self.cache(""), exist_ok=True)
         with open(self.cache("new-agent.json"), "w") as f:
             json.dump({"block": "b1", "agent": agent, "dir": os.path.join(self.home, "rex-agents"), "at": time.time(), "from": os.path.realpath(shop)}, f)
-        master = self.open()
+        master = self.open(**size)
         self.wait_for(master, "Start in shop instead")
-        os.write(master, take)
+        return master, shop
+
+    def in_the_list(self, agent, box, take):
+        """A key or a click takes the offer."""
+        master, shop = self.offers(agent, box)
+        lines = List.whole(self, master)
+        at = next(n for n, line in enumerate(lines, 1) if "Start in shop instead" in line)
+        # It is the last line, below the last agent and an empty line.
+        self.assertEqual((lines[at - 2].strip(), lines[at - 4].strip()), ("", "Idle"))
+        os.write(master, take(at))
         self.until(lambda: [(p.get("command", [""])[0], p["dir"]) for p in self.claudes()] == [(agent, os.path.realpath(shop))], master=master)
 
     def test_the_list_shows_the_offer_and_t_takes_it(self):
-        self.in_the_list("claude", "❯ ", b"t")
+        self.in_the_list("claude", "❯ ", lambda line: b"t")
 
     def test_a_click_on_the_offer_beside_codex_takes_it(self):
-        self.in_the_list("codex", "› ", b"\033[<0;8;2M\033[<0;8;2m")
+        self.in_the_list("codex", "› ", lambda line: b"\033[<0;8;%dM\033[<0;8;%dm" % (line, line))
+
+    def stays_visible(self, rows):
+        master, _ = self.offers("codex", "› ", sessions=20, rows=rows)
+        os.write(master, b"j" * 25)
+        lines = List.whole(self, master)
+        at = next(n for n, line in enumerate(lines) if "Start in shop instead" in line)
+        self.assertRegex(lines[at - 1], r"topic \d+")
+        self.assertLess(at, rows)
+
+    def test_the_offer_stays_visible_in_a_long_list(self):
+        self.stays_visible(16)
+
+    def test_the_offer_stays_visible_in_a_low_pane(self):
+        self.stays_visible(6)
 
 
 class Reminders(World):
@@ -4407,19 +4436,19 @@ class Reminders(World):
     def screen(self, master):
         """The lines of the reminders screen, without their styles."""
         self.seen = ""
-        os.write(master, b"c")
+        os.write(master, b"r")
         self.wait_for(master, "Esc back")
         return self.text(master)
 
     def text(self, master):
-        return [re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line).rstrip() for line in self.settle(master).rpartition("\033[H")[2].split("\r\n")]
+        return List.whole(self, master)
 
     def three(self, **more):
         self.world(1)
         self.keep(("claude-900001", 48, "retry the password", {}), ("Calendar repair", 5, "ask for the invoice", dict({"session_id": "aaaa1111"}, **more)),
                   ("Check CI", 24, "is it green", {"status": "proposed", "agent": "codex"}))
 
-    def test_c_shows_every_reminder_by_date_also_of_closed_agents(self):
+    def test_r_shows_every_reminder_by_date_also_of_closed_agents(self):
         self.three()
         master = self.open(rows=30)
         self.wait_for(master, "proposes a reminder")
@@ -4433,7 +4462,7 @@ class Reminders(World):
         self.assertEqual(order, sorted(order))
         self.assertIn("claude \u00b7 closed", next(line for line in lines if "Calendar" in line))
         self.assertIn("claude \u00b7 idle", next(line for line in lines if "claude-900001" in line))
-        for key in (b"\x1b", b"c"):
+        for key in (b"\x1b", b"r"):
             self.seen = ""
             os.write(master, key)
             self.wait_for(master, "s shortcuts")
@@ -4503,9 +4532,55 @@ class Reminders(World):
         self.assertEqual((one["note"], one["status"], one["session_id"], round((one["at"] - time.time()) / 86400)), ("ask for the invoice today", "set", "aaaa1111", 5))
         # It comes last now, and it is still the selected one.
         self.wait_for(master, "ask for the invoice today")
+        for key in (b"n", b"\x1b", b"xj"):
+            os.write(master, b"x")
+            self.wait_for(master, "Remove the reminder of Calendar repair?")
+            os.write(master, key)
+            self.seen = ""
+            self.wait_for(master, "Esc back")
+            self.assertEqual(len(self.items()), 3)
         os.write(master, b"x")
+        self.wait_for(master, "Remove the reminder of Calendar repair?")
+        os.write(master, b"y")
         self.wait_for(master, "Removed the reminder of Calendar repair.")
         self.assertEqual(sorted(x["id"] for x in self.items()), ["r1", "r3"])
+
+    def test_x_in_the_list_asks_before_it_removes_a_reminder(self):
+        self.world(1)
+        self.keep(("claude-900001", 5, "look", {}))
+        master = self.open()
+        self.wait_for(master, "\u25f7 \u00b7 ")
+        os.write(master, b"\x1b[B")
+        for key, left in ((b"n", 1), (b"y", 0)):
+            time.sleep(0.3)
+            self.seen = ""
+            os.write(master, b"x")
+            self.wait_for(master, "Remove the reminder of claude-900001?")
+            self.assertEqual(len(self.items()), 1)
+            self.seen = ""
+            os.write(master, key)
+            # The list comes back after the answer.
+            self.wait_for(master, "\u2615")
+            self.assertEqual(len(self.items()), left)
+
+    def test_the_buttons_of_the_question_take_a_tap(self):
+        self.world(1)
+        self.keep(("Calendar repair", 5, "look", {}))
+        master = self.open(rows=30)
+        self.wait_for(master, "topic 1.")
+        self.screen(master)
+        for button, left in (("Keep", 1), ("Remove", 0)):
+            self.seen = ""
+            os.write(master, b"x")
+            self.wait_for(master, "Remove the reminder of")
+            # The three lines of the buttons begin four lines above the last one, with their names in the second of them.
+            row = 27
+            column = next(line for line in reversed(self.seen.split("\x1b[%d;2H" % row)) if "Keep" in line)
+            column = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", column).index(button) + 2
+            os.write(master, b"\033[<0;%d;%dM" % (column, row))
+            self.until(lambda: len(self.items()) == left, master=master)
+            time.sleep(0.4)
+            self.assertEqual(len(self.items()), left)
 
     def test_a_proposal_is_set_or_dismissed_on_the_screen(self):
         for key, left in ((b"y", ["set", "set", "set"]), (b"n", ["set", "set"])):
@@ -4530,9 +4605,9 @@ class Reminders(World):
         self.world(1, phone=True)
         self.keep(("Retry the import after the cutover", 5, "look", {}))
         master = self.open(rows=22, cols=48)
-        self.wait_for(master, "\u2615 off")
+        self.wait_for(master, "\u2615off")
         self.wait_for(master, "\u25f7 1\033[0m")
-        at = [m for m in re.findall(r"\x1b\[(\d+);(\d+)H\x1b\[2m(?:c )?\x1b\[0m\x1b\[2m\u25f7", self.seen)][-1]
+        at = [m for m in re.findall(r"\x1b\[(\d+);(\d+)H\x1b\[2m(?:r )?\x1b\[0m\x1b\[2m\u25f7", self.seen)][-1]
         self.seen = ""
         os.write(master, b"\033[<0;%d;%dM" % (int(at[1]) + 1, int(at[0])))
         self.wait_for(master, "Reminders")
@@ -4549,16 +4624,16 @@ class Reminders(World):
         master = self.open(cols=self.agent.PANEL_COLS)
         self.wait_for(master, "topic 1.")
         os.write(master, b"\033[?997;1n")
-        self.wait_for(master, "\u2615 off")
+        self.wait_for(master, "\u2615off")
         self.wait_for(master, "Claude \u00b7 Tab")
         self.settle(master)
-        self.assertRegex(self.seen, r"\x1b\[2mc \x1b\[0m\x1b\[2m\u25f7 1\x1b\[0m")
-        self.assertRegex(self.seen, r"\x1b\[2mw \x1b\[0m\x1b\[2m\u2615 off")
+        self.assertRegex(self.seen, r"\x1b\[2mr \x1b\[0m\x1b\[2m\u25f7 1\x1b\[0m")
+        self.assertRegex(self.seen, r"\x1b\[2mw \x1b\[0m\x1b\[2m\u2615off")
 
     def test_the_screen_without_reminders(self):
         self.world(1)
         master = self.open()
-        self.wait_for(master, "\u2615 off")
+        self.wait_for(master, "\u2615off")
         self.assertNotIn("\u25f7", self.settle(master))
         self.assertIn("No reminders. Press m on an agent", "\n".join(self.screen(master)))
         os.write(master, b"\rexyn")
@@ -4588,11 +4663,11 @@ class Reminders(World):
             return clock + " " * gap + mug
 
         timed = {"on": True, "until": 1000 + 3900}
-        self.assertEqual([shown({}, 4, room) for room in (15, 14, 13, 10, 9, 7)],
-                         ["c \u25f7 4  w \u2615 off", "c \u25f7 4 w \u2615 off", "\u25f7 4 \u2615 off", "\u25f7 4 \u2615 off", "w \u2615 off", ""])
-        self.assertEqual([shown(timed, 4, room) for room in (18, 13, 12)],
-                         ["c \u25f7 4  w \u2615 1h 05m", "\u25f7 4 \u2615 1h 05m", "\u25f7 4 \u2615 on"])
-        self.assertEqual(shown({}, 0, 15), "w \u2615 off")
+        self.assertEqual([shown({}, 4, room) for room in (14, 13, 12, 9, 8, 6)],
+                         ["r \u25f7 4  w \u2615off", "r \u25f7 4 w \u2615off", "\u25f7 4 \u2615off", "\u25f7 4 \u2615off", "w \u2615off", ""])
+        self.assertEqual([shown(timed, 4, room) for room in (17, 12, 11)],
+                         ["r \u25f7 4  w \u26151h 05m", "\u25f7 4 \u26151h 05m", "\u25f7 4 \u2615on"])
+        self.assertEqual(shown({}, 0, 15), "w \u2615off")
 
 
 CAFFEINATE = """#!/bin/sh
@@ -4631,7 +4706,7 @@ class Awake(World):
                     dir=self.home + "/shop", at=self.stamp())
         master = self.open()
         self.wait_for(master, "Fix the cart")
-        self.wait_for(master, "\u2615 off")
+        self.wait_for(master, "\u2615off")
         return master
 
     def stamp(self, ago=60):
@@ -4667,14 +4742,14 @@ class Awake(World):
         master = self.start()
         self.assertEqual(self.held(), [])
         self.choose(master, b"2")
-        self.wait_for(master, "\u2615 5h 00m")
+        self.wait_for(master, "\u26155h 00m")
         self.assertEqual(self.held()[0][:2], ["-i", "-w"])
         self.seen = ""
         os.write(master, b"w")
         self.wait_for(master, "Turn off")
         os.write(master, b"1")
         self.until(lambda: not self.held(), master=master)
-        self.wait_for(master, "\u2615 off")
+        self.wait_for(master, "\u2615off")
 
     def test_it_ends_when_the_time_is_over(self):
         master = self.start()
@@ -4684,7 +4759,7 @@ class Awake(World):
         with open(self.file() + ".new", "w") as f:
             json.dump(dict(one, until=time.time() + 1), f)
         os.replace(self.file() + ".new", self.file())
-        os.write(master, b"r")
+        os.write(master, b"\x0c")
         self.until(lambda: not self.held(), master=master)
         self.wait_for(master, "The Mac can sleep again: the time is over.")
 
@@ -4693,7 +4768,7 @@ class Awake(World):
             with self.subTest(runs):
                 master = self.start(runs=runs)
                 self.choose(master, b"4")
-                self.wait_for(master, "\u2615 1 agent")
+                self.wait_for(master, "\u26151 agent")
                 os.write(master, b"w")
                 self.wait_for(master, "awake: until Fix the cart is done")
                 self.seen = ""
@@ -4702,12 +4777,12 @@ class Awake(World):
                 self.wait_for(master, "New agent")
                 # A question to the user is not the end.
                 self.change("b1", state="blocked", at=self.stamp())
-                os.write(master, b"r")
+                os.write(master, b"\x0c")
                 self.wait_for(master, "Needs you")
                 time.sleep(1.5)
                 self.assertEqual(len(self.held()), 1)
                 self.change("b1", state="done", at=self.stamp())
-                os.write(master, b"r")
+                os.write(master, b"\x0c")
                 self.until(lambda: not self.held(), master=master)
                 self.wait_for(master, "The Mac can sleep again: Fix the cart is done.")
                 os.write(master, b"q")
@@ -4726,16 +4801,16 @@ class Awake(World):
         master = self.open(agent=os.path.join(self.home, "quick", "rex-agent"))
         self.wait_for(master, "topic 2.")
         self.choose(master, b"0")
-        self.wait_for(master, "\u2615 agents")
+        self.wait_for(master, "\u2615agents")
         # One that still works is enough, and so is one with a question.
         self.change("b1", state="done", at=self.stamp())
         self.change("b2", state="blocked", at=self.stamp())
-        os.write(master, b"r")
+        os.write(master, b"\x0c")
         self.wait_for(master, "Needs you")
         time.sleep(5)
         self.assertEqual(len(self.held()), 1)
         self.change("b2", state="done", at=self.stamp())
-        os.write(master, b"r")
+        os.write(master, b"\x0c")
         self.until(lambda: not self.held(), master=master)
         self.wait_for(master, "The Mac can sleep again: all agents are done.")
 
@@ -4744,7 +4819,7 @@ class Awake(World):
         for n in range(1, 21):
             self.change("b%d" % n, state="working", at=self.stamp())
         master = self.open(rows=16)
-        self.wait_for(master, "\u2615 off")
+        self.wait_for(master, "\u2615off")
         self.until(lambda: "Working" in self.seen, master=master)
         os.write(master, b"w")
         self.wait_for(master, "Esc back")
@@ -4766,7 +4841,7 @@ class Awake(World):
         self.wait_for(master, "Keep the Mac awake")
         os.write(master, b"3")
         self.wait_for(master, "The Mac can sleep again: low battery.")
-        self.wait_for(master, "\u2615 off")
+        self.wait_for(master, "\u2615off")
         self.assertEqual(self.held(), [])
 
     def test_the_battery(self):
@@ -4783,14 +4858,14 @@ class Awake(World):
         self.change("b1", state="working", at=self.stamp())
         master = self.open(rows=40, cols=48)
         self.wait_for(master, "topic 1.\033[0m")
-        self.wait_for(master, "\u2615 off")
+        self.wait_for(master, "\u2615off")
         # The line above the cup takes the tap too.
         os.write(master, b"\033[<0;42;36M")
         self.wait_for(master, "Keep the Mac awake")
         self.wait_for(master, "Until I turn it off")
         os.write(master, b"\033[<0;10;9M")
         self.until(lambda: len(self.held()) == 1, master=master)
-        self.wait_for(master, "\u2615 on")
+        self.wait_for(master, "\u2615on")
 
     def test_it_ends_with_the_process_behind_the_lists_and_goes_on_with_the_next_one(self):
         master = self.start()
@@ -4838,8 +4913,8 @@ class Awake(World):
 
         cup = self.agent.cup
         self.assertEqual([cup(one, 14, now) for one in ({}, {"on": True}, {"on": True, "until": now + 3600}, name)],
-                         ["w \u2615 off", "w \u2615 on", "w \u2615 1h 00m", "w \u2615 1 agent"])
-        self.assertEqual((cup(name, 10, now), cup({}, 7, now)), ("w \u2615 on", ""))
+                         ["w \u2615off", "w \u2615on", "w \u26151h 00m", "w \u26151 agent"])
+        self.assertEqual((cup(name, 10, now), cup({}, 6, now)), ("w \u2615on", ""))
 
     def test_the_cup_leaves_room_for_the_orchestrator_on_a_phone(self):
         self.world(1)
@@ -4849,7 +4924,7 @@ class Awake(World):
         self.put(world)
         master = self.open(rows=40, cols=48)
         self.wait_for(master, "\033[36m\u25cf\033[0m\033[K")
-        self.wait_for(master, "\u2615 off")
+        self.wait_for(master, "\u2615off")
 
     def test_agents_have_no_command_for_it(self):
         self.run_agent("awake", code=2)
