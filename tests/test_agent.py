@@ -1568,6 +1568,7 @@ mv "$HOME/next" %s
         self.change(phone=True)
         self.seen = ""
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 48, 0, 0))
+        os.kill(self.pid, signal.SIGWINCH)
         self.settle(master, 3)
         lines = self.lines()
         first, second = (next(n for n, line in enumerate(lines) if "topic %d." % one in line) for one in (1, 2))
