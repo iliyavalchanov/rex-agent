@@ -24,7 +24,7 @@ from urllib.parse import quote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.49.0"
+VERSION = "1.49.1"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -3282,6 +3282,9 @@ AWAKE_TIMES = (("1 hour", 3600), ("5 hours", 5 * 3600), ("Until I turn it off", 
 AWAKE_LEAST = 10
 AWAKE_SETTLE = 5
 AWAKE_GONE = 20
+# An agent can hand its result to another one, or the next one leaves the queue. So all of them must rest for a minute.
+AWAKE_QUIET = 60
+ALL_DONE = "Until all working agents are done"
 BY_USER = "you turned it off"
 
 
@@ -3292,8 +3295,8 @@ def awake():
     return found if isinstance(found, dict) else {}
 
 
-def set_awake(until=None, row=None):
-    one = {"id": "%s-%s" % (os.getpid(), time.time_ns()), "on": True, "at": time.time(), "until": until}
+def set_awake(until=None, row=None, every=False):
+    one = {"id": "%s-%s" % (os.getpid(), time.time_ns()), "on": True, "at": time.time(), "until": until, "every": every}
     if row:
         one["agent"] = {"session_id": row.get("session_id"), "block": (row["rex"] or {}).get("block_id"), "pid": row["pid"], "name": row["topic"] or row["name"]}
     with locked(AWAKE_LOCK):
@@ -3315,6 +3318,8 @@ def awake_words(one, width, now=None):
         why = one.get("why") or ""
         full = "awake: off" + (" · " + why if why in ("low battery", "Low Power Mode") else "")
         return full if len(full) <= width else "awake: off"
+    if one.get("every"):
+        return "awake: until all are done" if width >= 25 else "awake: on"
     if one.get("agent"):
         room = width - len("awake: until  is done")
         name = clip(one["agent"].get("name") or "the agent", max(0, room))
@@ -3687,7 +3692,7 @@ def cmd_share(args):
     listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
     server, ended, hosted = "server", set(), set()
     usage = {"busy": time.time(), "running": False, "pids": set(), "closed": False, "copy": None, "rest": None, "tried": {}, "reports": None, "reported": 0,
-             "sort": None, "sorted": (None, 0), "log": {}, "awake": None, "power": 0, "away": None, "again": None}
+             "sort": None, "sorted": (None, 0), "log": {}, "awake": None, "power": 0, "away": None, "again": None, "quiet": None}
     mark = source()
 
     def row_key(r):
@@ -3930,7 +3935,7 @@ def cmd_share(args):
         Without an answer of Rex, `rows` is None. The time and the battery count then too."""
         one, now = awake(), time.time()
         if not one.get("on"):
-            usage["power"], usage["away"] = 0, None
+            usage["power"], usage["away"], usage["quiet"] = 0, None, None
             return let_sleep()
         why, agent, again = None, one.get("agent"), 30
         if one.get("until"):
@@ -3949,6 +3954,15 @@ def cmd_share(args):
                 again = 5
                 if now - usage["away"] > AWAKE_GONE:
                     why = "%s is closed" % agent["name"]
+        if one.get("every") and rows is not None:
+            # The orchestrator has no line in the list, but it works too.
+            steers = [input_of([i]) for i in LAST["inputs"] or []]
+            busy = any(can_finish(r) for r in rows) or any(i and i["state"] in ("working", "needs you") for i in steers) or waiting()
+            # The minute starts again when the user chooses again.
+            usage["quiet"] = None if busy else max(usage["quiet"] or now, one["at"])
+            if not busy:
+                again = min(again, usage["quiet"] + AWAKE_QUIET - now)
+                why = "all agents are done" if again <= 0 else None
         if not why and now - usage["power"] >= 60:
             usage["power"] = now
             why = battery_low()
@@ -5397,6 +5411,7 @@ def cmd_ui(args):
             choices = [("off", "Turn off")] if state["awake"].get("on") else []
             choices += [(n, label) for n, (label, _) in enumerate(AWAKE_TIMES)]
             choices += [(r, "Until %s is done" % (r["topic"] or r["name"])) for r in state["rows"] if can_finish(r)]
+            choices.append(("all", ALL_DONE))
             state["waking"] = {"choices": choices, "at": 0}
         redraw.set()
 
@@ -5412,7 +5427,9 @@ def cmd_ui(args):
                 end_awake(BY_USER)
                 note = "The Mac can sleep again."
             else:
-                if isinstance(what, int):
+                if what == "all":
+                    set_awake(every=True)
+                elif isinstance(what, int):
                     span = AWAKE_TIMES[what][1]
                     set_awake(until=time.time() + span if span else None)
                 else:
@@ -5431,7 +5448,9 @@ def cmd_ui(args):
             leave_awake()
         elif token in ("\r", "\n"):
             choose_awake(one["at"])
-        elif token.isdigit() and 1 <= int(token) <= last + 1:
+        elif token == "0":
+            choose_awake(last)
+        elif token.isdigit() and 1 <= int(token) <= last:
             choose_awake(int(token) - 1)
         elif token in ("\x1b[A", "\x1bOA", "k", "\x1b[B", "\x1bOB", "j"):
             one["at"] = max(0, min(last, one["at"] + (-1 if token in ("\x1b[A", "\x1bOA", "k") else 1)))
@@ -5456,13 +5475,15 @@ def cmd_ui(args):
         words = awake_words(now_on, max(10, cols - 20)) if now_on.get("on") else "awake: off · %s" % now_on["why"] if now_on.get("why") not in (None, BY_USER) else "awake: off"
         lines = [("\033[1m Keep the Mac awake\033[0m", None), ("\033[2m %s\033[0m" % clip(words, max(4, cols - 2)), None), ("", None)]
         tall = 2 if touch and len(lines) + 2 * len(one["choices"]) < height else 1
-        room = max(1, (height - 1 - len(lines)) // tall)
-        first = max(0, min(one["at"] - room // 2, len(one["choices"]) - room))
-        for n, (what, label) in list(enumerate(one["choices"]))[first:first + room]:
+        # The last choice, with the number 0, stays at the bottom also when the agents need more lines than there are.
+        *others, final = enumerate(one["choices"])
+        room = max(1, (height - 1 - len(lines)) // tall - 1)
+        first = max(0, min(one["at"] - room // 2, len(others) - room))
+        for n, (what, label) in others[first:first + room] + [final]:
             here, shown_label = n == one["at"], clip(label, max(4, cols - 6))
             if isinstance(what, dict) and shown_label != " ".join(label.split()):
                 shown_label = "Until %s is done" % clip(what["topic"] or what["name"], max(4, cols - 20))
-            line = " \033[1m%s\033[0m \033[%sm%s\033[0m" % (n + 1 if n < 9 else " ", "7" if here and not tint else "0", shown_label)
+            line = " \033[1m%s\033[0m \033[%sm%s\033[0m" % ("0" if what == "all" else n + 1 if n < 9 else " ", "7" if here and not tint else "0", shown_label)
             lines.append((spread(line, "", cols - 1, tint) if here and tint else line, n + 1))
             lines += [("", n + 1)] * (tall - 1)
         out, hit = ["\033[H"], {}

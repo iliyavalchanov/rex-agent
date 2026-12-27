@@ -4392,6 +4392,44 @@ class Awake(World):
                 time.sleep(0.5)
                 self.end_share()
 
+    def test_until_all_working_agents_are_done(self):
+        for name in ("rex_agent.py", "rex_log.py", "rex-agent"):
+            path = os.path.join(self.home, "quick", name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(os.path.join(os.path.dirname(CODE), name)) as f, open(path, "w") as to:
+                to.write(f.read().replace("AWAKE_QUIET = 60", "AWAKE_QUIET = 3"))
+        self.world(2)
+        self.change("b1", state="working", at=self.stamp())
+        self.change("b2", state="working", at=self.stamp(), runs="codex")
+        master = self.open(agent=os.path.join(self.home, "quick", "rex-agent"))
+        self.wait_for(master, "topic 2.")
+        self.choose(master, b"0")
+        self.wait_for(master, "awake: until all are done")
+        # One that still works is enough, and so is one with a question.
+        self.change("b1", state="done", at=self.stamp())
+        self.change("b2", state="blocked", at=self.stamp())
+        os.write(master, b"r")
+        self.wait_for(master, "Needs you")
+        time.sleep(5)
+        self.assertEqual(len(self.held()), 1)
+        self.change("b2", state="done", at=self.stamp())
+        os.write(master, b"r")
+        self.until(lambda: not self.held(), master=master)
+        self.wait_for(master, "The Mac can sleep again: all agents are done.")
+
+    def test_all_agents_is_the_last_choice_also_when_the_list_is_long(self):
+        self.world(20)
+        for n in range(1, 21):
+            self.change("b%d" % n, state="working", at=self.stamp())
+        master = self.open(rows=16)
+        self.wait_for(master, "awake: off")
+        self.until(lambda: "Working" in self.seen, master=master)
+        os.write(master, b"w")
+        self.wait_for(master, "Esc back")
+        lines = [re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line).strip() for line in self.seen.rpartition("\033[H")[2].split("\r\n")]
+        choices = [line for line in lines if re.match(r"\d ", line)]
+        self.assertEqual((choices[0], choices[-1]), ("1 1 hour", "0 Until all working agents are done"))
+
     def test_only_agents_that_can_finish_are_in_the_menu(self):
         master = self.start(state="done")
         os.write(master, b"w")
