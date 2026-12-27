@@ -1568,6 +1568,7 @@ mv "$HOME/next" %s
         self.change(phone=True)
         self.seen = ""
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 48, 0, 0))
+        os.kill(self.pid, signal.SIGWINCH)
         self.settle(master, 3)
         lines = self.lines()
         first, second = (next(n for n, line in enumerate(lines) if "topic %d." % one in line) for one in (1, 2))
@@ -2257,9 +2258,10 @@ mv "$HOME/next" %s
         return master
 
     def settle(self, master, seconds=1.2):
-        """What is on screen after the last change."""
+        """What is on screen after the last change. A busy Mac can be in the middle of a screen then, so it reads that one to its end."""
         deadline = time.time() + seconds
-        while time.time() < deadline:
+        half = lambda: "\033[H" in self.seen and "\033[J" not in self.seen.rpartition("\033[H")[2]
+        while time.time() < deadline or (half() and time.time() < deadline + 5):
             if select.select([master], [], [], 0.1)[0]:
                 self.seen += os.read(master, 65536).decode("utf-8", "ignore")
         return re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", self.seen[self.seen.rindex("\033[H"):])
@@ -2587,7 +2589,9 @@ class Prompt(World):
         # The list shows a Codex agent with this conversation, so the agent is in Rex. Its own line is left out, and not the line of b1.
         text = self.hook(event=event, REX_BLOCK="b1")
         self.assertTrue(self.CORE in text and "- plan | codex | done | ~\n" in text and "- cart |" not in text)
-        self.assertEqual(self.hook(event=event, REX_BLOCK=None), text)
+        # The text names the time, and a new minute can begin between the two.
+        clock = re.compile(r"\d\d:\d\d: name, agent")
+        self.assertEqual(clock.sub("", self.hook(event=event, REX_BLOCK=None)), clock.sub("", text))
         # A conversation that the list does not know yet: a Codex agent in the same folder is enough.
         text = self.hook(event={"cwd": shop, "session_id": "t9"}, REX_BLOCK=None)
         self.assertTrue(self.CORE in text and "- cart | codex | idle | ~/shop\n" in text)
@@ -3725,8 +3729,12 @@ class Asleep(World):
         for case in ("message", "text", "esc"):
             self.world(1, screen="❯ and then" if case == "text" else "❯ ")
             self.claude(state="working", at=self.ago(0.1))
+            looked = os.path.join(self.home, "looked")
+            if os.path.exists(looked):
+                os.remove(looked)
             waits = self.spawn("close", "b1", "--after-turn", repr(time.time()))
-            time.sleep(2)
+            # Esc counts only after the command saw the agent at work, and a slow Mac takes seconds for that.
+            self.until(lambda: os.path.exists(looked))
             if case == "message":
                 self.says("aaaa1111", 2)
             self.turns(state="idle" if case == "esc" else "done")
@@ -4724,8 +4732,8 @@ class Outside(World):
     open, wait_for, until, screen = List.open, List.wait_for, List.until, Reminders.screen
 
 
-    def app(self, entrypoint="claude-desktop", status="idle", cwd=None):
-        self.world(1)
+    def app(self, entrypoint="claude-desktop", status="idle", cwd=None, web="session_1a", **more):
+        self.world(1, **more)
         self.link = os.path.join(self.home, "opened")
         path = os.path.join(self.home, "tools", "open")
         with open(path, "w") as f:
@@ -4742,7 +4750,7 @@ class Outside(World):
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "%d.json" % pid), "w") as f:
             json.dump({"pid": pid, "sessionId": "c1", "name": "Baby nap", "cwd": self.cwd, "status": status, "entrypoint": entrypoint,
-                       "hostSessionId": "local_1-a"}, f)
+                       "hostSessionId": "local_1-a", "bridgeSessionId": web}, f)
         return pid
 
     def copies(self):
@@ -4790,6 +4798,28 @@ class Outside(World):
                 with open(self.link) as f:
                     self.assertEqual(f.read(), "claude://code/continue?session=local_1-a\n")
                 self.assertEqual(self.copies(), [])
+                os.remove(self.link)
+                shutil.rmtree(os.path.join(self.home, ".claude", "sessions"))
+
+    def test_from_a_phone_it_opens_on_the_phone(self):
+        self.app(phone=True)
+        master = self.ask(rows=44, cols=48)
+        self.wait_for(master, "on this device")
+        os.write(master, b"a")
+        self.until(lambda: self.get().get("shown") == "https://claude.ai/code/session_1a")
+        time.sleep(0.3)
+        self.assertFalse(os.path.exists(self.link))
+        self.assertEqual(self.copies(), [])
+
+    def test_from_a_phone_it_says_when_it_opens_on_the_mac(self):
+        for web in (None, "session_1/../x"):
+            with self.subTest(web):
+                self.app(phone=True, web=web)
+                master = self.ask(rows=44, cols=48)
+                self.wait_for(master, "on your Mac")
+                os.write(master, b"a")
+                self.until(lambda: os.path.exists(self.link))
+                self.assertNotIn("claude.ai", str(self.get().get("shown")))
                 os.remove(self.link)
                 shutil.rmtree(os.path.join(self.home, ".claude", "sessions"))
 

@@ -19,7 +19,7 @@ type Row = {
   subtasks?: string[]
   reminder?: { at: number; note: string; due: boolean } | null
   closed?: boolean
-  outside?: { app: string; link: string | null }
+  outside?: { app: string; link: string | null; web?: string | null }
   pid: number | string
   rex: { block_id: string } | null
 }
@@ -124,7 +124,7 @@ const toBoard = (rows: Row[], me: string | undefined, view: number): Board => ({
     id: r.rex ? r.rex.block_id : `pid:${r.pid}`,
     block: r.rex ? r.rex.block_id : null,
     closed: r.closed ? String(r.pid) : null,
-    outside: r.outside ? { app: r.outside.app, hasLink: Boolean(r.outside.link) } : null,
+    outside: r.outside ? { app: r.outside.app, hasLink: Boolean(r.outside.link), hasWeb: Boolean(r.outside.web) } : null,
     label: r.topic || r.name,
     project: r.project ?? '',
     state: r.state,
@@ -629,7 +629,7 @@ export const register: Register = on => {
     const apartOne = now.agents.find(a => a.id === askedId && a.outside)
 
     if (apartOne?.outside) {
-      const { app, hasLink } = apartOne.outside
+      const { app, hasLink, hasWeb } = apartOne.outside
 
       return (
         <Box flexDirection="column">
@@ -653,6 +653,7 @@ export const register: Register = on => {
               </Button>
             </Box>
           )}
+          {hasLink && now.isTouch && !hasWeb && <Text dimColor>{'   It opens on your Mac, not on this device.'}</Text>}
           <Box>
             <Button key="cancel" plain onPress={() => void update($, apart, () => null)}>
               <Text dimColor>Esc back</Text>

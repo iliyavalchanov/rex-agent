@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.52.0"
+VERSION = "1.52.2"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -220,13 +220,17 @@ def registry():
 
 
 def outside(entry):
-    """Where an agent runs that has no pane: what the list calls that place, and the link that opens the conversation there."""
+    """Where an agent runs that has no pane: what the list calls that place, the link that opens the conversation there on
+    this Mac, and its address on the web, which opens it on another device."""
     kind = entry.get("entrypoint") or ""
     if kind == "claude-desktop":
         host = entry.get("hostSessionId")
         exact = isinstance(host, str) and re.fullmatch(r"local_[A-Za-z0-9-]{1,64}", host)
-        return {"app": "Claude app", "link": "claude://code/continue?session=" + host if exact else "claude://code/main-window"}
-    return {"app": "VS Code" if kind == "claude-vscode" else "another terminal" if kind == "cli" else "another program", "link": None}
+        shared = entry.get("bridgeSessionId")
+        shared = isinstance(shared, str) and re.fullmatch(r"session_[A-Za-z0-9]{1,64}", shared)
+        return {"app": "Claude app", "link": "claude://code/continue?session=" + host if exact else "claude://code/main-window",
+                "web": "https://claude.ai/code/" + shared.group() if shared else None}
+    return {"app": "VS Code" if kind == "claude-vscode" else "another terminal" if kind == "cli" else "another program", "link": None, "web": None}
 
 
 def ps(*args):
@@ -1640,6 +1644,11 @@ def collect(with_detail=False):
         all_panes = [p for p in panes([s.get("view") or {} for s in found]) if p["pane_label"] not in BAR_LABELS + INPUT_LABELS]
         info = {block: one for s in found for block, one in (s.get("info") or {}).items()}
 
+    folders = {entry.get("cwd") or "" for entry in reg.values()} - set(PROJECT_OF)
+    if folders:
+        # One call of git for each folder: together they take as long as one.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(project_of, folders))
     now = time.time()
     rows, seen, other = [], set(), 0
     names = load(NAMES, {})
@@ -5401,7 +5410,9 @@ def cmd_ui(args):
         found = [("c", "copy", "Open a separate copy in Rex",
                   "It starts with all messages up to now. From then on these are two conversations: what you write in one never reaches the other.")]
         if link:
-            found.append(("a", "app", "Go to it in the %s" % app, "You continue the same conversation there. Nothing opens in Rex."))
+            found.append(("a", "app", "Go to it in the %s" % app, "You continue the same conversation there. Nothing opens in Rex." if not state["touch"]
+                          else "You continue the same conversation there, on this device." if row["outside"].get("web")
+                          else "It opens on your Mac, not on this device."))
         return found
 
     def leave_apart(note=""):
@@ -8059,7 +8070,14 @@ def copy_outside(row, home=None):
 
 
 def open_outside(row):
-    """Show a conversation in the app that it runs in. Returns what went wrong."""
+    """Show a conversation in the app that it runs in, on the device that the user holds. Returns what went wrong."""
+    client = remote_app() if row["outside"].get("web") else None
+    if client:
+        try:
+            rex("-C", client["client_id"], "open", row["outside"]["web"])
+        except RexError as e:
+            return "It did not open on %s: %s" % ((client.get("info") or {}).get("label") or "the device", clip(str(e), 120))
+        return ""
     try:
         done = subprocess.run(["open", row["outside"]["link"]], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired):
@@ -8192,7 +8210,6 @@ def cmd_history(args):
         die("The history failed: %s" % e)
 
 
-COMMITS = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|-\S+))*\s+(?:commit|merge|rebase|cherry-pick|revert|am)\b")
 FOLDERS = re.compile(r"(?:\bcd|\s-C)\s+(?:\"([^\"]+)\"|'([^']+)'|([^\s;&|]+))")
 ASSIGNED = re.compile(r"(?:^|[\s;&|])([A-Za-z_]\w*)=(?:\"([^\"]*)\"|'([^']*)'|([^\s;&|]+))")
 HOOK = {"type": "command", "command": '"$HOME/.local/bin/%s" hook 2>/dev/null || true # %s' % (NAME, NAME),
@@ -8525,7 +8542,7 @@ def cmd_hook(args):
         return
     command = (event.get("tool_input") or {}).get("command") or ""
     session_id = event.get("session_id")
-    if not session_id or not COMMITS.search(command):
+    if not session_id or not rex_log.COMMITS.search(command):
         return
     for folder in commit_folders(command, event.get("cwd") or ""):
         note_commit(session_id, folder)

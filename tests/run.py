@@ -17,9 +17,26 @@ def flat(suite):
             yield test
 
 
-def part(number, count):
+class Shared(unittest.TestSuite):
+    """All tests, in the same order in each process. A process takes the next test that no other one took, so all end at about the same time."""
+    _cleanup = False
+
+    def __init__(self, tests, taken):
+        super().__init__(tests)
+        self.taken = taken
+
+    def __iter__(self):
+        for number, test in enumerate(self._tests):
+            try:
+                os.close(os.open(os.path.join(self.taken, str(number)), os.O_CREAT | os.O_EXCL))
+            except FileExistsError:
+                continue
+            yield test
+
+
+def part(taken):
     tests = sorted(flat(unittest.defaultTestLoader.discover(HERE)), key=lambda test: test.id())
-    result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(tests[number::count]))
+    result = unittest.TextTestRunner(verbosity=2).run(Shared(tests, taken))
     print("PART %d of %d" % (result.testsRun, len(tests)))
     return 0 if result.wasSuccessful() else 1
 
@@ -27,11 +44,13 @@ def part(number, count):
 def main(count):
     begun, runs = time.time(), []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory() as folder:
+        taken = os.path.join(folder, "taken")
+        os.makedirs(taken)
         for number in range(count):
             own = os.path.join(folder, str(number))
             os.makedirs(own)
             log = open(os.path.join(folder, "%d.log" % number), "w+")
-            runs.append((subprocess.Popen([sys.executable, os.path.abspath(__file__), "--part", str(number), str(count)], stdout=log,
+            runs.append((subprocess.Popen([sys.executable, os.path.abspath(__file__), "--part", taken], stdout=log,
                                           stderr=subprocess.STDOUT, env=dict(os.environ, TMPDIR=own, PYTHONDONTWRITEBYTECODE="1")), log))
         ran, total, failed = 0, None, False
         for process, log in runs:
@@ -51,5 +70,5 @@ def main(count):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--part"]:
-        sys.exit(part(int(sys.argv[2]), int(sys.argv[3])))
-    sys.exit(main(next((int(a) for a in sys.argv[1:] if a.isdigit()), 6)))
+        sys.exit(part(sys.argv[2]))
+    sys.exit(main(next((int(a) for a in sys.argv[1:] if a.isdigit()), min(12, max(6, os.cpu_count() or 6)))))
