@@ -4423,6 +4423,8 @@ class Reminders(World):
         self.three()
         master = self.open(rows=30)
         self.wait_for(master, "proposes a reminder")
+        # The proposal comes from a file, and can show before Rex says which agents are open.
+        self.wait_for(master, "topic 1.")
         lines = self.screen(master)
         whole = "\n".join(lines)
         self.assertIn("Reminders \u00b7 2 set \u00b7 1 proposed", whole)
