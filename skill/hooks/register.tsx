@@ -19,6 +19,7 @@ type Row = {
   subtasks?: string[]
   reminder?: { at: number; note: string; due: boolean } | null
   closed?: boolean
+  outside?: { app: string; link: string | null }
   pid: number | string
   rex: { block_id: string } | null
 }
@@ -28,6 +29,8 @@ type Pane = { block_id: string; window_id: string; pane_label: string; touch?: b
 const board = atom({ plugin: 'rex-agent', key: 'board' } as const, null)
 const isStarted = atom({ plugin: 'rex-agent', key: 'isStarted' } as const, false)
 const picked = atom({ plugin: 'rex-agent', key: 'picked' } as const, null)
+// The agent outside Rex that the list asks about: open a copy, or go to the app that it runs in.
+const apart = atom({ plugin: 'rex-agent', key: 'apart' } as const, null)
 // The user tapped the line of the idle agents on a phone, so each one has a line of its own.
 const isOpen = atom({ plugin: 'rex-agent', key: 'isOpen' } as const, false)
 const isBeside = atom({ plugin: 'rex-agent', key: 'isBeside' } as const, false)
@@ -121,6 +124,7 @@ const toBoard = (rows: Row[], me: string | undefined, view: number): Board => ({
     id: r.rex ? r.rex.block_id : `pid:${r.pid}`,
     block: r.rex ? r.rex.block_id : null,
     closed: r.closed ? String(r.pid) : null,
+    outside: r.outside ? { app: r.outside.app, hasLink: Boolean(r.outside.link) } : null,
     label: r.topic || r.name,
     project: r.project ?? '',
     state: r.state,
@@ -243,6 +247,33 @@ async function go($: EngineInterface, agent: Agent) {
   }
 }
 
+// An agent outside Rex has no pane, so its line asks what to do and goes nowhere itself.
+async function choose($: EngineInterface, agent: Agent) {
+  if (!agent.outside) {
+    return go($, agent)
+  }
+
+  await update($, apart, () => agent.id)
+}
+
+async function goOutside($: EngineInterface, agent: Agent, isCopy: boolean) {
+  await update($, apart, () => null)
+  const home = await $.env.get('HOME')
+
+  if (!home) {
+    return
+  }
+
+  const pid = agent.id.replace('pid:', '')
+  const { exitCode, stdout, stderr } = await $.process.run([await pathOf($, home), 'go', pid, ...(isCopy ? ['--copy'] : [])], {
+    timeoutMs: 60_000,
+  })
+
+  if (exitCode !== 0) {
+    $.ui.toast(clip((stderr || stdout).trim() || 'It did not open.', 120))
+  }
+}
+
 async function makeIdle($: EngineInterface, agent: Agent) {
   const home = await $.env.get('HOME')
 
@@ -300,7 +331,7 @@ async function walkable($: EngineInterface): Promise<Agent[]> {
     return []
   }
 
-  return now.agents.filter(a => (a.block || a.closed) && !a.isMe)
+  return now.agents.filter(a => (a.block || a.closed || a.outside) && !a.isMe)
 }
 
 async function pickedAgent($: EngineInterface): Promise<Agent | undefined> {
@@ -427,6 +458,7 @@ export const register: Register = on => {
     await update($, isBeside, () => false)
     await update($, isAside, () => false)
     await update($, isOpen, () => false)
+    await update($, apart, () => null)
     offered = null
     await update($, there, () => null)
     await refresh($)
@@ -502,7 +534,7 @@ export const register: Register = on => {
     }
 
     await pick($, null)
-    void go($, agent)
+    void choose($, agent)
 
     return {}
   })
@@ -511,6 +543,12 @@ export const register: Register = on => {
     // While a turn runs, Esc must stop that turn.
     if (isInput && !isBusy && (await $.prompt.read()).text === '') {
       void leaveInput($)
+
+      return {}
+    }
+
+    if ((await read($, apart)) !== null) {
+      await update($, apart, () => null)
 
       return {}
     }
@@ -565,6 +603,10 @@ export const register: Register = on => {
       await update($, picked, () => null)
     }
 
+    if ((await read($, apart)) !== null) {
+      await update($, apart, () => null)
+    }
+
     return next(e)
   })
 
@@ -583,6 +625,43 @@ export const register: Register = on => {
     const id = await read($, picked)
     const { Box, Button, Text } = $.ui.resolve(e)
     const columns = e.props.bodyColumns
+    const askedId = await read($, apart)
+    const apartOne = now.agents.find(a => a.id === askedId && a.outside)
+
+    if (apartOne?.outside) {
+      const { app, hasLink } = apartOne.outside
+
+      return (
+        <Box flexDirection="column">
+          <Text bold wrap="truncate-end">
+            {apartOne.label}
+          </Text>
+          <Text dimColor>{`This conversation is open in ${app.startsWith('an') || app === 'VS Code' ? app : `the ${app}`}, so it has no tab in Rex.`}</Text>
+          {apartOne.state === 'working' && <Text color="warning">It works on a reply now. A copy does not get the rest of that reply.</Text>}
+          <Box>
+            <Button key="copy" plain hotkey="1" onPress={() => goOutside($, apartOne, true)}>
+              <Text underline>Open a separate copy in Rex</Text>
+            </Button>
+          </Box>
+          <Text color="warning">
+            {'   From then on these are two conversations: what you write in one never reaches the other.'}
+          </Text>
+          {hasLink && (
+            <Box>
+              <Button key="app" plain hotkey="2" onPress={() => goOutside($, apartOne, false)}>
+                <Text underline>{`Go to it in the ${app}`}</Text>
+              </Button>
+            </Box>
+          )}
+          <Box>
+            <Button key="cancel" plain onPress={() => void update($, apart, () => null)}>
+              <Text dimColor>Esc back</Text>
+            </Button>
+          </Box>
+        </Box>
+      )
+    }
+
     const ships = now.agents.filter(a => a.isShip).length
     const isMixed = new Set(now.agents.map(a => a.agent)).size > 1
     const project = await read($, there)
@@ -631,7 +710,7 @@ export const register: Register = on => {
     // The text after the topic, the project before it, and the cells that are left for the topic.
     const partsOf = (agent: Agent, hasName: boolean) => {
       const age = hasName ? `${agent.agent} · ${agent.age}` : agent.age
-      const tail = agent.kind ? `${agent.kind} · ${age}` : age
+      const tail = agent.kind ? `${agent.kind} · ${age}` : agent.outside ? `${agent.outside.app} · ${age}` : age
       const tag = isTagged(agent.state, now.view) && agent.project ? clip(agent.project, TAG) : ''
       const room = columns - 9 - (agent.marks ? agent.marks.length + 3 : 0) - tail.length - (agent.isCostly ? 4 : 0) - (tag ? tag.length + 3 : 0)
 
@@ -706,7 +785,7 @@ export const register: Register = on => {
         ]
       )
 
-      if (agent.isMe || !(agent.block || agent.closed)) {
+      if (agent.isMe || !(agent.block || agent.closed || agent.outside)) {
         rows.push(
           <Text>
             <Text dimColor>{n < 9 ? `${n + 1}  ` : '   '}</Text>
@@ -724,7 +803,7 @@ export const register: Register = on => {
       rows.push(
         <Box>
           {n > 8 && <Text>{'   '}</Text>}
-          <Button key={agent.id} plain {...(n < 9 ? { hotkey: String(n + 1) } : {})} onPress={() => go($, agent)}>
+          <Button key={agent.id} plain {...(n < 9 ? { hotkey: String(n + 1) } : {})} onPress={() => choose($, agent)}>
             {isTall ? (
               <Box flexDirection="column">
                 <Text>{body}</Text>

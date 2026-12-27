@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.51.3"
+VERSION = "1.52.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -32,6 +32,7 @@ HOME = os.path.expanduser("~")
 CLAUDE_HOME = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
 REGISTRY = os.path.join(CLAUDE_HOME, "sessions")
 PROJECTS = os.path.join(CLAUDE_HOME, "projects")
+CLAUDE_APP = os.path.join(HOME, "Library", "Application Support", "Claude")
 TERMINAL = "com.superlogical.terminal"
 CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
 CODEX_LEAST = (0, 163)
@@ -216,6 +217,16 @@ def registry():
         if isinstance(pid, int) and d.get("cwd") != LIMITS_CWD and alive(pid):
             out[pid] = d
     return out
+
+
+def outside(entry):
+    """Where an agent runs that has no pane: what the list calls that place, and the link that opens the conversation there."""
+    kind = entry.get("entrypoint") or ""
+    if kind == "claude-desktop":
+        host = entry.get("hostSessionId")
+        exact = isinstance(host, str) and re.fullmatch(r"local_[A-Za-z0-9-]{1,64}", host)
+        return {"app": "Claude app", "link": "claude://code/continue?session=" + host if exact else "claude://code/main-window"}
+    return {"app": "VS Code" if kind == "claude-vscode" else "another terminal" if kind == "cli" else "another program", "link": None}
 
 
 def ps(*args):
@@ -837,8 +848,18 @@ def cmd_sort(args):
 
 
 def transcript(session_id):
+    """The file of a conversation. A copy that opened in another folder can leave an older one there, so the newest counts."""
     hits = glob.glob(os.path.join(PROJECTS, "*", session_id + ".jsonl"))
-    return hits[0] if hits else None
+    if len(hits) < 2:
+        return hits[0] if hits else None
+
+    def changed(path):
+        try:
+            return os.path.getmtime(path)
+        except OSError:
+            return 0
+
+    return max(hits, key=changed)
 
 
 FOLLOWED = {}
@@ -1722,6 +1743,7 @@ def collect(with_detail=False):
             "model": model,
             "me": False,
             "rex": None,
+            "outside": outside(entry),
         })
     LAST["titled"], LAST["plain"] = titled, plain
     if thread_of_me:
@@ -2153,7 +2175,7 @@ def find(rows, ref):
     if len(exact) == 1:
         return exact[0]
     hits = [r for r in rows if ref_l in r["name"].lower() or ref_l in r["topic"].lower()
-            or (r["rex"] and r["rex"]["block_id"].endswith(ref_l)) or (r.get("closed") and r["pid"] == ref)]
+            or (r["rex"] and r["rex"]["block_id"].endswith(ref_l)) or ((r.get("closed") or r.get("outside")) and str(r["pid"]) == ref)]
     if len(hits) == 1:
         return hits[0]
     if not hits:
@@ -2165,7 +2187,8 @@ def need_pane(row):
     if row.get("asleep"):
         die("%s sleeps: it is idle, with no process and no tab. `rex-agent go %s` opens it again." % (row["name"], row["name"]), 2)
     if not row["rex"]:
-        die("%s does not run in a Rex pane." % row["name"], 2)
+        die("%s does not run in a Rex pane.%s" % (row["name"], " `rex-agent go %s --copy` opens a separate copy of it in Rex." % row["name"]
+                                                  if row.get("outside") else ""), 2)
     return row["rex"]
 
 
@@ -2284,6 +2307,23 @@ def cmd_go(args):
                 % (row["topic"] or row["name"], "`rex-agent close %s` removes its line." % row["name"] if row.get("asleep")
                    else "`rex-agent remind --cancel %s` removes the reminder." % row["reminder"]["id"]), 4)
         print("Opened %s again in a new tab.%s" % (row["topic"] or row["name"], " " + note if note else ""))
+        return
+    if args.copy and not row.get("outside"):
+        die("--copy is for a conversation outside Rex. For this one, use `rex-agent history --resume ID --fork`.", 2)
+    if args.copy:
+        pane, note = copy_outside(row, my_rex_session())
+        if not pane:
+            die(note, 4)
+        clear_due(row)
+        note = focus_pane(pane, my_rex_session()) or note
+        print("Opened a separate copy of %s in a new tab. New messages in one do not reach the other.%s" % (row["topic"] or row["name"], " " + note if note else ""))
+        return
+    if (row.get("outside") or {}).get("link"):
+        problem = open_outside(row)
+        if problem:
+            die(problem, 4)
+        clear_due(row)
+        print("Opened %s in the %s." % (row["topic"] or row["name"], row["outside"]["app"]))
         return
     p = need_pane(row)
     problem = focus_pane(p, my_rex_session())
@@ -4209,7 +4249,7 @@ def cmd_ui(args):
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
              "help": False, "feet": [], "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
              "button": None, "codex": None, "aside": False, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "moved": 0, "hover": None, "touch": False, "shape": "default", "theme": None,
-             "picker": None, "proposals": [], "asked": None, "there": None, "log": None, "awake": awake(), "waking": None, "reminders": [], "coming": None}
+             "picker": None, "proposals": [], "asked": None, "there": None, "log": None, "awake": awake(), "waking": None, "reminders": [], "coming": None, "apart": None}
     agents = [a for a in AGENTS if installed(a)]
     usage = {"running": False}
     home = my_rex_session()
@@ -4580,7 +4620,7 @@ def cmd_ui(args):
         with lock:
             if state["opening"] or state["starting"]:
                 return
-            state["help"], state["note"], state["past"], state["picker"], state["waking"], state["coming"] = False, "", None, None, None, None
+            state["help"], state["note"], state["past"], state["picker"], state["waking"], state["coming"], state["apart"] = False, "", None, None, None, None, None
             state["log"] = {"pages": rex_log.Pages(), "picked": 0, "first": 0, "lines": {}, "cols": 0}
         redraw.set()
 
@@ -4907,6 +4947,8 @@ def cmd_ui(args):
         waking = state["waking"]
         if waking:
             return draw_awake(waking, cols, height)
+        if state["apart"]:
+            return draw_apart(state["apart"], cols, height)
         if state["coming"]:
             return draw_coming(state["coming"], cols, height)
         log = state["log"]
@@ -4980,6 +5022,8 @@ def cmd_ui(args):
                     tail = "%s · %s" % (clip(rem["note"], max(8, cols // 3)), tail)
                 if r.get("closed") and not r.get("asleep"):
                     tail = "closed · %s" % tail
+                elif r.get("outside"):
+                    tail = "%s · %s" % (r["outside"]["app"], tail)
                 tail += COST if costly(r) else ""
                 goal, wait = GOAL_CELLS if r["goal"] else 0, WAIT_CELLS if backgrounded(r) else 0
                 tag = clip(r["project"], TAG) if tagged(r, projects) else ""
@@ -5317,6 +5361,8 @@ def cmd_ui(args):
             return
         if row.get("closed"):
             return wake(row)
+        if row.get("outside"):
+            return ask_apart(row)
         if row.get("reminder") and row["reminder"]["due"]:
             try:
                 clear_due(row)
@@ -5341,6 +5387,134 @@ def cmd_ui(args):
             if row["rex"] and state["window"] and row["rex"]["window_id"] != state["window"]:
                 state["selected"] = state["current"]
         redraw.set()
+
+    def ask_apart(row):
+        """Enter or a click on a conversation outside Rex: it has no pane, so the list asks what to do."""
+        with lock:
+            if state["opening"] or state["starting"]:
+                return
+            state["help"], state["note"], state["apart"] = False, "", {"row": row, "at": 0}
+        redraw.set()
+
+    def apart_choices(row):
+        app, link = row["outside"]["app"], row["outside"]["link"]
+        found = [("c", "copy", "Open a separate copy in Rex",
+                  "It starts with all messages up to now. From then on these are two conversations: what you write in one never reaches the other.")]
+        if link:
+            found.append(("a", "app", "Go to it in the %s" % app, "You continue the same conversation there. Nothing opens in Rex."))
+        return found
+
+    def leave_apart(note=""):
+        with lock:
+            state["apart"], state["note"] = None, note
+        redraw.set()
+
+    def act_apart(does):
+        with lock:
+            one = state["apart"]
+            if one is None or state["starting"] or DEMO:
+                return
+            row = one["row"]
+            row = next((r for r in state["rows"] if row_key(r) == row_key(row) and r.get("session_id") == row.get("session_id")), row)
+            state["note"] = "" if does == "app" or me and home else "This needs a list in a Rex pane."
+            if not state["note"]:
+                state["starting"], state["note"] = True, "Opening a copy…" if does == "copy" else "Opening the %s…" % row["outside"]["app"]
+        redraw.set()
+        if not state["starting"]:
+            return
+
+        def run():
+            opened = False
+            try:
+                if does == "copy":
+                    pane, note = copy_outside(row, home)
+                    opened = bool(pane)
+                    if pane:
+                        note = focus_pane(pane, home) or note
+                else:
+                    note = open_outside(row)
+                    opened = not note
+                if opened:
+                    clear_due(row)
+            except (Exception, SystemExit) as e:
+                note = str(e) if isinstance(e, RexError) else "It did not open. Try again."
+            with lock:
+                state["starting"], state["note"] = False, note
+                if opened and state["apart"] is one:
+                    state["apart"] = None
+            dirty.set()
+            redraw.set()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def step_apart(step):
+        with lock:
+            one = state["apart"]
+            one["at"], state["note"] = max(0, min(len(apart_choices(one["row"])) - 1, one["at"] + step)), ""
+        redraw.set()
+
+    def type_apart(token):
+        with lock:
+            one = state["apart"]
+        choices = apart_choices(one["row"])
+        if token in ("\x1b[200~", "\x1b[201~"):
+            state["pasting"] = token == "\x1b[200~"
+        elif state["pasting"] or state["starting"]:
+            return
+        elif token in ("\x1b", "\x03", "q"):
+            leave_apart()
+        elif token in ("\x1b[A", "\x1bOA", "k"):
+            step_apart(-1)
+        elif token in ("\x1b[B", "\x1bOB", "j"):
+            step_apart(1)
+        elif token in ("\r", "\n"):
+            act_apart(choices[one["at"]][1])
+        elif token in [key for key, _, _, _ in choices]:
+            act_apart(next(does for key, does, _, _ in choices if key == token))
+
+    def tap_apart(button, x, y, down):
+        if button & 64:
+            step_apart(1 if button & 1 else -1)
+        elif button & 32:
+            state["mouse"] = (x, y)
+        elif down and button & 3 == 0 and not state["starting"]:
+            does, name = under(x, y)
+            if does == "back":
+                leave_apart()
+            elif does == "go":
+                act_apart(name)
+
+    def draw_apart(one, cols, height):
+        with lock:
+            row, at, note = one["row"], one["at"], state["note"]
+            row = next((r for r in state["rows"] if row_key(r) == row_key(row)), row)
+            tint = TINTS[state["theme"]][0] if state["theme"] else None
+        compact, wide = height <= 6, max(10, cols - 6)
+        app = one["row"]["outside"]["app"]
+        lines = [("\033[1m %s\033[0m" % clip(row["topic"] or row["name"], max(4, cols - 3)), None)]
+        if not compact:
+            lines += [("\033[2m %s\033[0m" % part, None) for part in wrapped(
+                "This conversation is open in %s, so it has no tab in Rex." % (app if app.startswith("an") or app == "VS Code" else "the " + app), max(10, cols - 3))]
+            if own_state(row) == "working":
+                lines += [("\033[33m %s\033[0m" % part, None) for part in wrapped("It works on a reply now. A copy does not get the rest of that reply.", max(10, cols - 3))]
+        for n, (key, does, title, text) in enumerate(apart_choices(one["row"])):
+            lines += [] if compact else [("", None)]
+            left = " \033[2m%s\033[0m  \033[%sm%s\033[0m" % (key, "7" if n == at and not tint else "1", clip(title, max(4, cols - 6)))
+            lines.append((spread(left, "", cols - 1, tint if n == at else None), does))
+            lines += [] if compact else [("    \033[%sm%s\033[0m" % ("33" if does == "copy" else "2", part), does) for part in wrapped(text, wide)]
+        if compact:
+            lines.append(("\033[33m %s\033[0m" % clip("A copy and the original do not share new messages.", cols - 2), None))
+        out, hit = ["\033[H"], {}
+        for y, (line, does) in enumerate(lines[:max(1, height - 1)], 1):
+            out.append(crop(line, cols - 1) + "\033[K\r\n")
+            if does:
+                hit[y] = [(1, cols, does)]
+        out.append("\033[J\033[%d;1H\033[2m %s\033[0m\033[K" % (height, clip(note or "Esc back", max(10, cols - 2))))
+        with lock:
+            state["button"], state["feet"] = None, [(height, 1, cols, "back")]
+            state["hit"], state["taps"] = hit, ((), [])
+        sys.stdout.write("".join(out))
+        sys.stdout.flush()
 
     def to_sleep(row):
         """The i key: the selected agent goes idle. It exits first, and that takes a moment."""
@@ -5714,7 +5888,8 @@ def cmd_ui(args):
         mine = {"id": item["id"], "due": item["at"] <= time.time()} if item.get("status") == "set" else None
         if row and not row.get("closed"):
             try:
-                clear_due({"reminder": mine})
+                if not row.get("outside"):
+                    clear_due({"reminder": mine})
             except OSError:
                 pass
             leave_coming()
@@ -6041,6 +6216,12 @@ def cmd_ui(args):
                     tap_awake(int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3)), mouse.group(4) == "M")
                 elif token != "\x1b" or data == token:
                     type_awake(token)
+                continue
+            if state["apart"]:
+                if mouse:
+                    tap_apart(int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3)), mouse.group(4) == "M")
+                elif token != "\x1b" or data == token:
+                    type_apart(token)
                 continue
             if state["coming"]:
                 if mouse:
@@ -7838,6 +8019,54 @@ def reopen(s, copy=False, home=None):
     return pane, note
 
 
+def starts_with(path, other):
+    """True when the file begins with everything that the other one holds."""
+    with open(path, "rb") as f, open(other, "rb") as g:
+        while True:
+            part = g.read(1 << 20)
+            if not part:
+                return True
+            if f.read(len(part)) != part:
+                return False
+
+
+def copy_outside(row, home=None):
+    """Open a copy of a conversation that runs outside Rex, in a new tab. The conversation itself does not change.
+    Returns its pane and a note."""
+    live = transcript(row["session_id"]) if row.get("session_id") else None
+    if not live:
+        return None, "This conversation has no messages yet."
+    if not installed("claude"):
+        return None, "Claude Code is not installed on this Mac."
+    rows = open_sessions(collect()[0])
+    if len(rows) >= MAX_SESSIONS:
+        return None, "%d agents run. Close one first." % len(rows)
+    place = place_for(row["cwd"])
+    if (os.path.realpath(place) + os.sep).startswith(os.path.realpath(CLAUDE_APP) + os.sep):
+        # The Claude app gives a chat without a project a folder of its own, which it can remove.
+        os.makedirs(HISTORY, mode=0o700, exist_ok=True)
+        trust_history()
+        place = HISTORY
+    target = os.path.join(PROJECTS, re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(place)), os.path.basename(live))
+    if target != live:
+        # Claude Code finds a conversation only in the folder that it opens in. The file of an earlier copy is out of date by now.
+        if os.path.exists(target) and not starts_with(live, target):
+            return None, "This conversation went on in two places, so no copy opened. Find it under l in the list."
+        clone(live, target)
+    title = row["topic"] or row["name"]
+    return open_tab({"agent": "claude", "dir": place, "session": home, "resume": row["session_id"], "fork": True,
+                     "name": "Copy of %s" % title, "topic": title})
+
+
+def open_outside(row):
+    """Show a conversation in the app that it runs in. Returns what went wrong."""
+    try:
+        done = subprocess.run(["open", row["outside"]["link"]], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return "The %s did not open." % row["outside"]["app"]
+    return "The %s did not open: %s" % (row["outside"]["app"], done.stderr.strip()) if done.returncode else ""
+
+
 def wake_closed(row, home=None):
     """The due reminder of a closed session: continue the session in a new tab and go there, and the reminder is done.
     Returns its pane and a note. The note is None when the history does not hold the session."""
@@ -8389,6 +8618,7 @@ def main(event=None):
     sub = ap.add_subparsers(dest="command")
     go = sub.add_parser("go", help="switch Rex to an agent")
     go.add_argument("session", metavar="agent")
+    go.add_argument("--copy", action="store_true", help="for a conversation outside Rex: open a separate copy of it in a new tab")
     go.set_defaults(func=cmd_go)
     show = sub.add_parser("show", help="print the end of the screen of an agent")
     show.add_argument("session", metavar="agent")
