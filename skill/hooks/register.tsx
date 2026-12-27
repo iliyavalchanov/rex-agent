@@ -28,6 +28,8 @@ type Pane = { block_id: string; window_id: string; pane_label: string; touch?: b
 const board = atom({ plugin: 'rex-agent', key: 'board' } as const, null)
 const isStarted = atom({ plugin: 'rex-agent', key: 'isStarted' } as const, false)
 const picked = atom({ plugin: 'rex-agent', key: 'picked' } as const, null)
+// The user tapped the line of the idle agents on a phone, so each one has a line of its own.
+const isOpen = atom({ plugin: 'rex-agent', key: 'isOpen' } as const, false)
 const isBeside = atom({ plugin: 'rex-agent', key: 'isBeside' } as const, false)
 
 // The user moved the list to a pane at the side, so here it is one line.
@@ -424,6 +426,7 @@ export const register: Register = on => {
     await update($, isStarted, () => false)
     await update($, isBeside, () => false)
     await update($, isAside, () => false)
+    await update($, isOpen, () => false)
     offered = null
     await update($, there, () => null)
     await refresh($)
@@ -582,15 +585,24 @@ export const register: Register = on => {
     const columns = e.props.bodyColumns
     const ships = now.agents.filter(a => a.isShip).length
     const isMixed = new Set(now.agents.map(a => a.agent)).size > 1
-    const groups = new Set(now.agents.map(a => a.state)).size
     const project = await read($, there)
     // The offer is the last line of the list, with an empty line above it.
     const below = project === null ? 0 : 2
-    const isTight = e.props.scroll.bodyRows < TIGHT && now.agents.length + groups + 1 + Math.min(below, 1) > e.props.maxRows
     // Two lines for each agent on a phone, while the whole list still fits.
-    const isTall = now.isTouch && 2 * now.agents.length + groups + 1 + Math.min(below, 1) <= e.props.maxRows
+    const fitsTall = (lines: number, groups: number) => now.isTouch && 2 * lines + groups + 1 + Math.min(below, 1) <= e.props.maxRows
+    const idle = now.agents.filter(a => a.state === 'idle')
+    const groupsOf = (agents: Agent[]) => new Set(agents.map(a => a.state)).size
+    // Where they do not fit on a phone, the idle agents share one line, so that the others keep their two lines.
+    const canFold = now.isTouch && idle.length > 1 && idle.length < now.agents.length && !fitsTall(now.agents.length, groupsOf(now.agents))
+    const isFolded = canFold && !(await read($, isOpen)) && !idle.some(a => a.id === id)
+    const agents = isFolded ? now.agents.filter(a => a.state !== 'idle') : now.agents
+    // The line of the idle agents has no title above it.
+    const groups = groupsOf(agents)
+    const lines = agents.length + (isFolded ? 1 : 0)
+    const isTight = e.props.scroll.bodyRows < TIGHT && lines + groups + 1 + Math.min(below, 1) > e.props.maxRows
+    const isTall = fitsTall(lines, groups)
     // An empty line above each group, while the whole list still fits.
-    const isAiry = now.agents.length * (isTall ? 2 : 1) + 2 * groups + 1 + below <= e.props.maxRows
+    const isAiry = lines * (isTall ? 2 : 1) + 2 * groups + (isFolded ? 1 : 0) + 1 + below <= e.props.maxRows
     const count = ` · ${now.agents.filter(a => !a.closed).length} open${ships ? ` · ${ships} to ship` : ''}`
     const keys = id === null ? ' · ↓ to choose' : ' · ↑↓ · enter go · i idle · g projects · p side · esc'
     const isMoved = await read($, isAside)
@@ -629,7 +641,7 @@ export const register: Register = on => {
     const isNamed = isMixed && now.agents.every(a => partsOf(a, true).room >= TOPIC)
     let group = ''
 
-    now.agents.forEach((agent, n) => {
+    agents.forEach((agent, n) => {
       if (!isTight && agent.state !== group) {
         group = agent.state
 
@@ -637,14 +649,28 @@ export const register: Register = on => {
           rows.push(<Text> </Text>)
         }
 
-        rows.push(
+        // A tap on the title hides the idle agents again, so a finger takes the whole line.
+        const isFoldable = group === 'idle' && canFold
+        const title = (
           <Text
             color={COLOR[group] ?? 'inactive'}
             bold={group === 'needs you' || group === 'error'}
             dimColor={!COLOR[group]}
           >
-            {GROUP[group] ?? group}
-          </Text>,
+            {isFoldable ? (GROUP.idle ?? '').padEnd(columns - 4) : GROUP[group] ?? group}
+          </Text>
+        )
+
+        rows.push(
+          isFoldable ? (
+            <Box>
+              <Button key="fold" plain onPress={() => void update($, isOpen, () => false)}>
+                {title}
+              </Button>
+            </Box>
+          ) : (
+            title
+          ),
         )
       }
 
@@ -711,6 +737,26 @@ export const register: Register = on => {
         </Box>,
       )
     })
+
+    if (isFolded) {
+      if (isAiry) {
+        rows.push(<Text> </Text>)
+      }
+
+      const wide = ' '.repeat(Math.max(1, columns - 4))
+
+      rows.push(
+        <Box>
+          <Text>{'   '}</Text>
+          <Button key="idle" plain onPress={() => void update($, isOpen, () => true)}>
+            <Box flexDirection="column">
+              <Text dimColor>{`${MARK.idle}  ${idle.length} idle`.padEnd(wide.length)}</Text>
+              {isTall && <Text>{wide}</Text>}
+            </Box>
+          </Button>
+        </Box>,
+      )
+    }
 
     if (project !== null) {
       const offer = (

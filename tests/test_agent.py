@@ -232,6 +232,22 @@ class Codex(World):
         self.assertTrue(all(len(line) < 48 for line in lines), lines)
         self.assertEqual(len(self.run_agent("above", COLUMNS="48", LINES="44").splitlines()), 15)
 
+    def test_the_list_on_a_phone_folds_the_idle_agents(self):
+        self.world(14)
+        world = self.get()
+        for pane in world["panes"][1:4]:
+            pane["state"] = "working"
+        self.put(world)
+        lines = re.sub(r"\x1b\[[\d;]*m", "", self.run_agent("above", COLUMNS="48", LINES="22")).splitlines()
+        self.assertEqual((lines[0], len(lines), lines[-1]), (" Agents \u00b7 14 open", 5, " \u25cb 11 idle"))
+        # With room for each one, nothing folds.
+        self.assertNotIn("11 idle", self.run_agent("above", COLUMNS="48", LINES="44"))
+        for pane in world["panes"][1:13]:
+            pane["state"] = "working"
+        self.put(world)
+        lines = re.sub(r"\x1b\[[\d;]*m", "", self.run_agent("above", COLUMNS="48", LINES="22")).splitlines()
+        self.assertEqual((len(lines), lines[-2].strip(), lines[-1]), (12, "3 more", " \u25cb 2 idle"))
+
     def test_topic_keeps_a_bar_of_its_own(self):
         self.codex(title="a | b")
         self.assertEqual(self.row()["topic"], "a | b")
@@ -4467,6 +4483,30 @@ class Reminders(World):
             os.write(master, key)
             self.wait_for(master, "s shortcuts")
             self.screen(master)
+
+    def test_no_agent_is_closed_before_rex_says_which_ones_are_open(self):
+        self.three()
+        rex = os.path.join(self.home, "tools", "rex")
+        os.rename(rex, rex + ".fake")
+        with open(rex, "w") as f:
+            f.write('#!/bin/sh\ncase "$1 $2" in "do -e") while [ ! -e "%s/answer" ]; do /bin/sleep 0.05; done;; esac\nexec "%s.fake" "$@"\n' % (self.home, rex))
+        os.chmod(rex, 0o755)
+        master = self.open(rows=30)
+        self.wait_for(master, "proposes a reminder")
+        whole = "\n".join(self.screen(master))
+        self.assertIn("claude-900001", whole)
+        self.assertNotIn("closed", whole)
+        # The agent can be open, so Enter does not open it again.
+        os.write(master, b"\r")
+        self.wait_for(master, "One moment")
+        self.seen = ""
+        with open(os.path.join(self.home, "answer"), "w"):
+            pass
+        self.wait_for(master, "claude \u00b7 idle")
+        lines = self.text(master)
+        self.assertIn("claude \u00b7 closed", next(line for line in lines if "Calendar" in line))
+        self.assertNotIn("One moment", "\n".join(lines))
+        self.assertEqual(len(self.claudes()), 1)
 
     def test_enter_opens_a_closed_agent_and_its_waiting_reminder_stays(self):
         self.saved("aaaa1111", "Calendar repair", 3)
