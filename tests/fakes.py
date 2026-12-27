@@ -92,6 +92,8 @@ elif args[:2] == ["do", "-s"] and "session.close_window" in args[-1]:
     world["panes"] = [p for p in world["panes"] if p["label"] != "rex-agent" or windows.count(p["window"]) > 1]
 elif args[:2] == ["do", "-e"]:
     if "session.list" in args[2]:
+        # A test can wait until a program has read the state of the agents.
+        open(os.path.join(home, "looked"), "a").close()
         out = {"sessions": [{"session_id": s["id"], "view": view(s["id"]), "info": {p["block"]: info(p) for p in world["panes"] if at(p) == s["id"]}, "inputs": [
             {"session_id": s["id"], "block_id": p["block"], "window_id": p["window"], "status": info(p)["program_status"]}
             for p in world["panes"] if p["label"] == "Orchestrator" and at(p) == s["id"]]} for s in sessions]}

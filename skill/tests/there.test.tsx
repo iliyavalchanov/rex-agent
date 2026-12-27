@@ -244,3 +244,21 @@ for (const { key, argv } of [
     await ui.unmount()
   })
 }
+
+for (const { web, isTold } of [
+  { web: 'https://claude.ai/code/session_1', isTold: false },
+  { web: null, isTold: true },
+]) {
+  test(`on a phone the question says when the app opens on the Mac: ${isTold}`, async ($, on) => {
+    const app = { ...APP, outside: { ...APP.outside, web } }
+    world(on, { block: 'b2', from: null }, undefined, ROW, true, [ROW, app as unknown as typeof ROW])
+
+    await $.session.start({ cwd: '/code/shop', surface: 'terminal', isInteractive: true })
+
+    const ui = await $.ui.mount(BAND)
+
+    await ui.press({ key: 'pid:71' })
+    expect(JSON.stringify(await ui.drawn()).includes('on your Mac')).toBe(isTold)
+    await ui.unmount()
+  })
+}

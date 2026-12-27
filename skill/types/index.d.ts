@@ -3,7 +3,7 @@ export type Agent = {
   block: string | null
   closed: string | null
   // Where an agent without a pane runs, and if a link opens it there.
-  outside: { app: string; hasLink: boolean } | null
+  outside: { app: string; hasLink: boolean; hasWeb: boolean } | null
   label: string
   project: string
   state: string
