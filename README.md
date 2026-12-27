@@ -43,6 +43,7 @@ Install rex-agent for me. Run `curl -fsSL https://rex.iliya.ai/install.sh | sh` 
 - **At most 25 agents at once.** Every open agent counts, also the ones you started by hand. Ask for 30, and the rest wait in a queue. Each one starts when an agent closes.
 - **Claude Code and Codex.** Both stand in the same list, and each line says which one it is when both run. Jump, show, tell, press, close and idle work on both. Claude Code uses your Claude plan and Codex your ChatGPT plan, with the logins you already have. Every feature works with both. Where Codex has no equal part, rex-agent does the closest thing, and "How it works" says what differs.
 - **Click to go there.** A click on a line switches Rex to that agent's tab and focuses its pane. The arrow keys and Enter do the same, and so do the keys 1 to 9.
+- **Conversations in the Claude app.** The list also shows a Claude Code conversation that runs outside Rex, with the place after its topic: "Claude app", "VS Code" or "another terminal". It has no tab to go to, so Enter or a click asks what you want. `c` opens a separate copy in a new tab, named "Copy of …". From then on these are two conversations, and what you write in one never reaches the other. `a` goes to the original in the Claude app. Esc does nothing.
 - **Shortcuts on one key.** Press `s` in the list, or click "s shortcuts" at the bottom, to see every key and the version of rex-agent. Press `s` again to go back.
 - **Project names.** Every agent that is not idle starts with the name of its project, and agents of one project stand together. Press `g` in the list to add the names to the idle agents too, and press it again to hide all names. The project is the repository of the agent's folder, or the folder itself outside a repository. The list remembers the choice.
 - **Your plan limits.** One line at the bottom of the list shows how much of your Claude plan is used and when it resets. While a Codex agent is open, a second line shows the same for your ChatGPT plan. When you switch the buttons to Codex with Tab and no Codex agent is open, the line shows your ChatGPT plan instead. The line has the week, a model with its own weekly limit such as Fable, and the 5-hour limit when your plan has one. A limit turns yellow at 75% and red at 90%.
@@ -96,7 +97,8 @@ $ after the age: the agent runs on Fable or Mythos in Claude Code, or on Astra o
 | `rex-agent --json --detail` | The same agents as JSON, with the last prompt and the end of the last reply. |
 | `rex-agent dock` | Add the list to every tab that has none. With `--tab BLOCK`, only to the tab that holds that pane. |
 | `rex-agent undock` | Close the list in every tab. With `--tab BLOCK`, only in the tab that holds that pane, and only when no other agent is in that tab and another list stays open. |
-| `rex-agent go NAME` | Switch Rex to an agent. An agent that sleeps opens again in a new tab, in the Rex session of its project, and so does a closed conversation with a due reminder. |
+| `rex-agent go NAME` | Switch Rex to an agent. An agent that sleeps opens again in a new tab, in the Rex session of its project, and so does a closed conversation with a due reminder. A conversation in the Claude app opens there. |
+| `rex-agent go NAME --copy` | For a conversation outside Rex: open a separate copy of it in a new tab. |
 | `rex-agent move PLACE` | Move the tab of the agent in this pane to another Rex session, where it stays. The place is `general`, the name of a project, or a folder. Add `NAME` for the tab of another agent. You can also say it to the agent: "move this to general". |
 | `rex-agent show NAME` | Print the end of an agent's screen. |
 | `rex-agent log` | Print the last notes of the activity log. `-n 100` prints more, and `--project NAME` only those of one project. `rex-agent log "text"` adds a note. `--off` stops the log and `--on` starts it again. |
@@ -230,7 +232,7 @@ Run `rex-agent doctor` first. It checks Rex, the line in `init.lua`, the Claude 
 - **A tap on the iPhone does not go to the agent.** Turn on Remote Control in the Rex app on the iPhone: Settings, General.
 - **The list is gone.** Run `rex-agent dock`, or open the Rex command palette and choose "Rex Agent: Open List".
 - **A closed tab.** Rex runs a closed tab for about a minute more, so that you can undo the close. The list hides its agent at once, and shows it again if you undo the close.
-- **An agent shows "outside Rex".** It runs in another terminal. The list shows it, but there is no pane to go to.
+- **An agent shows "Claude app" or "another terminal".** It runs outside Rex, so there is no pane to go to. Enter on its line offers a separate copy in Rex, and for the Claude app also the way to the original. The table of `rex-agent` calls it "outside Rex". The list does not show the conversations of the Codex app or of Codex in another terminal: Codex keeps no list of the ones that are open.
 - **An agent has a commit that is not pushed, but no 🚢.** The agent started before the hook was installed, so its commits were not noted. Start the agent again and the next commit gets the mark.
 
 Tested with Rex 1.0, Claude Code 2.1 and Codex 0.177 on macOS.

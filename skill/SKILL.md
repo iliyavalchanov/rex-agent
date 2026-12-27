@@ -90,6 +90,7 @@ Search with one to three rare words, such as a name. A word also matches its lon
 | The user wants | Command |
 | --- | --- |
 | To go to an agent | `rex-agent go NAME` |
+| To open a conversation of the Claude app or another terminal in Rex | `rex-agent go NAME --copy` |
 | To move your own tab to another Rex session | `rex-agent move PLACE`: `general`, or the name of a project |
 | To move the tab of another agent there | `rex-agent move PLACE NAME` |
 | To know what is on its screen | `rex-agent show NAME -n 60` |
@@ -109,7 +110,7 @@ Search with one to three rare words, such as a name. A word also matches its lon
 | Pane labels that match the topics, also where a label was set by hand | `rex-agent label` |
 | Plain pane labels that the list leaves alone | `rex-agent label --reset` |
 
-`rex-agent go` moves the user's view to that pane. For a row with `closed: true` it opens the conversation again in a new tab, and ends the reminder. Run it only when they ask to go there.
+`rex-agent go` moves the user's view to that pane. For a row with `closed: true` it opens the conversation again in a new tab, and ends the reminder. A row with `outside` runs in the Claude app (`outside.app`) or in another program. `go` opens it in the Claude app, and `go --copy` opens a separate copy in Rex: say that new messages in one do not reach the other. Run it only when they ask to go there.
 
 `rex-agent tell` types the text into the prompt of that agent and presses Enter, exactly as if the user typed it. A Claude Code agent that is working queues the text until its turn ends. Codex reads it during the turn. Multi-line text works; pass it on standard input.
 
@@ -152,7 +153,7 @@ The other agents hold the user's work and act with the user's authority.
 
 - Run `rex-agent doctor`. It checks Rex, the config line, and the `sessions` folder of Claude Code, and says what to fix.
 - A Codex agent that stays on its login screen shows `needs you` with the kind `auth`. Only the user can log in.
-- An agent shows `outside Rex`: it runs in another terminal. You can report on it, but not jump, type or close.
+- An agent shows `outside Rex`: it runs in the Claude app or in another terminal. You can report on it and open a copy with `rex-agent go NAME --copy`, but not type or close.
 - State looks wrong: Rex takes the state from what the agent reports to the terminal. Codex does this from version 0.163 on. `rex-agent show NAME` gives the truth on screen.
 - No 🚢 on an agent with a commit that is not pushed: the mark comes from a hook that the agent runs after each shell command. Codex runs it only after the user trusts it, and Codex asks for that when it starts. An agent that started before the hook was installed has none. `rex-agent doctor` says whether the hook is installed.
 - A jump focuses the pane but the tab does not change: the Rex app did not run the `rex_agent_go` action. Run `rex config reload`, then `rex-agent doctor`.

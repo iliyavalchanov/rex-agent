@@ -220,3 +220,27 @@ for (const { name, isTouch, rows, maxRows } of [
     await ui.unmount()
   })
 }
+
+const APP = { ...ROW, name: 'nap', topic: '', state: 'idle', pid: 71, rex: null, outside: { app: 'Claude app', link: 'claude://code/continue?session=local_1' } }
+
+for (const { key, argv } of [
+  { key: 'copy', argv: ['go', '71', '--copy'] },
+  { key: 'app', argv: ['go', '71'] },
+]) {
+  test(`a conversation in the Claude app asks first, and the answer runs: ${key}`, async ($, on) => {
+    const runs = world(on, { block: 'b2', from: null }, undefined, ROW, false, [ROW, APP as unknown as typeof ROW])
+
+    await $.session.start({ cwd: '/code/shop', surface: 'terminal', isInteractive: true })
+
+    const ui = await $.ui.mount(BAND)
+
+    expect((await ui.find({ type: 'Button', text: /nap/ }))?.text).toMatch(/Claude app · 2m/)
+    await ui.press({ key: 'pid:71' })
+    expect(runs.some(run => run[1] === 'go')).toBe(false)
+    expect(JSON.stringify(await ui.drawn())).toContain('these are two conversations')
+    await ui.press({ key })
+    expect(runs.at(-1)).toEqual(['/home/.local/bin/rex-agent', ...argv])
+    expect(await ui.find({ type: 'Button', text: /nap/ })).toBeTruthy()
+    await ui.unmount()
+  })
+}

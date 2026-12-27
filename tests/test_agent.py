@@ -4718,6 +4718,131 @@ exec /bin/sleep 600
 """
 
 
+class Outside(World):
+    """A conversation that runs in the Claude app or in another terminal: it has no pane in Rex."""
+
+    open, wait_for, until, screen = List.open, List.wait_for, List.until, Reminders.screen
+
+
+    def app(self, entrypoint="claude-desktop", status="idle", cwd=None):
+        self.world(1)
+        self.link = os.path.join(self.home, "opened")
+        path = os.path.join(self.home, "tools", "open")
+        with open(path, "w") as f:
+            f.write('#!/bin/sh\necho "$1" >> "%s"\n' % self.link)
+        os.chmod(path, 0o755)
+        self.cwd = cwd or os.path.join(self.home, "Library", "Application Support", "Claude", "scratch-1")
+        os.makedirs(self.cwd, exist_ok=True)
+        self.live = os.path.join(self.home, ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(self.cwd)), "c1.jsonl")
+        os.makedirs(os.path.dirname(self.live), exist_ok=True)
+        with open(self.live, "w") as f:
+            f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "one"}}) + "\n")
+        pid = self.process()
+        folder = os.path.join(self.home, ".claude", "sessions")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "%d.json" % pid), "w") as f:
+            json.dump({"pid": pid, "sessionId": "c1", "name": "Baby nap", "cwd": self.cwd, "status": status, "entrypoint": entrypoint,
+                       "hostSessionId": "local_1-a"}, f)
+        return pid
+
+    def copies(self):
+        return [p["command"] for p in self.claudes() if "--fork-session" in (p.get("command") or [])]
+
+    def kept(self):
+        return os.path.join(self.home, ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", os.path.join(self.home, "rex-agents")), "c1.jsonl")
+
+    def ask(self, **size):
+        master = self.open(**size)
+        self.wait_for(master, "Claude app")
+        os.write(master, b"\x1b[B\x1b[B\r")
+        self.wait_for(master, "separate copy")
+        return master
+
+    def test_enter_asks_and_opens_nothing(self):
+        self.app()
+        master = self.ask()
+        self.wait_for(master, "two conversations")
+        self.wait_for(master, "Go to it in the Claude app")
+        self.assertEqual(self.copies(), [])
+        self.assertFalse(os.path.exists(self.link))
+        self.seen = ""
+        os.write(master, b"\x1b")
+        self.wait_for(master, "topic 1.")
+        self.assertEqual(self.copies(), [])
+
+    def test_the_copy_opens_with_a_name_of_its_own(self):
+        self.app()
+        os.write(self.ask(), b"\r")
+        self.until(lambda: self.copies())
+        command = self.copies()[0]
+        self.assertEqual(command[command.index("--resume") + 1], "c1")
+        self.assertEqual(command[command.index("--name") + 1], "Copy of Baby nap")
+        pane = next(p for p in self.claudes() if p.get("command") == command)
+        self.assertEqual(pane["dir"], os.path.join(self.home, "rex-agents"))
+        self.assertFalse(os.path.exists(self.link))
+
+    def test_the_other_answer_opens_the_app(self):
+        for keys in (b"a", b"\x1b[B\r"):
+            with self.subTest(keys):
+                self.app()
+                os.write(self.ask(), keys)
+                self.until(lambda: os.path.exists(self.link))
+                with open(self.link) as f:
+                    self.assertEqual(f.read(), "claude://code/continue?session=local_1-a\n")
+                self.assertEqual(self.copies(), [])
+                os.remove(self.link)
+                shutil.rmtree(os.path.join(self.home, ".claude", "sessions"))
+
+    def test_a_working_conversation_says_what_a_copy_misses(self):
+        self.app(status="busy")
+        master = self.open()
+        self.wait_for(master, "Claude app")
+        os.write(master, b"\x1b[A\x1b[A\r")
+        self.wait_for(master, "does not get the rest")
+
+    def test_a_small_list_asks_too(self):
+        self.app()
+        master = self.open(rows=5)
+        self.wait_for(master, "Baby nap")
+        os.write(master, b"\x1b[B\x1b[B\r")
+        self.wait_for(master, "do not share new messages")
+
+    def test_another_terminal_offers_only_the_copy(self):
+        self.app("cli", cwd=os.path.join(self.home, "shop"))
+        master = self.open()
+        self.wait_for(master, "another terminal")
+        os.write(master, b"\x1b[B\x1b[B\r")
+        self.wait_for(master, "separate copy")
+        self.assertNotIn("Go to it", self.seen)
+        os.write(master, b"\r")
+        self.until(lambda: self.copies())
+        self.assertEqual(next(p for p in self.claudes() if p.get("command") == self.copies()[0])["dir"], os.path.join(self.home, "shop"))
+
+    def test_a_second_copy_has_the_new_messages(self):
+        pid = self.app()
+        self.run_agent("go", str(pid), "--copy")
+        with open(self.live, "a") as f:
+            f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "two"}}) + "\n")
+        os.utime(self.live, (time.time() + 5,) * 2)
+        self.assertIn("separate copy", self.run_agent("go", str(pid), "--copy"))
+        with open(self.kept()) as f, open(self.live) as g:
+            self.assertEqual(f.read(), g.read())
+        self.assertEqual(len(self.copies()), 2)
+        # A file that went on by itself is not written over.
+        with open(self.kept(), "a") as f:
+            f.write("mine\n")
+        os.utime(self.kept(), (1, 1))
+        self.assertIn("two places", self.run_agent("go", str(pid), "--copy", code=4))
+        with open(self.kept()) as f:
+            self.assertTrue(f.read().endswith("mine\n"))
+
+    def test_go_opens_the_app(self):
+        self.app()
+        self.assertIn("in the Claude app", self.run_agent("go", "Baby nap"))
+        self.assertTrue(os.path.exists(self.link))
+        self.assertIn("--copy is for", self.run_agent("go", "topic 1.", "--copy", code=2))
+
+
 class Awake(World):
     open, wait_for, until = List.open, List.wait_for, List.until
 
