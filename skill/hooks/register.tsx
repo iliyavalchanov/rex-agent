@@ -583,11 +583,14 @@ export const register: Register = on => {
     const ships = now.agents.filter(a => a.isShip).length
     const isMixed = new Set(now.agents.map(a => a.agent)).size > 1
     const groups = new Set(now.agents.map(a => a.state)).size
-    const isTight = e.props.scroll.bodyRows < TIGHT && now.agents.length + groups + 1 > e.props.maxRows
+    const project = await read($, there)
+    // The offer is the last line of the list, with an empty line above it.
+    const below = project === null ? 0 : 2
+    const isTight = e.props.scroll.bodyRows < TIGHT && now.agents.length + groups + 1 + Math.min(below, 1) > e.props.maxRows
     // Two lines for each agent on a phone, while the whole list still fits.
-    const isTall = now.isTouch && 2 * now.agents.length + groups + 1 <= e.props.maxRows
+    const isTall = now.isTouch && 2 * now.agents.length + groups + 1 + Math.min(below, 1) <= e.props.maxRows
     // An empty line above each group, while the whole list still fits.
-    const isAiry = now.agents.length * (isTall ? 2 : 1) + 2 * groups + 1 <= e.props.maxRows
+    const isAiry = now.agents.length * (isTall ? 2 : 1) + 2 * groups + 1 + below <= e.props.maxRows
     const count = ` · ${now.agents.filter(a => !a.closed).length} open${ships ? ` · ${ships} to ship` : ''}`
     const keys = id === null ? ' · ↓ to choose' : ' · ↑↓ · enter go · i idle · g projects · p side · esc'
     const isMoved = await read($, isAside)
@@ -611,18 +614,6 @@ export const register: Register = on => {
 
     if (isTight && e.props.scroll.bodyRows < 4) {
       rows.pop()
-    }
-
-    const project = await read($, there)
-
-    if (project !== null) {
-      rows.push(
-        <Box>
-          <Button key="there" plain hotkey="0" onPress={() => startThere($)}>
-            <Text underline>{`Start in ${clip(project, 30)} instead`}</Text>
-          </Button>
-        </Box>,
-      )
     }
 
     // The text after the topic, the project before it, and the cells that are left for the topic.
@@ -720,6 +711,26 @@ export const register: Register = on => {
         </Box>,
       )
     })
+
+    if (project !== null) {
+      const offer = (
+        <Box>
+          <Button key="there" plain hotkey="0" onPress={() => startThere($)}>
+            <Text underline>{`Start in ${clip(project, 30)} instead`}</Text>
+          </Button>
+        </Box>
+      )
+
+      if (isTall) {
+        // The second line of the last agent is the empty line.
+        rows.push(offer)
+      } else if (rows.length < e.props.maxRows) {
+        rows.push(...(rows.length + below <= e.props.maxRows ? [<Text> </Text>] : []), offer)
+      } else {
+        // Claude Code shows a part of a list that is too long. The offer is the last line of that part, and moves with it.
+        rows.splice(Math.max(0, e.props.scroll.offset + e.props.scroll.bodyRows - 1), 0, offer)
+      }
+    }
 
     return <Box flexDirection="column">{rows}</Box>
   })

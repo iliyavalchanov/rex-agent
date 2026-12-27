@@ -30,7 +30,7 @@ const ROW = {
 
 // A new agent with no message, in a pane of Rex. `note` is what the New agent button wrote for it. The command of the
 // offer ends only after `held`, as it does while Rex opens the new tab.
-const world = (on: On, note: object, held?: Promise<void>, row = ROW, isTouch = false) => {
+const world = (on: On, note: object, held?: Promise<void>, row = ROW, isTouch = false, rows = [row]) => {
   const runs: string[][] = []
 
   mock.clock(on, { now: 1_000_000 })
@@ -40,7 +40,7 @@ const world = (on: On, note: object, held?: Promise<void>, row = ROW, isTouch = 
     value: e.path.endsWith('/new-agent.json')
       ? JSON.stringify(note)
       : e.path.endsWith('/list-a1.json')
-        ? JSON.stringify({ rows: [row], panes: [{ block_id: 'b9', window_id: 'w9', pane_label: '', touch: true }] })
+        ? JSON.stringify({ rows, panes: [{ block_id: 'b9', window_id: 'w9', pane_label: '', touch: true }] })
         : '',
   }))
   on('process.run', async (_, e) => {
@@ -50,7 +50,7 @@ const world = (on: On, note: object, held?: Promise<void>, row = ROW, isTouch = 
       await held
     }
 
-    const stdout = e.argv[1] === '--json' ? JSON.stringify({ sessions: [row] }) : ''
+    const stdout = e.argv[1] === '--json' ? JSON.stringify({ sessions: rows }) : ''
 
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -147,3 +147,35 @@ test('on a phone an agent has two lines, and a press on them goes to it', async 
   expect(runs.at(-1)).toEqual(['/home/.local/bin/rex-agent', 'go', 'b1'])
   await ui.unmount()
 })
+
+// Eight agents that work, in one group: ten lines with the title of the list and the title of the group.
+const EIGHT = Array.from({ length: 8 }, (_, n) => ({ ...ROW, topic: `task ${n + 1}`, state: 'working', pid: n, rex: { block_id: `b${n + 20}` } }))
+
+for (const { name, maxRows, bodyRows, offset, isTouch, end } of [
+  { name: 'with room, below an empty line', maxRows: 30, bodyRows: 30, offset: 0, isTouch: false, end: ['task 8', '', 'OFFER'] },
+  { name: 'in the last line that is free', maxRows: 11, bodyRows: 10, offset: 0, isTouch: false, end: ['task 7', 'task 8', 'OFFER'] },
+  { name: 'on a phone, below the second line of the last agent', maxRows: 30, bodyRows: 30, offset: 0, isTouch: true, end: ['task 7', 'task 8', 'OFFER'] },
+  { name: 'in a list that is cut, as the last line that shows', maxRows: 10, bodyRows: 9, offset: 0, isTouch: false, end: ['task 5', 'task 6', 'OFFER'] },
+  { name: 'in a list that is cut and scrolled', maxRows: 10, bodyRows: 9, offset: 2, isTouch: false, end: ['task 7', 'task 8', 'OFFER'] },
+  { name: 'on a phone with its keyboard open', maxRows: 4, bodyRows: 3, offset: 0, isTouch: true, end: ['task 1', 'task 2', 'OFFER'] },
+]) {
+  test(`the offer stands at the bottom: ${name}`, async ($, on) => {
+    world(on, { block: 'b9', from: '/code/shop' }, undefined, ROW, isTouch, EIGHT)
+
+    await $.session.start({ cwd: '/home/rex-agents', surface: 'terminal', isInteractive: true })
+
+    const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, maxRows, scroll: { offset, bodyRows } } })
+    const { children } = (await ui.drawn()) as unknown as { children: unknown[] }
+    const lines = children.map(line => {
+      const text = JSON.stringify(line)
+
+      return text.includes('Start in shop instead') ? 'OFFER' : text.match(/task \d/)?.[0] ?? ''
+    })
+    const last = maxRows > bodyRows && lines.length > maxRows ? offset + bodyRows : lines.length
+
+    expect(lines.slice(last - 3, last)).toEqual(end)
+    expect(lines.filter(line => line === 'OFFER')).toHaveLength(1)
+    expect(lines.filter(line => line.startsWith('task'))).toHaveLength(8)
+    await ui.unmount()
+  })
+}
