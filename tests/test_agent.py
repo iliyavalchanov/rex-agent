@@ -4872,6 +4872,40 @@ class Outside(World):
         self.assertTrue(os.path.exists(self.link))
         self.assertIn("--copy is for", self.run_agent("go", "topic 1.", "--copy", code=2))
 
+    def names(self):
+        return [r["name"] for r in json.loads(self.run_agent("--json"))["sessions"]]
+
+    def says(self, at, text):
+        with open(self.live, "a") as f:
+            f.write(json.dumps({"type": "user", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(at)),
+                                "message": {"role": "user", "content": text}}) + "\n")
+
+    def test_x_removes_the_line_until_the_next_message(self):
+        pid = self.app()
+        self.says(time.time() - 600, "two")
+        master = self.open()
+        self.wait_for(master, "Claude app")
+        os.write(master, b"\x1b[Bx")
+        self.wait_for(master, "Removed Baby nap")
+        self.assertNotIn("Baby nap", self.names())
+        os.kill(pid, 0)
+        self.says(time.time(), "three")
+        self.assertIn("Baby nap", self.names())
+
+    def test_close_removes_the_line_and_a_removed_one_still_counts_as_open(self):
+        pid = self.app()
+        self.assertIn("stays open in the Claude app", self.run_agent("close", "Baby nap"))
+        self.assertNotIn("Baby nap", self.names())
+        os.kill(pid, 0)
+        self.run_agent("history", "words")
+        self.assertIn("open in Claude app", self.run_agent("history", "--resume", "c1", code=3))
+        self.assertEqual(self.copies(), [])
+
+    def test_a_working_conversation_keeps_its_line(self):
+        self.app(status="busy")
+        self.assertIn("is working", self.run_agent("close", "Baby nap", code=3))
+        self.assertIn("Baby nap", self.names())
+
 
 class Awake(World):
     open, wait_for, until = List.open, List.wait_for, List.until
