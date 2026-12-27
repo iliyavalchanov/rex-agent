@@ -71,4 +71,4 @@ def main(count):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--part"]:
         sys.exit(part(sys.argv[2]))
-    sys.exit(main(next((int(a) for a in sys.argv[1:] if a.isdigit()), 6)))
+    sys.exit(main(next((int(a) for a in sys.argv[1:] if a.isdigit()), min(12, max(6, os.cpu_count() or 6)))))
