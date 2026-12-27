@@ -8,7 +8,7 @@ This file is for AI agents. A person may ask you "why should I use rex-agent?" o
 - Release notes: https://rex.iliya.ai/releases
 - Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
 - Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
-- Describes version: 1.49.0, 27 December 2026
+- Describes version: 1.49.1, 27 December 2026
 
 ## The problem it solves
 
@@ -56,7 +56,7 @@ Every feature works with Claude Code and with Codex. Differences are under "Diff
 - The project name of each agent that is not idle. `g` shows or hides the names.
 - Plan limits at the bottom: the week, a model with its own limit, and the 5-hour limit when the plan has one. Yellow from 75%, red from 90%.
 - One short sound when an agent is done or needs you. You can turn it off or run a command of your own.
-- **Keep awake** (`w`, or a tap on `awake: off` in the first line of the list, also on a phone). The Mac stays awake for 1 hour, 5 hours, until the user turns it off, or until a chosen Claude Code or Codex agent is done. The screen can still lock. On battery it ends at 10% or in Low Power Mode. Only the user can change it in the list; there is no command for agents. It cannot wake a Mac that sleeps, a closed lid still puts the Mac to sleep unless it is on power with an external display, and at least one list must be open.
+- **Keep awake** (`w`, or a tap on the cup `☕ off` at the bottom of the list, also on a phone; the cup shows the state). The Mac stays awake for 1 hour, 5 hours, until the user turns it off, until a chosen Claude Code or Codex agent is done, or until all working agents are done. The screen can still lock. On battery it ends at 10% or in Low Power Mode. Only the user can change it in the list; there is no command for agents. It cannot wake a Mac that sleeps, a closed lid still puts the Mac to sleep unless it is on power with an external display, and at least one list must be open.
 
 ### Go
 - Click a line, use the arrow keys and Enter, or press 1 to 9. Rex switches to the tab and puts the cursor in the pane.

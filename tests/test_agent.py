@@ -4315,7 +4315,7 @@ class Awake(World):
                     dir=self.home + "/shop", at=self.stamp())
         master = self.open()
         self.wait_for(master, "Fix the cart")
-        self.wait_for(master, "awake: off")
+        self.wait_for(master, "\u2615 off")
         return master
 
     def stamp(self, ago=60):
@@ -4351,14 +4351,14 @@ class Awake(World):
         master = self.start()
         self.assertEqual(self.held(), [])
         self.choose(master, b"2")
-        self.wait_for(master, "awake: 5h 00m")
+        self.wait_for(master, "\u2615 5h 00m")
         self.assertEqual(self.held()[0][:2], ["-i", "-w"])
         self.seen = ""
         os.write(master, b"w")
         self.wait_for(master, "Turn off")
         os.write(master, b"1")
         self.until(lambda: not self.held(), master=master)
-        self.wait_for(master, "awake: off")
+        self.wait_for(master, "\u2615 off")
 
     def test_it_ends_when_the_time_is_over(self):
         master = self.start()
@@ -4377,7 +4377,10 @@ class Awake(World):
             with self.subTest(runs):
                 master = self.start(runs=runs)
                 self.choose(master, b"4")
+                self.wait_for(master, "\u2615 1 agent")
+                os.write(master, b"w")
                 self.wait_for(master, "awake: until Fix the cart is done")
+                os.write(master, b"\x1b")
                 # A question to the user is not the end.
                 self.change("b1", state="blocked", at=self.stamp())
                 os.write(master, b"r")
@@ -4391,6 +4394,44 @@ class Awake(World):
                 os.write(master, b"q")
                 time.sleep(0.5)
                 self.end_share()
+
+    def test_until_all_working_agents_are_done(self):
+        for name in ("rex_agent.py", "rex_log.py", "rex-agent"):
+            path = os.path.join(self.home, "quick", name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(os.path.join(os.path.dirname(CODE), name)) as f, open(path, "w") as to:
+                to.write(f.read().replace("AWAKE_QUIET = 60", "AWAKE_QUIET = 3"))
+        self.world(2)
+        self.change("b1", state="working", at=self.stamp())
+        self.change("b2", state="working", at=self.stamp(), runs="codex")
+        master = self.open(agent=os.path.join(self.home, "quick", "rex-agent"))
+        self.wait_for(master, "topic 2.")
+        self.choose(master, b"0")
+        self.wait_for(master, "\u2615 agents")
+        # One that still works is enough, and so is one with a question.
+        self.change("b1", state="done", at=self.stamp())
+        self.change("b2", state="blocked", at=self.stamp())
+        os.write(master, b"r")
+        self.wait_for(master, "Needs you")
+        time.sleep(5)
+        self.assertEqual(len(self.held()), 1)
+        self.change("b2", state="done", at=self.stamp())
+        os.write(master, b"r")
+        self.until(lambda: not self.held(), master=master)
+        self.wait_for(master, "The Mac can sleep again: all agents are done.")
+
+    def test_all_agents_is_the_last_choice_also_when_the_list_is_long(self):
+        self.world(20)
+        for n in range(1, 21):
+            self.change("b%d" % n, state="working", at=self.stamp())
+        master = self.open(rows=16)
+        self.wait_for(master, "\u2615 off")
+        self.until(lambda: "Working" in self.seen, master=master)
+        os.write(master, b"w")
+        self.wait_for(master, "Esc back")
+        lines = [re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line).strip() for line in self.seen.rpartition("\033[H")[2].split("\r\n")]
+        choices = [line for line in lines if re.match(r"\d ", line)]
+        self.assertEqual((choices[0], choices[-1]), ("1 1 hour", "0 Until all working agents are done"))
 
     def test_only_agents_that_can_finish_are_in_the_menu(self):
         master = self.start(state="done")
@@ -4406,7 +4447,7 @@ class Awake(World):
         self.wait_for(master, "Keep the Mac awake")
         os.write(master, b"3")
         self.wait_for(master, "The Mac can sleep again: low battery.")
-        self.wait_for(master, "awake: off \u00b7 low battery")
+        self.wait_for(master, "\u2615 off")
         self.assertEqual(self.held(), [])
 
     def test_the_battery(self):
@@ -4423,14 +4464,14 @@ class Awake(World):
         self.change("b1", state="working", at=self.stamp())
         master = self.open(rows=40, cols=48)
         self.wait_for(master, "topic 1.\033[0m")
-        self.wait_for(master, "awake: off")
-        # The line under the switch takes the tap too.
-        os.write(master, b"\033[<0;42;2M")
+        self.wait_for(master, "\u2615 off")
+        # The line above the cup takes the tap too.
+        os.write(master, b"\033[<0;42;36M")
         self.wait_for(master, "Keep the Mac awake")
         self.wait_for(master, "Until I turn it off")
         os.write(master, b"\033[<0;10;9M")
         self.until(lambda: len(self.held()) == 1, master=master)
-        self.wait_for(master, "awake: on")
+        self.wait_for(master, "\u2615 on")
 
     def test_it_ends_with_the_process_behind_the_lists_and_goes_on_with_the_next_one(self):
         master = self.start()
@@ -4475,6 +4516,21 @@ class Awake(World):
         self.assertEqual(words(name, 60, now), "awake: until Fix flaky checkout test is done")
         self.assertEqual(words(name, 31, now), "awake: until Fix flaky\u2026 is done")
         self.assertEqual(words(name, 17, now), "awake: on")
+
+        cup = self.agent.cup
+        self.assertEqual([cup(one, 14, now) for one in ({}, {"on": True}, {"on": True, "until": now + 3600}, name)],
+                         ["w \u2615 off", "w \u2615 on", "w \u2615 1h 00m", "w \u2615 1 agent"])
+        self.assertEqual((cup(name, 10, now), cup({}, 7, now)), ("w \u2615 on", ""))
+
+    def test_the_cup_leaves_room_for_the_orchestrator_on_a_phone(self):
+        self.world(1)
+        world = self.get()
+        world["panes"].append({"block": "b9", "window": "w9", "label": "Orchestrator", "pid": 900009, "runs": "claude", "dir": self.home,
+                               "title": "", "state": "working", "at": self.stamp()})
+        self.put(world)
+        master = self.open(rows=40, cols=48)
+        self.wait_for(master, "\033[36m\u25cf\033[0m\033[K")
+        self.wait_for(master, "\u2615 off")
 
     def test_agents_have_no_command_for_it(self):
         self.run_agent("awake", code=2)
