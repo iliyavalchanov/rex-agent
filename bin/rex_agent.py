@@ -8368,7 +8368,7 @@ def ancestors(pid, most=6):
     return out
 
 
-HOOK_ROOM = 9500
+HOOK_ROOM = 9800
 
 
 def headless(agent, lines):
@@ -8413,6 +8413,24 @@ def fitting(rows, room):
         out.append(line)
         room -= len(line) + 1
     return "\n".join(out) or "none"
+
+
+def with_log(text, log):
+    """The text with the activity log under it. Claude Code cuts an answer of more than 10,000 characters to its start, and Codex
+    one of about the same size, and the rules would be lost. So the oldest notes of the log give way."""
+    lines = (log or "").rstrip("\n").split("\n")
+    head, notes, more = lines[:4], lines[4:], 0
+    last = re.fullmatch(r"- and (\d+) more", notes[-1]) if notes else None
+    if last:
+        more = int(last.group(1))
+        notes.pop()
+    while notes:
+        out = "\n".join([text, *head, *notes] + (["- and %d more" % more] if more else [])) + "\n"
+        if len(out.encode()) <= HOOK_ROOM:
+            return out
+        notes.pop(0)
+        more += 1
+    return text
 
 
 def listed():
@@ -8525,15 +8543,14 @@ def start_context(event, again=False):
                         return log if again else ""
             except OSError:
                 pass
-        return CHANGED + text + ("\n" + log if log else "") if again else ""
+        return with_log(CHANGED + text, log) if again else ""
     if event.get("source") == "resume" and holds(event.get("transcript_path"), text.split("\n", 1)[0]):
         # A conversation that opens again still has the text of its first start. Only the list of the agents is new.
         text = ""
     if text:
         note_rules(event.get("session_id"), text)
-    # Claude Code cuts an answer of more than 10,000 characters to its start, and the rules would be lost.
-    lines = NO_STATE if rows is None else fitting([r for r in rows if r not in me], HOOK_ROOM - len(text) - len(OTHERS) - len(log))
-    return text + OTHERS % (time.strftime("%d %b %Y %H:%M"), lines) + ("\n" + log if log else "")
+    lines = NO_STATE if rows is None else fitting([r for r in rows if r not in me], max(200, HOOK_ROOM - len(text) - len(OTHERS) - len(log)))
+    return with_log(text + OTHERS % (time.strftime("%d %b %Y %H:%M"), lines), log)
 
 
 def codex_trusts(events=None):
@@ -8628,7 +8645,9 @@ def cmd_hook(args):
             return
     name = event.get("hook_event_name")
     if name in ("SessionStart", "UserPromptSubmit"):
-        text = start_context(event) if name == "SessionStart" else "\n".join(part for part in (changed_rules(event), event.get("news")) if part)
+        text = start_context(event) if name == "SessionStart" else changed_rules(event)
+        news = event.get("news")
+        text = with_log(text, news) if text and news else text or news
         if text:
             json.dump({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}, sys.stdout, ensure_ascii=False)
         return
