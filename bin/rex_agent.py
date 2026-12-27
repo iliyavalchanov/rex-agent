@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.52.2"
+VERSION = "1.53.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -48,6 +48,9 @@ CLOSING = os.path.join(STATE_DIR, "closing")
 ASLEEP = os.path.join(STATE_DIR, "asleep.json")
 CLOSE_LOCK = os.path.join(STATE_DIR, "close.lock")
 ASLEEP_LOCK = os.path.join(STATE_DIR, "asleep.lock")
+REMOVED = os.path.join(STATE_DIR, "removed.json")
+REMOVED_LOCK = os.path.join(STATE_DIR, "removed.lock")
+REMOVED_KEPT = 200
 REPORTS = os.path.join(STATE_DIR, "reports.json")
 REPORTS_LOCK = os.path.join(STATE_DIR, "reports.lock")
 REPORT_AGE = 7 * 86400
@@ -1570,6 +1573,30 @@ def add_asleep(rows, now):
                      "model": None, "me": False, "rex": None, "closed": True, "asleep": True})
 
 
+def remove_outside(row):
+    """Take the line of a conversation outside Rex out of the list. The conversation stays open where it runs, and its line
+    comes back with its next message. Returns a problem and a note. One of them is None."""
+    title, app = row["topic"] or row["name"], row["outside"]["app"]
+    if row.get("reminder"):
+        return "%s has a reminder, so its line stays. Remove the reminder first." % title, None
+    if row["state"] in ACTIVE:
+        return "%s is %s, so its line stays." % (title, row["state"]), None
+    if not row.get("session_id"):
+        return "%s has no ID yet, so its line stays." % title, None
+    with locked(REMOVED_LOCK):
+        items = [x for x in load(REMOVED, []) if isinstance(x, dict) and x.get("id") != row["session_id"]]
+        save(REMOVED, (items + [{"id": row["session_id"], "since": row["since"] or 0}])[-REMOVED_KEPT:])
+    return None, "Removed %s. It stays open in %s, and a new message there brings its line back." % (
+        title, app if app.startswith("an") or app == "VS Code" else "the " + app)
+
+
+def without_removed(rows):
+    """The rows without the lines that the user removed. One that works, needs the user, has a reminder or got a new message is back."""
+    gone = {x["id"]: x.get("since") or 0 for x in load(REMOVED, []) if isinstance(x, dict) and x.get("id")}
+    return [r for r in rows if not (r.get("outside") and r["state"] not in ACTIVE and not r.get("reminder")
+                                    and r["session_id"] in gone and (r["since"] or 0) <= gone[r["session_id"]])]
+
+
 def apply_reminders(rows, now=None):
     """A reminder that is due puts its session at the top of the list. A closed session comes back as a row of its own.
     When the user goes to the pane of a due reminder, the reminder is done."""
@@ -1619,7 +1646,8 @@ def apply_reminders(rows, now=None):
     return items
 
 
-def collect(with_detail=False):
+def collect(with_detail=False, removed=False):
+    """Every agent, and the number of other panes. With `removed`, also the conversations outside Rex whose line the user removed."""
     if DEMO:
         return demo_rows(), 0
     reg = registry()
@@ -1775,6 +1803,8 @@ def collect(with_detail=False):
             at = prompted_at(threads.get(r["pid"]) if r["agent"] == "codex" else transcript(r["session_id"]) if r["session_id"] else None)
             if at:
                 r.update(since=at, age=age_text(now - at), age_seconds=int(now - at))
+    if not removed:
+        rows = without_removed(rows)
     rows.sort(key=by_urgency)
     if with_detail:
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -2975,6 +3005,12 @@ def cmd_close(args):
     if row.get("asleep"):
         wake_up(row["session_id"])
         print("Removed %s (%s) from the list. Its conversation stays in the history." % (row["name"], row["topic"]))
+        return
+    if row.get("outside"):
+        problem, note = remove_outside(row)
+        if problem:
+            die(problem, 3)
+        print(note)
         return
     need_pane(row)
     if row["me"]:
@@ -6331,6 +6367,15 @@ def cmd_ui(args):
                         state["note"] = note
                     dirty.set()
                     redraw.set()
+                elif row and row.get("outside") and not DEMO:
+                    try:
+                        problem, note = remove_outside(row)
+                    except OSError as e:
+                        problem, note = str(e), None
+                    with lock:
+                        state["note"] = problem or note
+                    dirty.set()
+                    redraw.set()
             elif token == "n":
                 start()
             elif token == "l":
@@ -6484,7 +6529,7 @@ SHORTCUTS = (
     ("a", "activity: what your agents work on; also Cmd+Shift+L in any pane"),
     ("i", "make the selected agent idle: it sleeps in 2 hours; i again: now"),
     ("m", "remind me: bring the selected agent back later"),
-    ("x", "remove the reminder of the selected agent, or the line of an idle one"),
+    ("x", "remove the reminder of the selected agent, or the line of one that is idle or outside Rex"),
     ("r", "all reminders: open the agent, change the time, or remove one"),
     ("w", "keep the Mac awake: for a time, or until an agent is done"),
     ("y e n", "set, change or dismiss a reminder that an agent proposes"),
@@ -8011,7 +8056,7 @@ def reopen(s, copy=False, home=None):
     agent = s.get("agent") or "claude"
     if not installed(agent):
         return None, "This is a conversation of %s, which is not installed on this Mac." % TITLES[agent]
-    rows = open_sessions(collect()[0])
+    rows = open_sessions(collect(removed=True)[0])
     running = next((r for r in rows if r["session_id"] == s["id"]), None)
     if running and not copy:
         return running["rex"], "" if running["rex"] else "This conversation is open outside Rex."
@@ -8049,7 +8094,7 @@ def copy_outside(row, home=None):
         return None, "This conversation has no messages yet."
     if not installed("claude"):
         return None, "Claude Code is not installed on this Mac."
-    rows = open_sessions(collect()[0])
+    rows = open_sessions(collect(removed=True)[0])
     if len(rows) >= MAX_SESSIONS:
         return None, "%d agents run. Close one first." % len(rows)
     place = place_for(row["cwd"])
@@ -8099,8 +8144,10 @@ def wake_closed(row, home=None):
 
 
 def resume_history(s, prompt, folder, copy=False, back=None):
-    rows = open_sessions(collect()[0])
+    rows = open_sessions(collect(removed=True)[0])
     running = next((r for r in rows if r["session_id"] == s["id"]), None)
+    if running and not copy and running.get("outside"):
+        die("This conversation is open in %s. Add --fork to open a copy of it." % running["outside"]["app"], 3)
     if running and not copy:
         die("This conversation is open as %s. Use `rex-agent go` or `rex-agent tell`." % running["name"], 3)
     place = os.path.abspath(os.path.expanduser(folder)) if folder else renamed(s["cwd"])
@@ -8682,7 +8729,7 @@ def main(event=None):
     whole = sub.add_parser("home", help="open an agent here that knows every open agent and every saved conversation; the same as rex")
     whole.add_argument("--agent", choices=AGENTS, help="claude or codex; Claude Code when both are installed")
     whole.set_defaults(func=cmd_home)
-    close = sub.add_parser("close", help="exit an agent and close its pane; for an idle agent, remove its line")
+    close = sub.add_parser("close", help="exit an agent and close its pane; for an idle agent or a conversation outside Rex, remove its line")
     close.add_argument("session", metavar="agent", nargs="?", help="the agent; when omitted, the one in this pane, at the end of its turn")
     close.add_argument("--force", action="store_true")
     close.add_argument("--after-turn", type=float, metavar="TIME", help=argparse.SUPPRESS)
