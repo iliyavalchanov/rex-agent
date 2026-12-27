@@ -3312,7 +3312,7 @@ def end_awake(why, one=None):
 
 
 def awake_words(one, width, now=None):
-    """The switch in the first line of the list, in at most this many cells."""
+    """What the switch is set to, in at most this many cells."""
     now = now or time.time()
     if not one.get("on"):
         why = one.get("why") or ""
@@ -3328,6 +3328,14 @@ def awake_words(one, width, now=None):
         left = max(1, -int(-(one["until"] - now) // 60))
         return "awake: %dh %02dm" % divmod(left, 60) if left >= 60 else "awake: %dm" % left
     return "awake: on"
+
+
+def cup(one, room, now=None):
+    """The switch beside the buttons of the list, as wide as the room lets it be: a cup, and what it is set to."""
+    now, words = now or time.time(), ["off"]
+    if one.get("on"):
+        words = ["agents" if one.get("every") else "1 agent" if one.get("agent") else awake_words(one, 40, now)[7:], "on"]
+    return next((text for text in ("w ☕ " + word for word in words) if cells(text) <= room), "")
 
 
 def can_finish(row):
@@ -4846,23 +4854,11 @@ def cmd_ui(args):
             waits = sum(1 for r in rows if to_ship(r))
             head = " · %d open%s" % (len(open_sessions(rows)), " · %d to ship" % waits if waits else "")
             side, line, spots = side_button(cols), "\033[1m Agents\033[0m\033[2m%s\033[0m" % head, []
-            if not (side and cols > 8 + len(head) + len(side)):
-                side = ""
-            x = cols - len(side)
-            words = awake_words(held, x - 10 - len(head) - (2 if side else 0), now)
-            at = x - len(words) - (2 if side else 0)
-            if at < 10 + len(head):
-                words, at = "", x
-            if words:
-                line += " " * (at - 8 - len(head)) + "\033[%sm%s\033[0m" % ("36" if held.get("on") else "2", words)
-                spots.append((at, at + len(words) - 1, AWAKE_SPOT))
-            if side:
-                line += " " * (2 if words else x - 8 - len(head)) + "\033[2m%s\033[0m" % side
+            if side and cols > 8 + len(head) + len(side):
+                x = cols - len(side)
+                line += " " * (x - 8 - len(head)) + "\033[2m%s\033[0m" % side
                 spots.append((x, cols - 1, SIDE))
             lines = [(line, spots)]
-            if touch and words:
-                # A finger needs more than one line, as on the agents.
-                lines.append(("", [(at, at + len(words) - 1, AWAKE_SPOT)]))
             if state["there"]:
                 offer = "Start in %s instead" % clip(state["there"][1], max(4, cols - 22))
                 lines.append(("\033[2m t  \033[0m\033[4m%s\033[0m" % offer, [(0, len(offer) + 3, THERE)]))
@@ -4890,8 +4886,8 @@ def cmd_ui(args):
             named = mixed and all(parts(r, True)[2] >= TOPIC for r in rows)
             for r in rows:
                 if r["state"] != group:
-                    lines += [("", [])] if airy and not (touch and words and group is None) else []
                     group = r["state"]
+                    lines += [("", [])] if airy else []
                     lines.append((" \033[%sm%s\033[0m" % (COLOR.get(group, "0"), GROUPS.get(group, group.capitalize())), []))
                 key = row_key(r)
                 tail, tag, room = parts(r, named, key == hovered)
@@ -4979,6 +4975,15 @@ def cmd_ui(args):
             if waits and steers["state"] == "done" and (steers["since"] or 0) <= seen_input():
                 waits = None
             tail = waits[1] if waits else "%s · Tab" % TITLES[chosen] if len(agents) > 1 else ""
+            # The cup stands at the right end, under the ages. It takes the room that the text beside the buttons leaves.
+            # On a phone the mark of the orchestrator stays, without its words.
+            least = cells("w ☕ off")
+            if waits and x + 3 + len(tail) + least > cols >= x + 4 + least:
+                tail = tail[0]
+            elif not waits and x + 3 + len(tail) + least > cols >= x + 1 + least:
+                tail = ""
+            used = x + 1 + len(tail) if tail and x + 1 + len(tail) < cols else x - 1
+            mug = cup(held, cols - 2 - used, now)
             if tail and x + 1 + len(tail) < cols:
                 drawn[1] += " \033[%sm%s\033[0m" % (waits[0] if waits else "2", tail)
                 found.append([x + 1, x + 1 + len(tail), "ask" if waits else "switch"])
@@ -4986,6 +4991,10 @@ def cmd_ui(args):
                 out.append("\033[%d;2H\033[2m%s\033[0m" % (y, drawn[0]))
                 out.append("\033[%d;2H\033[2m%s\033[0m" % (y + 2, drawn[2]))
             out.append("\033[%d;2H%s\033[K" % (y + 1 if framed else y, crop(drawn[1], cols - 2)))
+            if mug:
+                at = cols - 1 - cells(mug)
+                out.append("\033[%d;%dH\033[2mw\033[0m \033[%sm%s\033[0m" % (y + 1 if framed else y, at, "36" if held.get("on") else "2", mug[2:]))
+                found.append([at, at + cells(mug), AWAKE_SPOT])
             taps = (range(y, y + 3) if framed else range(y - 1, min(y + 2, end + 1)), found)
         for n, line in enumerate(usage_lines):
             out.append("\033[%d;1H %s\033[K" % (last - len(usage_lines) + n, line))
@@ -5554,7 +5563,7 @@ def cmd_ui(args):
                 return None, None
             key = next((k for x0, x1, k in state["hit"].get(y, []) if x0 <= x <= x1), None)
             if key:
-                return (key, None) if key in (SIDE, THERE, AWAKE_SPOT) else ("go", key)
+                return (key, None) if key in (SIDE, THERE) else ("go", key)
             if y in state["taps"][0]:
                 return next((name for x0, x1, name in state["taps"][1] if x0 <= x <= x1), None), None
             if button and y == button[0] and button[1] <= x <= button[2]:
