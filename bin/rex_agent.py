@@ -1640,6 +1640,11 @@ def collect(with_detail=False):
         all_panes = [p for p in panes([s.get("view") or {} for s in found]) if p["pane_label"] not in BAR_LABELS + INPUT_LABELS]
         info = {block: one for s in found for block, one in (s.get("info") or {}).items()}
 
+    folders = {entry.get("cwd") or "" for entry in reg.values()} - set(PROJECT_OF)
+    if folders:
+        # One call of git for each folder: together they take as long as one.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(project_of, folders))
     now = time.time()
     rows, seen, other = [], set(), 0
     names = load(NAMES, {})
