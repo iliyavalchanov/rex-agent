@@ -4645,6 +4645,8 @@ class Reminders(World):
         self.world(1, phone=True)
         self.keep(("Retry the import after the cutover", 5, "look", {}))
         master = self.open(rows=22, cols=48)
+        # The clock can show before Rex says which agents are open.
+        self.wait_for(master, "topic 1.")
         self.wait_for(master, "\u2615off")
         self.wait_for(master, "\u25f7 1\033[0m")
         at = [m for m in re.findall(r"\x1b\[(\d+);(\d+)H\x1b\[2m(?:r )?\x1b\[0m\x1b\[2m\u25f7", self.seen)][-1]
