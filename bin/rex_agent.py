@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.51.0"
+VERSION = "1.51.1"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -4769,7 +4769,7 @@ def cmd_ui(args):
 
     def draw_past(one, cols, height):
         with lock:
-            found, picked, text, note, reading = one["found"], one["picked"], one["text"], state["note"], one["reading"]
+            found, picked, text, note, reading, touch = one["found"], one["picked"], one["text"], state["note"], one["reading"], state["touch"]
             fresh = one["for"] == text
             tint = TINTS[state["theme"]][0] if state["theme"] else None
         sessions = [s for _, s in found or []]
@@ -4807,6 +4807,7 @@ def cmd_ui(args):
                 here = s["id"] == picked
                 lines.append((spread(" %s\033[%sm%s\033[0m" % ("%s \033[2m·\033[0m " % tag if tag else "", "7" if here and not tint else "0", clip(name, max(4, room))),
                                      "\033[2m%s\033[0m " % tail, cols - 1, tint if here else None), s["id"]))
+                lines += [("", s["id"])] if touch else []
         compact = height <= 6
         framed = not compact and not tint and cols >= FRAMED and height >= BOXED
         body = max(1, height - len(top) - (0 if compact else 6 if framed else 3))
@@ -4827,6 +4828,11 @@ def cmd_ui(args):
             y = height - (4 if framed else 1)
             if sessions:
                 drawn, places, _ = row_of_buttons(PAST_BUTTONS, framed, cols)
+                if places[-1][1] > cols:
+                    drawn, places, _ = row_of_buttons(PAST_BUTTONS, framed, 0)
+                if places[-1][1] > cols:
+                    # A tap on a conversation continues it, so that button can go.
+                    drawn, places, _ = row_of_buttons(PAST_BUTTONS[1:], framed, 0)
                 for n in (0, 1, 2) if framed else (1,):
                     out.append("\033[%d;2H%s\033[K" % (y + n if framed else y, crop(drawn[n] if n == 1 else "\033[2m%s\033[0m" % drawn[n], cols - 2)))
                 taps = (range(y, y + 3) if framed else range(y, y + 1), places)
@@ -4973,8 +4979,8 @@ def cmd_ui(args):
             named = mixed and all(parts(r, True)[2] >= TOPIC for r in rows)
             for r in rows:
                 if r["state"] != group:
+                    lines += [("", [])] if airy and not (touch and group) else []
                     group = r["state"]
-                    lines += [("", [])] if airy else []
                     lines.append((" \033[%sm%s\033[0m" % (COLOR.get(group, "0"), GROUPS.get(group, group.capitalize())), []))
                 key = row_key(r)
                 tail, tag, room = parts(r, named, key == hovered)
@@ -4991,10 +4997,13 @@ def cmd_ui(args):
                 lines += [("", [(1, cols, key)])] if touch else []
             return lines
 
-        def helped():
+        def helped(room=0):
+            """The keys. Each explanation takes the lines that it needs, when all of them fit."""
             title = "\033[1m Shortcuts\033[0m\033[2m · %s\033[0m" % clip("%s %s" % (NAME, VERSION), max(4, cols - 14))
-            return [(title, [])] + [(" \033[1m%-9s\033[0m\033[2m%s\033[0m" % (keys, clip(does, max(4, cols - 11))), [])
-                                    for keys, does in SHORTCUTS if keys != "u" or newer()]
+            wide, known = max(4, cols - 11), [(keys, does) for keys, does in SHORTCUTS if keys != "u" or newer()]
+            full = [(keys if n == 0 else "", part) for keys, does in known for n, part in enumerate(wrapped(does, wide))]
+            return [(title, [])] + [(" \033[1m%-9s\033[0m\033[2m%s\033[0m" % (keys, clip(does, wide)), [])
+                                    for keys, does in (full if len(full) < room else known)]
 
         compact = height <= 6
         usage_lines = [] if compact else limits_lines(cols - 2, rows=rows, chosen=chosen)
@@ -5008,7 +5017,7 @@ def cmd_ui(args):
             wide = min(cols - 2, BOX_WIDTH)
             width = max(8, wide - 6 if boxed else cols - 4)
             end = height - foot
-            lines = helped() if shortcuts else listing(True)
+            lines = helped(end - 2) if shortcuts else listing(True)
             if not shortcuts and len(lines) + 3 > end:
                 lines = listing(False)
             # The border is for a pane with room. With a long list or on a narrow pane the buttons take one line.

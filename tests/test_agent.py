@@ -1535,6 +1535,52 @@ mv "$HOME/next" %s
         os.write(master, b"\033[<35;5;%dM" % (second + 2))
         self.wait_for(master, hand)
 
+    def lines(self):
+        """The lines of the last whole frame, without colors."""
+        frame = self.seen[:self.seen.rindex("\033[J")].rpartition("\033[H")[2]
+        return [re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", line).rstrip() for line in frame.split("\r\n")]
+
+    def test_the_rows_grow_at_once_when_a_phone_takes_the_list(self):
+        import fcntl
+        import termios
+
+        self.world(2)
+        self.env["REX_BLOCK"] = "b1"
+        master = self.open(rows=40, cols=60)
+        self.wait_for(master, "s shortcuts")
+        self.settle(master)
+        self.change(phone=True)
+        self.seen = ""
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 48, 0, 0))
+        self.settle(master, 3)
+        lines = self.lines()
+        first, second = (next(n for n, line in enumerate(lines) if "topic %d." % one in line) for one in (1, 2))
+        self.assertEqual((abs(second - first), lines[min(first, second) + 1]), (2, ""))
+
+    def test_on_a_phone_the_shortcuts_are_whole(self):
+        self.world(1, phone=True)
+        self.env["REX_BLOCK"] = "b1"
+        master = self.open(rows=50, cols=48)
+        self.wait_for(master, "s shortcuts")
+        self.seen = ""
+        os.write(master, b"s")
+        self.wait_for(master, "s close")
+        lines = self.lines()
+        self.assertFalse([line for line in lines if line.endswith("…")], lines)
+        self.assertTrue(all(len(line) < 48 for line in lines), lines)
+
+    def test_on_a_phone_a_closed_conversation_has_two_lines_and_the_buttons_fit(self):
+        master = self.past(phone=True, rows=44, cols=48)
+        lines = self.lines()
+        at = next(n for n, line in enumerate(lines) if "Calendar repair" in line)
+        self.assertEqual(lines[at + 1], "")
+        shown = re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", self.seen)
+        for name in ("Continue", "Copy", "Remind"):
+            self.assertIn(name + " ", shown)
+        self.seen = ""
+        os.write(master, b"\033[<35;5;%dM" % (at + 2))
+        self.wait_for(master, "\033]22;pointer\033\\")
+
     def test_the_pointer_is_a_hand_over_what_takes_a_click(self):
         self.world(2)
         master = self.open()
@@ -2177,13 +2223,15 @@ mv "$HOME/next" %s
 
     CODEX_ID = "01a26c9b-3c4c-7131-842c-5b226700c2c9"
 
-    def past(self, **size):
+    def past(self, phone=False, **size):
         """A list with three closed sessions, on the sessions screen."""
         os.makedirs(os.path.join(self.home, "shop"))
         self.saved("aaaa1111", "Calendar repair", 0, "The timezone was wrong")
         self.saved("bbbb2222", "Pricing page", 40, "We agreed on 20K", folder=os.path.join(self.home, "gone"))
         self.saved(self.CODEX_ID, "Fix the cart", 3, "rounded twice", folder=os.path.join(self.home, "shop"), agent="codex")
-        self.world(1)
+        self.world(1, phone=phone)
+        if phone:
+            self.env["REX_BLOCK"] = "b1"
         master = self.open(**size)
         self.wait_for(master, "topic 1.")
         self.wait_for(master, "l conversations · s shortcuts")
@@ -2258,7 +2306,7 @@ mv "$HOME/next" %s
     def test_two_taps_on_a_phone_continue_a_session(self):
         master = self.past(rows=22, cols=48)
         shown = self.settle(master, 0.1)
-        self.assertIn("│ Tab Open a copy │", shown)
+        self.assertIn("│ Tab Copy │ │ ^R Remind │", shown)
         for line in shown.split("\r\n"):
             self.assertLessEqual(len(line.rstrip("\r")), 48 * 5)
         row = next(n for n, line in enumerate(shown.split("\r\n"), 1) if "Fix the cart" in line)
@@ -4375,6 +4423,8 @@ class Reminders(World):
         self.three()
         master = self.open(rows=30)
         self.wait_for(master, "proposes a reminder")
+        # The proposal comes from a file, and can show before Rex says which agents are open.
+        self.wait_for(master, "topic 1.")
         lines = self.screen(master)
         whole = "\n".join(lines)
         self.assertIn("Reminders \u00b7 2 set \u00b7 1 proposed", whole)
@@ -4646,7 +4696,10 @@ class Awake(World):
                 self.wait_for(master, "\u2615 1 agent")
                 os.write(master, b"w")
                 self.wait_for(master, "awake: until Fix the cart is done")
+                self.seen = ""
                 os.write(master, b"\x1b")
+                # On a slow machine, Esc and the next key would arrive as one key.
+                self.wait_for(master, "New agent")
                 # A question to the user is not the end.
                 self.change("b1", state="blocked", at=self.stamp())
                 os.write(master, b"r")
