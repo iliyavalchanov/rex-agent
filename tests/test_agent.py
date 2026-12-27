@@ -2587,7 +2587,9 @@ class Prompt(World):
         # The list shows a Codex agent with this conversation, so the agent is in Rex. Its own line is left out, and not the line of b1.
         text = self.hook(event=event, REX_BLOCK="b1")
         self.assertTrue(self.CORE in text and "- plan | codex | done | ~\n" in text and "- cart |" not in text)
-        self.assertEqual(self.hook(event=event, REX_BLOCK=None), text)
+        # The text names the time, and a new minute can begin between the two.
+        clock = re.compile(r"\d\d:\d\d: name, agent")
+        self.assertEqual(clock.sub("", self.hook(event=event, REX_BLOCK=None)), clock.sub("", text))
         # A conversation that the list does not know yet: a Codex agent in the same folder is enough.
         text = self.hook(event={"cwd": shop, "session_id": "t9"}, REX_BLOCK=None)
         self.assertTrue(self.CORE in text and "- cart | codex | idle | ~/shop\n" in text)
@@ -3725,8 +3727,12 @@ class Asleep(World):
         for case in ("message", "text", "esc"):
             self.world(1, screen="❯ and then" if case == "text" else "❯ ")
             self.claude(state="working", at=self.ago(0.1))
+            looked = os.path.join(self.home, "looked")
+            if os.path.exists(looked):
+                os.remove(looked)
             waits = self.spawn("close", "b1", "--after-turn", repr(time.time()))
-            time.sleep(2)
+            # Esc counts only after the command saw the agent at work, and a slow Mac takes seconds for that.
+            self.until(lambda: os.path.exists(looked))
             if case == "message":
                 self.says("aaaa1111", 2)
             self.turns(state="idle" if case == "esc" else "done")
