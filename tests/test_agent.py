@@ -2258,9 +2258,10 @@ mv "$HOME/next" %s
         return master
 
     def settle(self, master, seconds=1.2):
-        """What is on screen after the last change."""
+        """What is on screen after the last change. A busy Mac can be in the middle of a screen then, so it reads that one to its end."""
         deadline = time.time() + seconds
-        while time.time() < deadline:
+        half = lambda: "\033[H" in self.seen and "\033[J" not in self.seen.rpartition("\033[H")[2]
+        while time.time() < deadline or (half() and time.time() < deadline + 5):
             if select.select([master], [], [], 0.1)[0]:
                 self.seen += os.read(master, 65536).decode("utf-8", "ignore")
         return re.sub("\x1b\\[[0-9;?]*[A-Za-z]", "", self.seen[self.seen.rindex("\033[H"):])
