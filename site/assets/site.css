@@ -99,6 +99,7 @@ button.key:hover { background: var(--hover); }
 .key small { font-size: inherit; color: var(--muted); }
 .head { font-weight: 500; }
 .head small, .meta { font-size: inherit; font-weight: 400; color: var(--muted); }
+.head .awake { float: right; }
 .group { margin-top: 12px; font: 500 13px/22px var(--sans); }
 .ln { display: flex; gap: 8px; align-items: baseline; width: calc(100% + 16px); margin: 0 -8px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; text-align: left; }
 button.ln { cursor: pointer; font: inherit; }

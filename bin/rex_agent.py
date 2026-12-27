@@ -24,7 +24,7 @@ from urllib.parse import quote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.48.7"
+VERSION = "1.49.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -115,6 +115,8 @@ REX_CONFIG = os.environ.get("REX_CONFIG") or os.path.join(
 DEMO = os.environ.get("REX_AGENT_DEMO") or os.environ.get("REX_CLAUDE_SESSIONS_DEMO")
 DEMO_HISTORY = os.environ.get("REX_AGENT_DEMO_HISTORY")
 SHARED = os.path.join(STATE_DIR, "list-%s" % hashlib.sha1(("1 " + (os.environ.get("REX_SERVER") or "")).encode()).hexdigest()[:8])
+AWAKE = SHARED + ".awake"
+AWAKE_LOCK = SHARED + ".awake.lock"
 
 
 def find_rex():
@@ -3276,6 +3278,93 @@ def alert(row):
         pass
 
 
+AWAKE_TIMES = (("1 hour", 3600), ("5 hours", 5 * 3600), ("Until I turn it off", None))
+AWAKE_LEAST = 10
+AWAKE_SETTLE = 5
+AWAKE_GONE = 20
+BY_USER = "you turned it off"
+
+
+def awake():
+    """The choice of the user to keep the Mac awake, or why the last one ended. Only the list changes it: the user
+    does not want agents to do that, so there is no command for it."""
+    found = load(AWAKE, {})
+    return found if isinstance(found, dict) else {}
+
+
+def set_awake(until=None, row=None):
+    one = {"id": "%s-%s" % (os.getpid(), time.time_ns()), "on": True, "at": time.time(), "until": until}
+    if row:
+        one["agent"] = {"session_id": row.get("session_id"), "block": (row["rex"] or {}).get("block_id"), "pid": row["pid"], "name": row["topic"] or row["name"]}
+    with locked(AWAKE_LOCK):
+        save(AWAKE, one)
+
+
+def end_awake(why, one=None):
+    """End the keep-awake. With `one`, only when the user chose nothing else in the meantime."""
+    with locked(AWAKE_LOCK):
+        now = awake()
+        if now.get("on") and (one is None or now.get("id") == one.get("id")):
+            save(AWAKE, {"on": False, "at": time.time(), "why": why})
+
+
+def awake_words(one, width, now=None):
+    """The switch in the first line of the list, in at most this many cells."""
+    now = now or time.time()
+    if not one.get("on"):
+        why = one.get("why") or ""
+        full = "awake: off" + (" · " + why if why in ("low battery", "Low Power Mode") else "")
+        return full if len(full) <= width else "awake: off"
+    if one.get("agent"):
+        room = width - len("awake: until  is done")
+        name = clip(one["agent"].get("name") or "the agent", max(0, room))
+        return "awake: until %s is done" % name if room >= 6 else "awake: on"
+    if one.get("until"):
+        left = max(1, -int(-(one["until"] - now) // 60))
+        return "awake: %dh %02dm" % divmod(left, 60) if left >= 60 else "awake: %dm" % left
+    return "awake: on"
+
+
+def can_finish(row):
+    """The agents that the user can wait for: they work, they have a question, or a task or a goal brings them back."""
+    return not row.get("closed") and (own_state(row) in ("working", "needs you") or bool(
+        own_state(row) in AT_REST and (row.get("subtasks") or row.get("goal"))))
+
+
+def finished(row, now):
+    """True when the agent ended its turn and does not come back by itself. A question to the user does not count."""
+    state = own_state(row)
+    if row.get("closed"):
+        return True
+    return state in ENDED and now - (row.get("state_since") or 0) >= AWAKE_SETTLE and (state == "error" or not (row.get("subtasks") or row.get("goal")))
+
+
+def battery_low():
+    """Why the battery cannot keep the Mac awake now, or None. On the charger nothing stops it."""
+    def ask(*args):
+        try:
+            return subprocess.run(["pmset", "-g", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    power = ask("batt")
+    if "'Battery Power'" not in power:
+        return None
+    charge = re.search(r"(\d+)%", power)
+    if charge and int(charge.group(1)) <= AWAKE_LEAST:
+        return "low battery"
+    return "Low Power Mode" if re.search(r"^\s*(?:lowpowermode|powermode)\s+1\s*$", ask(), re.M) else None
+
+
+def started_at():
+    """When the Mac started."""
+    try:
+        said = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.boottime"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10).stdout
+        return int(re.search(r"sec = (\d+)", said).group(1))
+    except (OSError, subprocess.SubprocessError, AttributeError):
+        return 0
+
+
 def cmd_sound(args):
     if args.off:
         os.makedirs(STATE_DIR, exist_ok=True)
@@ -3598,7 +3687,7 @@ def cmd_share(args):
     listeners, owned, settled, worked, tabs, lifted = {}, {}, {}, {}, {}, {}
     server, ended, hosted = "server", set(), set()
     usage = {"busy": time.time(), "running": False, "pids": set(), "closed": False, "copy": None, "rest": None, "tried": {}, "reports": None, "reported": 0,
-             "sort": None, "sorted": (None, 0), "log": {}}
+             "sort": None, "sorted": (None, 0), "log": {}, "awake": None, "power": 0, "away": None, "again": None}
     mark = source()
 
     def row_key(r):
@@ -3830,6 +3919,52 @@ def cmd_share(args):
             timer.daemon = True
             timer.start()
 
+    def let_sleep():
+        proc, usage["awake"] = usage["awake"], None
+        if proc and proc.poll() is None:
+            proc.terminate()
+            proc.wait()
+
+    def keep_awake(rows):
+        """Hold the Mac awake while the user wants it. caffeinate ends with this process, so nothing stays on by accident.
+        Without an answer of Rex, `rows` is None. The time and the battery count then too."""
+        one, now = awake(), time.time()
+        if not one.get("on"):
+            usage["power"], usage["away"] = 0, None
+            return let_sleep()
+        why, agent, again = None, one.get("agent"), 30
+        if one.get("until"):
+            again = min(again, one["until"] - now)
+            why = "the time is over" if again <= 0 else None
+        if agent and rows is not None:
+            row = next((r for r in rows if agent["session_id"] and r.get("session_id") == agent["session_id"]), None) or next(
+                (r for r in rows if (agent["block"] and r["rex"] and r["rex"]["block_id"] == agent["block"]) or r["pid"] == agent["pid"]), None)
+            # One answer of Rex can miss an agent, for example while its tab moves.
+            usage["away"] = None if row else usage["away"] or now
+            if row and finished(row, now):
+                why = "%s is done" % agent["name"]
+            elif row and own_state(row) in ENDED and now - (row.get("state_since") or 0) < AWAKE_SETTLE:
+                again = AWAKE_SETTLE
+            elif not row:
+                again = 5
+                if now - usage["away"] > AWAKE_GONE:
+                    why = "%s is closed" % agent["name"]
+        if not why and now - usage["power"] >= 60:
+            usage["power"] = now
+            why = battery_low()
+        if why:
+            end_awake(why, one)
+            usage["power"] = 0
+            return let_sleep()
+        if not usage["awake"] or usage["awake"].poll() is not None:
+            usage["awake"] = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
+                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if usage["again"]:
+            usage["again"].cancel()
+        usage["again"] = threading.Timer(again + 0.2, dirty.set)
+        usage["again"].daemon = True
+        usage["again"].start()
+
     def keep_history(rows):
         """Another process copies the sessions, so that the list stays quick. A closed session is copied soon."""
         pids = {r["pid"] for r in rows}
@@ -3873,6 +4008,7 @@ def cmd_share(args):
                 if compiles():
                     break
             if alone > 3:
+                end_awake("no list was open")
                 break
         stop.set()
         dirty.set()
@@ -3886,6 +4022,9 @@ def cmd_share(args):
         pass
     signal.signal(signal.SIGTERM, lambda *_: (stop.set(), dirty.set()))
     threading.Thread(target=guard, daemon=True).start()
+    held = awake()
+    if held.get("on") and held.get("at", 0) < started_at():
+        end_awake("the Mac started again", held)
     while not stop.is_set():
         problem, asked = "", time.time()
         try:
@@ -3895,6 +4034,10 @@ def cmd_share(args):
         except Exception as e:
             rows, problem = None, "refresh failed: %s" % e
         share(rows, problem)
+        try:
+            keep_awake(rows)
+        except Exception:
+            pass
         if rows is not None:
             kept = json.dumps([owned, settled, lifted])
             hosted.update(r["rex"]["window_id"] for r in rows if r["rex"])
@@ -3924,6 +4067,7 @@ def cmd_share(args):
         stop.wait(1)
         dirty.wait(timeout=30)
         dirty.clear()
+    let_sleep()
     for proc in list(listeners.values()):
         if proc is not None:
             proc.terminate()
@@ -3947,7 +4091,7 @@ def cmd_ui(args):
              "projects": project_view(), "current": None, "place": None, "window": None, "before": None,
              "help": False, "feet": [], "taps": ((), []), "pasting": False, "opening": None, "beside": False, "agent": input_agent(),
              "button": None, "codex": None, "aside": False, "updating": False, "starting": False, "orchestrator": None, "past": None, "mouse": None, "moved": 0, "hover": None, "touch": False, "shape": "default", "theme": None,
-             "picker": None, "proposals": [], "asked": None, "there": None, "log": None}
+             "picker": None, "proposals": [], "asked": None, "there": None, "log": None, "awake": awake(), "waking": None}
     agents = [a for a in AGENTS if installed(a)]
     usage = {"running": False}
     home = my_rex_session()
@@ -4318,7 +4462,7 @@ def cmd_ui(args):
         with lock:
             if state["opening"] or state["starting"]:
                 return
-            state["help"], state["note"], state["past"], state["picker"] = False, "", None, None
+            state["help"], state["note"], state["past"], state["picker"], state["waking"] = False, "", None, None, None
             state["log"] = {"pages": rex_log.Pages(), "picked": 0, "first": 0, "lines": {}, "cols": 0}
         redraw.set()
 
@@ -4636,6 +4780,9 @@ def cmd_ui(args):
         past, picker = state["past"], state["picker"]
         if picker:
             return draw_picker(picker, cols, height)
+        waking = state["waking"]
+        if waking:
+            return draw_awake(waking, cols, height)
         log = state["log"]
         if log:
             return draw_log(log, cols, height)
@@ -4648,7 +4795,7 @@ def cmd_ui(args):
             opening, shortcuts = state["opening"], state["help"]
             beside, steers, chosen = state["beside"], state["orchestrator"], state["agent"]
             tint = TINTS[state["theme"]][0] if state["theme"] else None
-            touch, hovered = state["touch"], state["hover"]
+            touch, hovered, held = state["touch"], state["hover"], state["awake"]
             asking = state["proposals"][0] if state["proposals"] and not opening else None
             more = len(state["proposals"]) - 1
 
@@ -4684,11 +4831,24 @@ def cmd_ui(args):
             """The whole list. An empty line above each group makes it airy. On a phone each agent has two lines, so that a finger hits it."""
             waits = sum(1 for r in rows if to_ship(r))
             head = " · %d open%s" % (len(open_sessions(rows)), " · %d to ship" % waits if waits else "")
-            lines = [("\033[1m Agents\033[0m\033[2m%s\033[0m" % head, [])]
-            side = side_button(cols)
-            if side and cols > 8 + len(head) + len(side):
-                x = cols - len(side)
-                lines = [("\033[1m Agents\033[0m\033[2m%s%s%s\033[0m" % (head, " " * (x - 8 - len(head)), side), [(x, cols - 1, SIDE)])]
+            side, line, spots = side_button(cols), "\033[1m Agents\033[0m\033[2m%s\033[0m" % head, []
+            if not (side and cols > 8 + len(head) + len(side)):
+                side = ""
+            x = cols - len(side)
+            words = awake_words(held, x - 10 - len(head) - (2 if side else 0), now)
+            at = x - len(words) - (2 if side else 0)
+            if at < 10 + len(head):
+                words, at = "", x
+            if words:
+                line += " " * (at - 8 - len(head)) + "\033[%sm%s\033[0m" % ("36" if held.get("on") else "2", words)
+                spots.append((at, at + len(words) - 1, AWAKE_SPOT))
+            if side:
+                line += " " * (2 if words else x - 8 - len(head)) + "\033[2m%s\033[0m" % side
+                spots.append((x, cols - 1, SIDE))
+            lines = [(line, spots)]
+            if touch and words:
+                # A finger needs more than one line, as on the agents.
+                lines.append(("", [(at, at + len(words) - 1, AWAKE_SPOT)]))
             if state["there"]:
                 offer = "Start in %s instead" % clip(state["there"][1], max(4, cols - 22))
                 lines.append(("\033[2m t  \033[0m\033[4m%s\033[0m" % offer, [(0, len(offer) + 3, THERE)]))
@@ -4716,8 +4876,8 @@ def cmd_ui(args):
             named = mixed and all(parts(r, True)[2] >= TOPIC for r in rows)
             for r in rows:
                 if r["state"] != group:
+                    lines += [("", [])] if airy and not (touch and words and group is None) else []
                     group = r["state"]
-                    lines += [("", [])] if airy else []
                     lines.append((" \033[%sm%s\033[0m" % (COLOR.get(group, "0"), GROUPS.get(group, group.capitalize())), []))
                 key = row_key(r)
                 tail, tag, room = parts(r, named, key == hovered)
@@ -5214,6 +5374,108 @@ def cmd_ui(args):
         sys.stdout.write("".join(out))
         sys.stdout.flush()
 
+    def look_at_awake():
+        """Every list shows the same switch, so each one reads the file when it changes."""
+        try:
+            mark = os.stat(AWAKE).st_mtime_ns
+        except OSError:
+            mark = None
+        if mark != state.get("amark"):
+            was, one = state["awake"], awake()
+            with lock:
+                state["amark"], state["awake"] = mark, one
+                if was.get("on") and one.get("why") and one["why"] != BY_USER:
+                    state["note"] = "The Mac can sleep again: %s." % one["why"]
+            redraw.set()
+
+    def open_awake():
+        """The w key, or a tap on the switch: how long the Mac stays awake. The agents of this moment stay in the menu, so no line moves under a finger."""
+        with lock:
+            if state["opening"] or state["starting"] or DEMO:
+                return
+            state["help"], state["note"] = False, ""
+            choices = [("off", "Turn off")] if state["awake"].get("on") else []
+            choices += [(n, label) for n, (label, _) in enumerate(AWAKE_TIMES)]
+            choices += [(r, "Until %s is done" % (r["topic"] or r["name"])) for r in state["rows"] if can_finish(r)]
+            state["waking"] = {"choices": choices, "at": 0}
+        redraw.set()
+
+    def leave_awake(note=""):
+        with lock:
+            state["waking"], state["note"] = None, note
+        redraw.set()
+
+    def choose_awake(n):
+        what, label = state["waking"]["choices"][n]
+        try:
+            if what == "off":
+                end_awake(BY_USER)
+                note = "The Mac can sleep again."
+            else:
+                if isinstance(what, int):
+                    span = AWAKE_TIMES[what][1]
+                    set_awake(until=time.time() + span if span else None)
+                else:
+                    set_awake(row=what)
+                note = "The Mac stays awake with its lid open. The screen can still lock."
+        except OSError as e:
+            note = str(e)
+        leave_awake(note)
+        look_at_awake()
+        dirty.set()
+
+    def type_awake(token):
+        one = state["waking"]
+        last = len(one["choices"]) - 1
+        if token in ("\x1b", "\x03", "w", "q"):
+            leave_awake()
+        elif token in ("\r", "\n"):
+            choose_awake(one["at"])
+        elif token.isdigit() and 1 <= int(token) <= last + 1:
+            choose_awake(int(token) - 1)
+        elif token in ("\x1b[A", "\x1bOA", "k", "\x1b[B", "\x1bOB", "j"):
+            one["at"] = max(0, min(last, one["at"] + (-1 if token in ("\x1b[A", "\x1bOA", "k") else 1)))
+            redraw.set()
+
+    def tap_awake(button, x, y, down):
+        if button & 64:
+            return type_awake("j" if button & 1 else "k")
+        if button & 32:
+            state["mouse"] = (x, y)
+        elif down and button & 3 == 0:
+            does, spot = under(x, y)
+            if does == "back":
+                leave_awake()
+            elif does == "go":
+                choose_awake(spot - 1)
+
+    def draw_awake(one, cols, height):
+        with lock:
+            now_on, touch = state["awake"], state["touch"]
+            tint = TINTS[state["theme"]][0] if state["theme"] else None
+        words = awake_words(now_on, max(10, cols - 20)) if now_on.get("on") else "awake: off · %s" % now_on["why"] if now_on.get("why") not in (None, BY_USER) else "awake: off"
+        lines = [("\033[1m Keep the Mac awake\033[0m", None), ("\033[2m %s\033[0m" % clip(words, max(4, cols - 2)), None), ("", None)]
+        tall = 2 if touch and len(lines) + 2 * len(one["choices"]) < height else 1
+        room = max(1, (height - 1 - len(lines)) // tall)
+        first = max(0, min(one["at"] - room // 2, len(one["choices"]) - room))
+        for n, (what, label) in list(enumerate(one["choices"]))[first:first + room]:
+            here, shown_label = n == one["at"], clip(label, max(4, cols - 6))
+            if isinstance(what, dict) and shown_label != " ".join(label.split()):
+                shown_label = "Until %s is done" % clip(what["topic"] or what["name"], max(4, cols - 20))
+            line = " \033[1m%s\033[0m \033[%sm%s\033[0m" % (n + 1 if n < 9 else " ", "7" if here and not tint else "0", shown_label)
+            lines.append((spread(line, "", cols - 1, tint) if here and tint else line, n + 1))
+            lines += [("", n + 1)] * (tall - 1)
+        out, hit = ["\033[H"], {}
+        for y, (line, spot) in enumerate(lines[:max(1, height - 1)], 1):
+            out.append(crop(line, cols - 1) + "\033[K\r\n")
+            if spot:
+                hit[y] = [(1, cols, spot)]
+        out.append("\033[J\033[%d;1H\033[2m %s\033[0m\033[K" % (height, clip("Enter choose · Esc back", max(10, cols - 2))))
+        with lock:
+            state["hit"], state["taps"], state["feet"], state["button"] = hit, ((), []), [(height, 1, cols, "back")], None
+        sys.stdout.write("".join(out))
+        sys.stdout.flush()
+
     def look_at_proposals(force=False):
         """Each list reads the proposals of the agents from the file, so that every tab shows them at once."""
         try:
@@ -5271,7 +5533,7 @@ def cmd_ui(args):
                 return None, None
             key = next((k for x0, x1, k in state["hit"].get(y, []) if x0 <= x <= x1), None)
             if key:
-                return (key, None) if key in (SIDE, THERE) else ("go", key)
+                return (key, None) if key in (SIDE, THERE, AWAKE_SPOT) else ("go", key)
             if y in state["taps"][0]:
                 return next((name for x0, x1, name in state["taps"][1] if x0 <= x <= x1), None), None
             if button and y == button[0] and button[1] <= x <= button[2]:
@@ -5387,6 +5649,12 @@ def cmd_ui(args):
                 elif token != "\x1b" or data == token:
                     type_picker(token)
                 continue
+            if state["waking"]:
+                if mouse:
+                    tap_awake(int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3)), mouse.group(4) == "M")
+                elif token != "\x1b" or data == token:
+                    type_awake(token)
+                continue
             if state["log"]:
                 if mouse:
                     tap_log(int(mouse.group(1)), int(mouse.group(2)), int(mouse.group(3)), mouse.group(4) == "M")
@@ -5433,6 +5701,8 @@ def cmd_ui(args):
                         change_side()
                     elif does == "there":
                         go_there()
+                    elif does == AWAKE_SPOT:
+                        open_awake()
                     elif does == "go":
                         go(key)
                     elif does in ("accept", "change", "dismiss"):
@@ -5506,6 +5776,8 @@ def cmd_ui(args):
                 change_side()
             elif token == "t":
                 go_there()
+            elif token == "w":
+                open_awake()
             elif token == "g":
                 view = (project_view() + 1) % 3
                 try:
@@ -5561,6 +5833,7 @@ def cmd_ui(args):
                 look_for_release()
                 spare()
             look_at_proposals()
+            look_at_awake()
             follow_log()
             projects, chosen = project_view(), load(INPUT_AGENT, None)
             with lock:
@@ -5624,6 +5897,7 @@ SHORTCUTS = (
     ("i", "make the selected agent idle: it sleeps in 2 hours; i again: now"),
     ("m", "remind me: bring the selected agent back later"),
     ("x", "remove the reminder of the selected agent, or the line of an idle one"),
+    ("w", "keep the Mac awake: for a time, or until an agent is done"),
     ("y e n", "set, change or dismiss a reminder that an agent proposes"),
     ("g", "show or hide project names"),
     ("p", "beside a new Codex agent: move this list above it, or back"),
@@ -5634,6 +5908,7 @@ SHORTCUTS = (
 )
 SIDE = "side"
 THERE = "there"
+AWAKE_SPOT = "awake"
 # A narrow pane, such as one on a phone, has no Cmd key and room for the start of the line only.
 FOOTERS = ("Cmd+R focus · a activity · l conversations · s shortcuts", "a activity · l conversations · s shortcuts", "s shortcuts · a activity · l conversations")
 # What the shortcut of Rex pastes into the list, to open and to close the activity log there.
