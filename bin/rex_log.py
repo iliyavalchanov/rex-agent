@@ -297,7 +297,7 @@ def news(event):
     return text
 
 
-COMMITS = re.compile(r"\bgit\b")
+COMMITS = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|-\S+))*\s+(?:commit|merge|rebase|cherry-pick|revert|am)\b")
 
 
 def rules_stamp():

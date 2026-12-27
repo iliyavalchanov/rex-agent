@@ -179,6 +179,12 @@ class Log(World):
         self.assertIn("rex_log", done.stderr)
         self.assertNotIn("rex_agent", done.stderr)
 
+    def test_only_a_command_that_can_make_a_commit_loads_the_large_file(self):
+        for command, large in (("ls", False), ("git status && git log --oneline", False), ("git -C shop commit -m x", True), ("git merge x", True)):
+            done = subprocess.run([sys.executable, "-X", "importtime", AGENT, "hook"], env=dict(self.env, **self.CLAUDE), text=True, capture_output=True,
+                                  input=json.dumps({"hook_event_name": "PostToolUse", "session_id": "me", "cwd": self.home, "tool_input": {"command": command}}))
+            self.assertEqual(("rex_agent" in done.stderr, done.returncode, done.stdout), (large, 0, ""), command)
+
     def test_a_command_does_not_use_up_the_news(self):
         self.put_log({"text": "early"})
         self.assertEqual(self.send("/exit"), "")

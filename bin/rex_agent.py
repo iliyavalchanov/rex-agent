@@ -8192,7 +8192,6 @@ def cmd_history(args):
         die("The history failed: %s" % e)
 
 
-COMMITS = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|-\S+))*\s+(?:commit|merge|rebase|cherry-pick|revert|am)\b")
 FOLDERS = re.compile(r"(?:\bcd|\s-C)\s+(?:\"([^\"]+)\"|'([^']+)'|([^\s;&|]+))")
 ASSIGNED = re.compile(r"(?:^|[\s;&|])([A-Za-z_]\w*)=(?:\"([^\"]*)\"|'([^']*)'|([^\s;&|]+))")
 HOOK = {"type": "command", "command": '"$HOME/.local/bin/%s" hook 2>/dev/null || true # %s' % (NAME, NAME),
@@ -8525,7 +8524,7 @@ def cmd_hook(args):
         return
     command = (event.get("tool_input") or {}).get("command") or ""
     session_id = event.get("session_id")
-    if not session_id or not COMMITS.search(command):
+    if not session_id or not rex_log.COMMITS.search(command):
         return
     for folder in commit_folders(command, event.get("cwd") or ""):
         note_commit(session_id, folder)
