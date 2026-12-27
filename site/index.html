@@ -158,7 +158,7 @@
       <div><h3>A Rex session for each project</h3><p>Each agent runs in the Rex session of its project, so the sidebar of Rex shows your agents by project. rex-agent makes the Rex session when the first agent of a project starts, and closes it when the last tab is gone. An agent that you start yourself in another place moves there when you leave its tab. To keep an agent in another Rex session, tell it "move this to general" or the name of a project, and its tab stays there. Agents of no project, such as those of the New agent button, are in the Rex session <code>general</code>. The list shows the agents of every Rex session and takes you to each of them.</p></div>
       <div><h3>See the project of each agent</h3><p>Every agent that is not idle starts with the name of its project, and agents of one project stand together. Press <code>g</code> in the list to add the names to the idle agents too, and press it again to hide all names.</p></div>
       <div><h3>Cmd+J from anywhere</h3><p>Keep your hands on the keyboard. Press Cmd+J in any pane, type a few letters of an agent's topic and press Enter.</p></div>
-      <div><h3>Ask "what waits for me?"</h3><p>Any Claude Code or Codex agent can report on all the others. It can also pass your instruction to another agent, or close one. Those two actions go through the normal permission prompt of the agent.</p></div>
+      <div><h3>Ask "what waits for me?"</h3><p>Any Claude Code or Codex agent can report on all the others. It can also pass your instruction to another agent, or close one. Those two actions go through the normal permission prompt of the agent. Tell an agent "close this session", and it closes itself after its last reply.</p></div>
       <div><h3>A command for your scripts</h3><p><code>rex-agent --json</code> gives the same list to your own scripts. <code>rex-agent | cat</code> prints it as a table.</p></div>
   </div>
 </section>
@@ -230,7 +230,7 @@
       <tr><td>rex-agent move PLACE</td><td>Move the tab of the agent in this pane to another Rex session, where it stays: <code>general</code> or the name of a project. Or tell the agent: "move this to general".</td></tr>
       <tr><td>rex-agent show NAME</td><td>Print the end of an agent's screen.</td></tr>
       <tr><td>rex-agent tell NAME "text"</td><td>Type text into an agent's prompt and press Enter. It refuses when that agent waits for an answer. An agent that sleeps opens again with the text as its next message.</td></tr>
-      <tr><td>rex-agent close NAME</td><td>Exit an agent, close its pane and print the command that resumes its conversation. For an agent that sleeps: remove its line from the list.</td></tr>
+      <tr><td>rex-agent close NAME</td><td>Exit an agent, close its pane and print the command that resumes its conversation. For an agent that sleeps: remove its line from the list. Without a name, an agent closes itself when its turn ends. Or tell the agent: "close this session".</td></tr>
       <tr><td>rex-agent idle NAME</td><td>Make a done agent idle. After 2 hours it sleeps: it exits and its tab closes, and its line stays in the list. An idle agent sleeps now. Press <code>i</code> in the list for the same.</td></tr>
       <tr><td>rex-agent update</td><td>Install the newest version. Add --off to stop the hourly check.</td></tr>
       <tr><td>rex-agent doctor</td><td>Check the installation and say what to fix.</td></tr>
