@@ -45,6 +45,15 @@
 </div>
 
 <div class="in">
+    <article class="release" id="v1.54">
+      <div class="when"><b>1.54</b>28 December 2026</div>
+      <div>
+        <h2>An agent hands over what it cannot do in its own pane</h2>
+        <p>An agent cannot type into its own pane. So when you asked it to rename its session, it told you to type <code>/rename</code> yourself. Now it gives the action to the orchestrator, which decides and types it for the agent. This works for Claude Code and Codex.</p>
+        <p>The command is <code>rex-agent tell orchestrator "text"</code>. It starts the orchestrator when it is not open, and your view stays where it is.</p>
+      </div>
+    </article>
+
     <article class="release" id="v1.53">
       <div class="when"><b>1.53</b>27 December 2026</div>
       <div>

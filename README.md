@@ -102,7 +102,7 @@ $ after the age: the agent runs on Fable or Mythos in Claude Code, or on Astra o
 | `rex-agent move PLACE` | Move the tab of the agent in this pane to another Rex session, where it stays. The place is `general`, the name of a project, or a folder. Add `NAME` for the tab of another agent. You can also say it to the agent: "move this to general". |
 | `rex-agent show NAME` | Print the end of an agent's screen. |
 | `rex-agent log` | Print the last notes of the activity log. `-n 100` prints more, and `--project NAME` only those of one project. `rex-agent log "text"` adds a note. `--off` stops the log and `--on` starts it again. |
-| `rex-agent tell NAME "text"` | Type text into an agent's prompt and press Enter. An agent that sleeps opens again in a new tab, with the text as its next message. |
+| `rex-agent tell NAME "text"` | Type text into an agent's prompt and press Enter. An agent that sleeps opens again in a new tab, with the text as its next message. With the name `orchestrator` the text goes to the orchestrator, which starts when it is not open. An agent uses this for an action that it cannot do in its own pane, such as `/rename`. |
 | `rex-agent press NAME KEY...` | Press keys in an agent, for example `1`, `enter` or `esc`. |
 | `rex-agent start --dir FOLDER "prompt"` | Start an agent in a new tab. `--agent codex` starts Codex, `--name` names it, `--model` sets its model, `--image FILE` adds a picture and `--beside NAME` opens it next to an agent. `--batch` takes a JSON list and starts many. |
 | `rex-agent queue` | Print the agents that wait for a place. `--clear` empties the queue. |

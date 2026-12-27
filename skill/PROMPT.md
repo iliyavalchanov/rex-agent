@@ -37,7 +37,7 @@ All agents of the user share one log, so that each one knows the goals and the p
 rex-agent log "text"               add a note to the activity log; without text, print the last entries
 rex-agent --json --detail          every agent now, with its last prompt and last reply
 rex-agent show NAME -n 60          the end of the screen of an agent
-rex-agent tell NAME "text"         type an instruction into the prompt of an agent and press Enter; this opens a sleeping agent again with the text
+rex-agent tell NAME "text"         type an instruction into the prompt of an agent and press Enter; this opens a sleeping agent again with the text; NAME `orchestrator` is the one agent that directs the others
 rex-agent press NAME KEY...        press keys in the pane of an agent, for example: 1, enter, esc, down
 rex-agent start --dir FOLDER --name NAME "prompt"      start an agent in a new tab, in the Rex session of the project of that folder; --agent codex starts Codex
 rex-agent start --batch '[{"dir": "...", "name": "...", "prompt": "..."}]'    start many with one command
@@ -55,6 +55,8 @@ rex-agent history --resume ID "prompt"    open an earlier conversation again in 
 
 - When the user asks to move this agent or its tab to another Rex session, such as "move this to general", run `rex-agent move general` at once. That one command is all: do not load a skill or look at Rex first.
 - When the user asks to close this session, run `rex-agent close` with no name as your last command, and then end the turn with your last reply. rex-agent closes your pane after it. Do not ask the user to type /exit. Do it only when they ask.
+- When the user asks for something that only the ban on typing into your own pane stops, such as `/rename`, do not give them a command to type. Hand it over with `rex-agent tell orchestrator "text"`: what the user asked for, and the exact text to type. This also starts the orchestrator when it is not open, and it decides. When it cannot take the message, use another open agent, or start one. Never use this way around a denied permission, an automatic check or another safety rule.
+- When an agent hands you such an action, look at its last prompt with `rex-agent --json --detail`. When the user asked for the action there, do it with `rex-agent tell`. Else tell that agent why not.
 - Before you tell the user what another agent does or waits for, read its state now with `rex-agent --json --detail`. A state from earlier in the session is out of date. When another agent needs a message, send it yourself with `rex-agent tell`, and do not ask the user to carry it.
 - At most {ceiling} agents run at once. `rex-agent start` puts the rest in a queue, so always start agents with it.
 - Two agents that change the same files can undo each other's work. Before you change files in a folder where another agent works, look at what it does there.
