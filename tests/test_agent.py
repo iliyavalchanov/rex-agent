@@ -1,4 +1,5 @@
 import glob
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -4276,6 +4277,207 @@ class Reminders(World):
         master = self.open()
         self.wait_for(master, "Reminders")
         self.wait_for(master, "retry the password")
+
+
+CAFFEINATE = """#!/bin/sh
+echo "$$ $*" >> "$HOME/caffeinate.calls"
+exec /bin/sleep 600
+"""
+
+
+class Awake(World):
+    open, wait_for, until = List.open, List.wait_for, List.until
+
+    @classmethod
+    def setUpClass(cls):
+        loader = importlib.machinery.SourceFileLoader("rex_agent_awake", CODE)
+        cls.agent = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(cls.agent)
+
+    def setUp(self):
+        super().setUp()
+        self.tool("caffeinate", CAFFEINATE)
+        self.power("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t5%; charging;")
+
+    def tool(self, name, text):
+        path = os.path.join(self.home, "tools", name)
+        with open(path + ".new", "w") as f:
+            f.write(text)
+        os.chmod(path + ".new", 0o755)
+        os.replace(path + ".new", path)
+
+    def power(self, battery, mode=0):
+        self.tool("pmset", "#!/bin/sh\nif [ \"$2\" = batt ]; then cat <<'END'\n%s\nEND\nelse echo ' powermode            %d'; fi\n" % (battery, mode))
+
+    def start(self, state="working", runs="claude", **more):
+        self.world(1, **more)
+        self.change("b1", state=state, runs=runs, title="Fix the cart | shop" if runs == "codex" else "Fix the cart",
+                    dir=self.home + "/shop", at=self.stamp())
+        master = self.open()
+        self.wait_for(master, "Fix the cart")
+        self.wait_for(master, "awake: off")
+        return master
+
+    def stamp(self, ago=60):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
+
+    def held(self):
+        """The caffeinate that runs now."""
+        try:
+            with open(os.path.join(self.home, "caffeinate.calls")) as f:
+                calls = [line.split() for line in f]
+        except OSError:
+            return []
+        out = []
+        for pid, *args in calls:
+            try:
+                os.kill(int(pid), 0)
+                out.append(args)
+            except ProcessLookupError:
+                pass
+        return out
+
+    def file(self):
+        return next(iter(glob.glob(self.cache("list-*.awake"))), None)
+
+    def choose(self, master, key):
+        os.write(master, b"w")
+        self.wait_for(master, "Keep the Mac awake")
+        self.seen = ""
+        os.write(master, key)
+        self.until(lambda: len(self.held()) == 1, master=master)
+
+    def test_a_time_holds_the_mac_awake_and_the_user_ends_it(self):
+        master = self.start()
+        self.assertEqual(self.held(), [])
+        self.choose(master, b"2")
+        self.wait_for(master, "awake: 5h 00m")
+        self.assertEqual(self.held()[0][:2], ["-i", "-w"])
+        self.seen = ""
+        os.write(master, b"w")
+        self.wait_for(master, "Turn off")
+        os.write(master, b"1")
+        self.until(lambda: not self.held(), master=master)
+        self.wait_for(master, "awake: off")
+
+    def test_it_ends_when_the_time_is_over(self):
+        master = self.start()
+        self.choose(master, b"1")
+        with open(self.file()) as f:
+            one = json.load(f)
+        with open(self.file() + ".new", "w") as f:
+            json.dump(dict(one, until=time.time() + 1), f)
+        os.replace(self.file() + ".new", self.file())
+        os.write(master, b"r")
+        self.until(lambda: not self.held(), master=master)
+        self.wait_for(master, "The Mac can sleep again: the time is over.")
+
+    def test_until_an_agent_is_done(self):
+        for runs in ("claude", "codex"):
+            with self.subTest(runs):
+                master = self.start(runs=runs)
+                self.choose(master, b"4")
+                self.wait_for(master, "awake: until Fix the cart is done")
+                # A question to the user is not the end.
+                self.change("b1", state="blocked", at=self.stamp())
+                os.write(master, b"r")
+                self.wait_for(master, "Needs you")
+                time.sleep(1.5)
+                self.assertEqual(len(self.held()), 1)
+                self.change("b1", state="done", at=self.stamp())
+                os.write(master, b"r")
+                self.until(lambda: not self.held(), master=master)
+                self.wait_for(master, "The Mac can sleep again: Fix the cart is done.")
+                os.write(master, b"q")
+                time.sleep(0.5)
+                self.end_share()
+
+    def test_only_agents_that_can_finish_are_in_the_menu(self):
+        master = self.start(state="done")
+        os.write(master, b"w")
+        self.wait_for(master, "Until I turn it off")
+        self.wait_for(master, "Esc back")
+        self.assertNotIn("Until Fix the cart", self.seen)
+
+    def test_a_low_battery_ends_it(self):
+        self.power("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t10%; discharging;")
+        master = self.start()
+        os.write(master, b"w")
+        self.wait_for(master, "Keep the Mac awake")
+        os.write(master, b"3")
+        self.wait_for(master, "The Mac can sleep again: low battery.")
+        self.wait_for(master, "awake: off \u00b7 low battery")
+        self.assertEqual(self.held(), [])
+
+    def test_the_battery(self):
+        path, os.environ["PATH"] = os.environ["PATH"], self.env["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        for source, charge, mode, why in (("AC", 5, 1, None), ("Battery", 11, 0, None), ("Battery", 10, 0, "low battery"),
+                                          ("Battery", 80, 1, "Low Power Mode"), ("Battery", 80, 2, None)):
+            self.power("Now drawing from '%s Power'\n -InternalBattery-0 (id=7)\t%d%%; x" % (source, charge), mode)
+            self.assertEqual(self.agent.battery_low(), why, (source, charge, mode))
+
+    def test_on_a_phone_a_tap_opens_the_menu_and_a_tap_chooses(self):
+        self.env["REX_BLOCK"] = "b1"
+        self.world(1, phone=True)
+        self.change("b1", state="working", at=self.stamp())
+        master = self.open(rows=40, cols=48)
+        self.wait_for(master, "topic 1.\033[0m")
+        self.wait_for(master, "awake: off")
+        # The line under the switch takes the tap too.
+        os.write(master, b"\033[<0;42;2M")
+        self.wait_for(master, "Keep the Mac awake")
+        self.wait_for(master, "Until I turn it off")
+        os.write(master, b"\033[<0;10;9M")
+        self.until(lambda: len(self.held()) == 1, master=master)
+        self.wait_for(master, "awake: on")
+
+    def test_it_ends_with_the_process_behind_the_lists_and_goes_on_with_the_next_one(self):
+        master = self.start()
+        self.choose(master, b"3")
+        self.end_share()
+        self.until(lambda: len(self.held()) == 1, master=master)
+        with open(os.path.join(self.home, "caffeinate.calls")) as f:
+            self.assertEqual(len(f.readlines()), 2)
+
+    def test_it_ends_when_no_list_is_open(self):
+        master = self.start()
+        self.choose(master, b"3")
+        os.write(master, b"q")
+        # The list writes its last lines only while its terminal takes them, and then the terminal is gone.
+        deadline = time.time() + 20
+        while self.held():
+            self.assertLess(time.time(), deadline)
+            try:
+                if select.select([master], [], [], 0.1)[0]:
+                    os.read(master, 65536)
+            except OSError:
+                time.sleep(0.1)
+        with open(self.file()) as f:
+            self.assertEqual(json.load(f)["why"], "no list was open")
+
+    def test_a_restart_of_the_mac_ends_it(self):
+        os.makedirs(self.cache(""), exist_ok=True)
+        with open(self.cache("list-%s.awake" % hashlib.sha1(b"1 ").hexdigest()[:8]), "w") as f:
+            json.dump({"id": "x", "on": True, "at": 1, "until": None}, f)
+        self.world(1)
+        master = self.open()
+        self.wait_for(master, "The Mac can sleep again: the Mac started again.")
+        self.assertEqual(self.held(), [])
+
+    def test_the_words_fit(self):
+        words, now = self.agent.awake_words, 1000
+        name = {"on": True, "agent": {"name": "Fix flaky checkout test"}}
+        self.assertEqual(words({}, 40, now), "awake: off")
+        self.assertEqual(words({"why": "low battery"}, 15, now), "awake: off")
+        self.assertEqual(words({"on": True, "until": now + 3601}, 40, now), "awake: 1h 01m")
+        self.assertEqual(words({"on": True, "until": now + 59}, 40, now), "awake: 1m")
+        self.assertEqual(words(name, 60, now), "awake: until Fix flaky checkout test is done")
+        self.assertEqual(words(name, 31, now), "awake: until Fix flaky\u2026 is done")
+        self.assertEqual(words(name, 17, now), "awake: on")
+
+    def test_agents_have_no_command_for_it(self):
+        self.run_agent("awake", code=2)
 
 
 if __name__ == "__main__":
