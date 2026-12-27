@@ -2385,7 +2385,7 @@ class Prompt(World):
 
         self.world(2)
         text = self.hook(CLAUDECODE="1", REX_BLOCK="b1")
-        for part in (self.CORE, "Work that has a later date", "At most 25 agents run at once", "rex-agent start --dir FOLDER", "## The other agents", "no fresh list"):
+        for part in (self.CORE, "Work that has a later date", "At most 25 agents run at once", "rex-agent start --dir FOLDER", "asks to close this session", "is out of date", "## The other agents", "no fresh list"):
             self.assertIn(part, text)
         self.assertNotIn("sandbox", text)
         # The list keeps the agents in a file, and the hook reads them there. The agent itself is not among them.
@@ -3612,6 +3612,62 @@ class Asleep(World):
         self.assertEqual(waits.wait(timeout=20), 0)
         waits.communicate()
         self.assertEqual((len(self.claudes()), self.asleep(), self.get()["sent"]), (1, [], []))
+
+    def turns(self, block=1, **more):
+        """The turn of the agent in this pane ends."""
+        world = self.get()
+        world["panes"][block].update(dict(state="done", at=self.ago(0)), **more)
+        self.put(world)
+
+    def says(self, sid, seconds):
+        """The user sends a message, this many seconds from now."""
+        at = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + seconds))
+        with open(os.path.join(self.home, ".claude", "projects", "-p", sid + ".jsonl"), "a") as f:
+            f.write(json.dumps({"type": "user", "timestamp": at, "message": {"role": "user", "content": "wait, one more thing"}}) + "\n")
+
+    def test_an_agent_closes_itself_when_its_turn_ends(self):
+        for name in ((), ("calendar",)):
+            self.world(1)
+            pid = self.claude(state="working", at=self.ago(0.1))
+            said = self.run_agent("close", *name, REX_BLOCK="b1", CLAUDECODE="1")
+            self.assertIn("closes some seconds after this turn ends", said)
+            self.assertIn("claude --resume aaaa1111", said)
+            time.sleep(4)
+            self.assertEqual((self.get()["sent"], len(self.claudes())), ([], 1))
+            self.turns()
+            self.until(lambda: not self.claudes())
+            self.assertEqual((self.get()["sent"], self.asleep()), (self.EXIT, []))
+            self.assertRaises(OSError, os.kill, pid, 0)
+
+    def test_codex_closes_itself_when_its_turn_ends(self):
+        self.codex(state="working")
+        pid = self.process()
+        world = self.get()
+        world["panes"][1].update(pid=pid, exits=True, at=self.ago(0.1))
+        self.put(world)
+        said = self.run_agent("close", REX_BLOCK="b1", CODEX_THREAD_ID=List.CODEX_ID)
+        self.assertIn("codex resume " + List.CODEX_ID, said)
+        self.turns()
+        self.until(lambda: not self.claudes())
+        self.assertEqual(self.get()["sent"], self.EXIT)
+
+    def test_an_agent_that_asked_to_close_stays_when_the_user_goes_on(self):
+        for case in ("message", "text", "esc"):
+            self.world(1, screen="❯ and then" if case == "text" else "❯ ")
+            self.claude(state="working", at=self.ago(0.1))
+            waits = self.spawn("close", "b1", "--after-turn", repr(time.time()))
+            time.sleep(2)
+            if case == "message":
+                self.says("aaaa1111", 2)
+            self.turns(state="idle" if case == "esc" else "done")
+            self.assertEqual(waits.wait(timeout=30), 0, case)
+            waits.communicate()
+            self.assertEqual((self.get()["sent"], len(self.claudes())), ([], 1), case)
+
+    def test_close_without_a_name_needs_an_agent_in_the_pane(self):
+        self.world(1)
+        self.claude(state="done")
+        self.assertIn("Name the agent", self.run_agent("close", code=2, REX_BLOCK="b0"))
 
     def test_a_done_agent_with_a_due_reminder_can_go_idle(self):
         self.world(1)

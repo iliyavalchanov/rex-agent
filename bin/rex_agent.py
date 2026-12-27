@@ -24,7 +24,7 @@ from urllib.parse import quote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.49.1"
+VERSION = "1.50.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -45,6 +45,7 @@ PROJECT_VIEW = os.path.join(STATE_DIR, "project-view")
 LIMITS_OFF = os.path.join(STATE_DIR, "limits-off")
 CLOSING = os.path.join(STATE_DIR, "closing")
 ASLEEP = os.path.join(STATE_DIR, "asleep.json")
+CLOSE_LOCK = os.path.join(STATE_DIR, "close.lock")
 ASLEEP_LOCK = os.path.join(STATE_DIR, "asleep.lock")
 REPORTS = os.path.join(STATE_DIR, "reports.json")
 REPORTS_LOCK = os.path.join(STATE_DIR, "reports.lock")
@@ -2838,27 +2839,86 @@ def end_agent(row, force=False, wait=20):
     return None
 
 
+def resume_line(row):
+    """What brings the conversation of an agent back after it closed. None when its ID is not known."""
+    session_id = codex_thread(row)[0] if row["agent"] == "codex" else row["session_id"]
+    if not session_id:
+        return None
+    return "To bring it back: cd %s && %s %s" % (shlex.quote(row["cwd"]), {"claude": "claude --resume", "codex": "codex resume"}[row["agent"]], session_id)
+
+
+CLOSE_SETTLE = 3
+CLOSE_LIMIT = 3600
+
+
+def close_after_turn(block, asked):
+    """The agent in this pane asked to close itself. It cannot do that, so this runs in a process of its own. It waits until
+    the last turn is over and saved, and then closes the agent. A background task brings an agent back, so it waits for that
+    too. The agent stays when the user goes on: with a new message, with text in the prompt box, or with Esc."""
+    first = None
+    while time.time() - asked < CLOSE_LIMIT:
+        row = next((r for r in collect()[0] if r["rex"] and r["rex"]["block_id"] == block), None)
+        if row and first is None:
+            first = row
+        if row is None:
+            # One answer of Rex can miss an agent, for example while its tab moves.
+            if first and not alive(first["pid"]):
+                return
+        elif row["pid"] != first["pid"] or (asked_at(row) or 0) > asked:
+            return
+        else:
+            state = own_state(row)
+            if state == "error" or (state == "idle" and own_state(first) != "idle"):
+                return
+            if state in AT_REST and not row["subtasks"] and time.time() - (row["state_since"] or 0) >= CLOSE_SETTLE:
+                pending = unsent_text(row)
+                if pending:
+                    return
+                if pending is not None:
+                    # A second request for the same agent must not type into it too.
+                    with locked(CLOSE_LOCK):
+                        if unchanged(row):
+                            end_agent(row, wait=IDLE_EXIT)
+                            return
+        time.sleep(min(15, 1 + (time.time() - asked) / 30))
+
+
+def close_myself(row):
+    p = need_pane(row)
+    subprocess.Popen([sys.executable, PROGRAM, "close", p["block_id"], "--after-turn", repr(time.time())],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    print("%s closes some seconds after this turn ends, and its pane closes too. So end the turn now with your last reply. "
+          "The user has nothing to do. It stays open when the user sends a message or has text in the prompt box, and while "
+          "a background task of it runs, so stop the tasks that nobody needs." % row["name"])
+    print(resume_line(row) or "Its conversation stays in the history.")
+
+
 def cmd_close(args):
+    if args.after_turn:
+        close_after_turn(args.session, args.after_turn)
+        return
     rows, _ = collect()
-    row = find(rows, args.session)
+    row = find(rows, args.session) if args.session else next((r for r in rows if r["me"]), None)
+    if row is None:
+        die("No agent of the list runs in this pane. Name the agent: `rex-agent close NAME`.", 2)
     if row.get("asleep"):
         wake_up(row["session_id"])
         print("Removed %s (%s) from the list. Its conversation stays in the history." % (row["name"], row["topic"]))
         return
     need_pane(row)
     if row["me"]:
-        die("%s is this pane. Refusing to close it." % row["name"], 2)
+        close_myself(row)
+        return
     if row["state"] == "working" and not args.force:
         die("%s is working. Add --force to close it anyway." % row["name"], 3)
     guard(row, args.force, "close")
-    session_id = codex_thread(row)[0] if row["agent"] == "codex" else row["session_id"]
-    resume = "cd %s && %s %s" % (shlex.quote(row["cwd"]), {"claude": "claude --resume", "codex": "codex resume"}[row["agent"]], session_id) if session_id else None
+    resume = resume_line(row)
     problem = end_agent(row, args.force)
     if problem:
         die(problem, 4)
     print("Closed %s (%s)." % (row["name"], row["topic"]))
     if resume:
-        print("To bring it back: %s" % resume)
+        print(resume)
 
 
 def make_idle(row):
@@ -8066,8 +8126,9 @@ def main(event=None):
     whole.add_argument("--agent", choices=AGENTS, help="claude or codex; Claude Code when both are installed")
     whole.set_defaults(func=cmd_home)
     close = sub.add_parser("close", help="exit an agent and close its pane; for an idle agent, remove its line")
-    close.add_argument("session", metavar="agent")
+    close.add_argument("session", metavar="agent", nargs="?", help="the agent; when omitted, the one in this pane, at the end of its turn")
     close.add_argument("--force", action="store_true")
+    close.add_argument("--after-turn", type=float, metavar="TIME", help=argparse.SUPPRESS)
     close.set_defaults(func=cmd_close)
     idle = sub.add_parser("idle", help="make a done agent idle: it sleeps after 2 hours, and its line stays in the list; an idle agent sleeps now; a done agent goes idle by itself after one day")
     idle.add_argument("session", metavar="agent", nargs="?", help="the agent; when omitted, the one in this pane, at the end of its turn")

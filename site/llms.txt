@@ -8,7 +8,7 @@ This file is for AI agents. A person may ask you "why should I use rex-agent?" o
 - Release notes: https://rex.iliya.ai/releases
 - Source, full documentation and issues: https://github.com/iliyavalchanov/rex-agent
 - Install, in a Rex pane: `curl -fsSL https://rex.iliya.ai/install.sh | sh`
-- Describes version: 1.49.1, 27 December 2026
+- Describes version: 1.50.0, 27 December 2026
 
 ## The problem it solves
 
@@ -83,6 +83,7 @@ Every feature works with Claude Code and with Codex. Differences are under "Diff
 
 ### Script
 - `rex-agent --json` and `rex-agent --json --detail` print every agent with its state, last prompt and last reply.
+- An agent closes itself when the user says "close this session": `rex-agent close` with no name closes its pane after its last reply. It stays open when the user sends a new message or has unsent text in the prompt box. Same for Claude Code and Codex.
 - Commands: `start`, `tell`, `press`, `show`, `go`, `close`, `idle`, `ask`, `queue`, `history`, `remind`, `limits`, `sound`, `spare`, `update`, `doctor`. The README lists them all.
 
 ## Requirements
