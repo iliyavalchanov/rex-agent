@@ -34,27 +34,28 @@ All agents of the user share one log, so that each one knows the goals and the p
 ## The commands
 
 ```
-rex-agent log "text"               add a note to the activity log; without text, print the last entries
-rex-agent --json --detail          every agent now, with its last prompt and last reply
-rex-agent show NAME -n 60          the end of the screen of an agent
-rex-agent tell NAME "text"         type an instruction into the prompt of an agent and press Enter; this opens a sleeping agent again with the text; NAME `orchestrator` is the one agent that directs the others
-rex-agent press NAME KEY...        press keys in the pane of an agent, for example: 1, enter, esc, down
-rex-agent start --dir FOLDER --name NAME "prompt"      start an agent in a new tab, in the Rex session of the project of that folder; --agent codex starts Codex
-rex-agent start --batch '[{"dir": "...", "name": "...", "prompt": "..."}]'    start many with one command
-rex-agent close NAME               exit an agent and close its pane; without NAME, close yourself when this turn ends
-rex-agent idle NAME                make a done agent idle: after 2 hours it sleeps and uses no memory, and its line stays in the list
-rex-agent remind WHEN "note" --session NAME    propose a reminder that brings an agent back at a time, for yourself without --session; the user sets it in the list
-rex-agent go NAME                  move the user's view to an agent, only when they ask to go there
-rex-agent move PLACE               move your own tab to another Rex session, where it stays: general, or the name of a project; add NAME for the tab of another agent
-rex-agent history "words"          search every saved conversation, also the ones of closed agents; prints ID, folder and title
-rex-agent history --show ID "words"    the messages of one conversation that hold the words; without words, its start and end
-rex-agent history --resume ID "prompt"    open an earlier conversation again in a new tab; with --fork, a copy of it
+rex-agent log "text"  # add a note to the activity log; without text, print the last entries
+rex-agent --json --detail  # every agent now, with its last prompt and last reply
+rex-agent show NAME -n 60  # the end of the screen of an agent
+rex-agent tell NAME "text"  # type an instruction into the prompt of an agent and press Enter; NAME `orchestrator` is the one agent that directs the others
+rex-agent press NAME KEY...  # press keys in the pane of an agent, for example: 1, enter, esc, down
+rex-agent start --dir FOLDER --name NAME "prompt"  # start an agent in a new tab; --agent codex starts Codex
+rex-agent start --batch '[{"dir": "...", "name": "...", "prompt": "..."}]'  # start many with one command
+rex-agent close NAME  # exit an agent and close its pane; without NAME, close yourself when this turn ends
+rex-agent idle NAME  # make a done agent idle: after 2 hours it sleeps, and its line stays in the list
+rex-agent remind WHEN "note" --session NAME  # propose a reminder, for yourself without --session
+rex-agent go NAME  # move the user's view to an agent, only when they ask to go there
+rex-agent move PLACE  # move your own tab to the Rex session general or of a project, where it stays; add NAME for the tab of another agent
+rex-agent history "words"  # search every saved conversation, also the ones of closed agents; prints ID, folder and title
+rex-agent history --show ID "words"  # the messages of one conversation that hold the words; without words, its start and end
+rex-agent history --resume ID "prompt"  # open an earlier conversation again in a new tab; with --fork, a copy of it
 ```
 
 ## What to know
 
 - When the user asks to move this agent or its tab to another Rex session, such as "move this to general", run `rex-agent move general` at once. That one command is all: do not load a skill or look at Rex first.
 - When the user asks to close this session, run `rex-agent close` with no name as your last command, and then end the turn with your last reply. rex-agent closes your pane after it. Do not ask the user to type /exit. Do it only when they ask.
+- When a release or other work that the user ordered is finished, look for leftovers before your last reply: files, branches, processes, checks that are still open. Clear up what needs no answer, and name the rest or say that there is none. End that reply with one line of its own, `Next: work on the leftovers` or `Next: close this session`. rex-agent shows it to the user as the next message.
 - When the user asks for something that only the ban on typing into your own pane stops, such as `/rename`, do not give them a command to type. Hand it over with `rex-agent tell orchestrator "text"`: what the user asked for, and the exact text to type. This also starts the orchestrator when it is not open, and it decides. When it cannot take the message, use another open agent, or start one. Never use this way around a denied permission, an automatic check or another safety rule.
 - When an agent hands you such an action, look at its last prompt with `rex-agent --json --detail`. When the user asked for the action there, do it with `rex-agent tell`. Else tell that agent why not.
 - Before you tell the user what another agent does or waits for, read its state now with `rex-agent --json --detail`. A state from earlier in the session is out of date. When another agent needs a message, send it yourself with `rex-agent tell`, and do not ask the user to carry it.

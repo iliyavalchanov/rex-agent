@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.54.0"
+VERSION = "1.55.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -930,7 +930,8 @@ def costly(row):
 
 
 CODE = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`|https?://\S+", re.S)
-ASKS = re.compile(r"\?(?=[\"'”“’)\]*_]*(?:\s|$))|(?:^|[.!:]\s+|\n)[\s>*_-]*(?:say|reply|answer|tell me|choose|pick|confirm)\b", re.I)
+ASKS = re.compile(r"\?(?=[\"'”“’)\]*_]*(?:\s|$))|(?:^|[.!:]\s+|\n)[\s>*_-]*(?:say|reply|answer|tell me|choose|pick|confirm)\b"
+                  r"|(?:^|\n)[\s>*_-]*next:(?![\s*_]*close this session)[\s*_]*\w", re.I)
 CLEARS = {}
 
 
