@@ -43,7 +43,7 @@ Each entry has `name`, `agent` (`claude` or `codex`), `topic`, `state`, `kind`, 
 
 `merged` is true when a `done` agent merged its pull request as its last work, with no commit to ship after it. The list shows its ✔ in purple. It comes from the transcript, so false can also mean that the proof is missing.
 
-`clear` is true when a `done` agent has nothing left to do: its last reply asks the user for nothing, and it has no commit to ship, no goal and no background task. The list has no mark for it. It comes from a text check of the last reply, so read `last_reply` before you call an agent safe to close.
+`clear` is true when a `done` agent has nothing left to do: its last reply asks the user for nothing, and it has no commit to ship, no goal and no background task. The list has no mark for it. It comes from a text check of the last reply, so read `last_reply` before you call an agent safe to close. A last line `Next: close this session` says that the agent looked for leftovers and found none. `Next: work on the leftovers` makes `clear` false.
 
 An agent that is `done` or `idle` with `subtasks` not empty has ended its turn while a background task of its own still runs, for example a wait for CI. A Claude Code agent starts again by itself when the task ends, and a Codex agent does not. So its work is not finished yet. The same holds for a `working` agent whose `activity` reads "1 shell still running" or the like. The list shows ◉ on its line.
 
