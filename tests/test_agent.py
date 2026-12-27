@@ -4694,7 +4694,10 @@ class Awake(World):
                 self.wait_for(master, "\u2615 1 agent")
                 os.write(master, b"w")
                 self.wait_for(master, "awake: until Fix the cart is done")
+                self.seen = ""
                 os.write(master, b"\x1b")
+                # On a slow machine, Esc and the next key would arrive as one key.
+                self.wait_for(master, "New agent")
                 # A question to the user is not the end.
                 self.change("b1", state="blocked", at=self.stamp())
                 os.write(master, b"r")
