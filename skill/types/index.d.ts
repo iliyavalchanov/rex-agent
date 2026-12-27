@@ -17,7 +17,10 @@ export type Agent = {
   marks: string
 }
 
-export type Board = { agents: Agent[]; view: number; isTouch: boolean }
+// The line above all agents. It is null when no orchestrator runs.
+export type Orchestrator = { state: string; kind: string | null; age: string; agent: string | null }
+
+export type Board = { agents: Agent[]; orchestrator: Orchestrator | null; view: number; isTouch: boolean }
 
 declare module 'claude-code' {
   interface PluginState {

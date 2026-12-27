@@ -61,7 +61,7 @@ def view(sid="s1"):
 
 def info(p):
     return {"process": {"child": {"pid": p.get("child", p["pid"]), "name": p.get("host", p["runs"])}, "foreground": {"pid": p["pid"], "name": p["runs"], "argv0": p.get("argv0", p["runs"]), "cwd": p["dir"]}}, "title": {"title": p["title"]}, "size": p.get("size"),
-            "program_status": {"records": [{"state": p["state"], "kind": p.get("kind"), "updated_at": p.get("at")}] if p["runs"] in ("claude", "codex") and p["state"] else []}}
+            "program_status": {"records": [{"app": p.get("app"), "state": p["state"], "kind": p.get("kind"), "updated_at": p.get("at")}] if p["runs"] in ("claude", "codex") and p["state"] else []}}
 
 out = {}
 if args[0] == "events":
@@ -360,6 +360,9 @@ class World(unittest.TestCase):
     def get(self):
         with open(os.path.join(self.home, "rex.json")) as f:
             return json.load(f)
+
+    def stamp(self, ago=60):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
 
     def change(self, block, **more):
         """Change one pane under the lock of the fake Rex, or a command that runs now can undo the change."""

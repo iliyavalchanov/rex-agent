@@ -139,6 +139,12 @@ def closed():
         sys.exit("The made-up history has no index: " + done.stderr)
 
 
+def steers(state, seconds):
+    """The orchestrator, for the first line of the list."""
+    return [{"block_id": "orchestrator", "window_id": None, "status": {"records": [
+        {"app": "claude-code", "state": state, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds))}]}}]
+
+
 def marks():
     """One session for each mark, for the close-up of the list."""
     ago = lambda **more: dict({"rex": None, "agent": "claude"}, **more)
@@ -152,7 +158,7 @@ def marks():
         ago(name="f", topic="Pitch deck from the Kelvane call", state="working", age_seconds=245, project="sales", model="claude-fable-5-2"),
         ago(name="g", topic="Import 12K old orders", state="idle", age_seconds=5400, project="shop", subtasks=["import"]),
         ago(name="h", topic="Redline the Brenmoor contract", state="idle", age_seconds=7200, project="legal"),
-    ], "limits": {"fetched_at": None, "windows": [{"name": "week", "percent": 78, "resets_at": reset}, {"name": "Fable", "percent": 92, "resets_at": reset}]},
+    ], "inputs": steers("working", 120), "limits": {"fetched_at": None, "windows": [{"name": "week", "percent": 78, "resets_at": reset}, {"name": "Fable", "percent": 92, "resets_at": reset}]},
         "codex_limits": {"fetched_at": None, "windows": [{"name": "week", "percent": 41, "resets_at": reset + 86400}]}}
 
 
@@ -194,7 +200,7 @@ def up():
             places[key] = [window, block]
         anchors.append(blocks[-1])
     reset = time.time() + 3 * 86400
-    write(DATA, {"session_id": session, "sessions": rows, "limits": {"fetched_at": None, "windows": [
+    write(DATA, {"session_id": session, "sessions": rows, "inputs": steers("idle", 40), "limits": {"fetched_at": None, "windows": [
         {"name": "week", "percent": 42, "resets_at": reset}, {"name": "Fable", "percent": 31, "resets_at": reset}]},
         "codex_limits": {"fetched_at": None, "windows": [{"name": "week", "percent": 18, "resets_at": reset + 86400}]}})
     write(MARKS, marks())

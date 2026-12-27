@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, FsEntry, Register, Timer } from 'claude-code'
 
-import type { Agent, Board } from '../types'
+import type { Agent, Board, Orchestrator } from '../types'
 
 type Row = {
   name: string
@@ -55,6 +55,9 @@ const ACTIVE = ['reminder', 'needs you', 'error', 'done', 'working']
 const ORDER = ['reminder', 'needs you', 'error', 'done', 'working', 'idle', 'unknown']
 const MARK: Record<string, string> = { reminder: '◷', 'needs you': '▲', error: '✖', done: '✔', working: '●', idle: '○' }
 const COLOR: Record<string, string> = { reminder: 'magenta', 'needs you': 'warning', error: 'error', done: 'success', working: 'cyan' }
+// The line of the orchestrator stands under no group title, so it says its state itself. A read answer is idle, and that has no word.
+const STEER = 'orchestrator'
+const STEER_WORD: Record<string, string> = { working: 'working', 'needs you': 'needs you', error: 'failed', done: 'answered' }
 const GROUP: Record<string, string> = {
   reminder: 'Reminders',
   'needs you': 'Needs you',
@@ -78,6 +81,8 @@ let wasAside = false
 let isTouch = false
 let isBusy = false
 let isLeaving = false
+let isCalling = false
+let steers: Orchestrator | null = null
 
 const clip = (text: string, width: number) => (text.length > width ? `${text.slice(0, Math.max(1, width - 1))}…` : text)
 // A Chinese, Japanese or Korean character and an emoji take two cells.
@@ -117,8 +122,9 @@ const inOrder = (rows: Row[], view: number) => {
     .map(one => one.r)
 }
 
-const toBoard = (rows: Row[], me: string | undefined, view: number): Board => ({
+const toBoard = (rows: Row[], orchestrator: Orchestrator | null, me: string | undefined, view: number): Board => ({
   view,
+  orchestrator,
   isTouch,
   agents: inOrder(rows, view).map(r => ({
     id: r.rex ? r.rex.block_id : `pid:${r.pid}`,
@@ -157,7 +163,8 @@ async function rowsNow($: EngineInterface, dir: string, home: string, now: numbe
 
     seen = newest.mtimeMs
 
-    const found = JSON.parse(await $.fs.read(`${dir}/${newest.name}`)) as { rows?: Row[]; panes?: Pane[] }
+    const found = JSON.parse(await $.fs.read(`${dir}/${newest.name}`)) as { rows?: Row[]; orchestrator?: Orchestrator | null; panes?: Pane[] }
+    steers = found.orchestrator ?? null
     const block = await $.env.get('REX_BLOCK')
     const mine = found.panes?.find(p => p.block_id === block)
     const tab = mine?.window_id
@@ -174,7 +181,14 @@ async function rowsNow($: EngineInterface, dir: string, home: string, now: numbe
   asked = now
   const { exitCode, stdout } = await $.process.run([await pathOf($, home), '--json'], { timeoutMs: 20_000 })
 
-  return exitCode === 0 ? (JSON.parse(stdout) as { sessions?: Row[] }).sessions : undefined
+  if (exitCode !== 0) {
+    return undefined
+  }
+
+  const found = JSON.parse(stdout) as { sessions?: Row[]; orchestrator?: Orchestrator | null }
+  steers = found.orchestrator ?? null
+
+  return found.sessions
 }
 
 let last: Row[] = []
@@ -220,7 +234,7 @@ async function refresh($: EngineInterface) {
   await offerNow($, dir)
   const chosen = await $.fs.read(`${dir}/project-view`).catch(() => '')
   const view = chosen.trim() === 'off' ? 0 : chosen.trim() === 'all' ? 2 : 1
-  const next = toBoard(last, await $.env.get('REX_BLOCK'), view)
+  const next = toBoard(last, steers, await $.env.get('REX_BLOCK'), view)
   const text = JSON.stringify(next)
 
   if (text !== drawn) {
@@ -248,7 +262,11 @@ async function go($: EngineInterface, agent: Agent) {
 }
 
 // An agent outside Rex has no pane, so its line asks what to do and goes nowhere itself.
-async function choose($: EngineInterface, agent: Agent) {
+async function choose($: EngineInterface, agent: { id: string } | Agent) {
+  if (!('block' in agent)) {
+    return callOrchestrator($)
+  }
+
   if (!agent.outside) {
     return go($, agent)
   }
@@ -274,7 +292,13 @@ async function goOutside($: EngineInterface, agent: Agent, isCopy: boolean) {
   }
 }
 
-async function makeIdle($: EngineInterface, agent: Agent) {
+async function makeIdle($: EngineInterface, agent: { id: string } | Agent) {
+  if (!('block' in agent)) {
+    $.ui.toast('The orchestrator does not sleep. It stays open for your next request.')
+
+    return
+  }
+
   const home = await $.env.get('HOME')
 
   if (!home || !agent.block) {
@@ -323,18 +347,18 @@ async function nextView($: EngineInterface, view: number) {
   }
 }
 
-// The agents that the arrows walk, or none while the list does not show or the prompt holds text.
-async function walkable($: EngineInterface): Promise<Agent[]> {
+// The lines that the arrows walk, with the orchestrator first, or none while the list does not show or the prompt holds text.
+async function walkable($: EngineInterface): Promise<({ id: string } | Agent)[]> {
   const now = await read($, board)
 
   if (now === null || (await read($, isStarted)) || (await read($, isBeside)) || (await read($, isAside)) || (await $.prompt.read()).text !== '') {
     return []
   }
 
-  return now.agents.filter(a => (a.block || a.closed || a.outside) && !a.isMe)
+  return [{ id: STEER }, ...now.agents.filter(a => (a.block || a.closed || a.outside) && !a.isMe)]
 }
 
-async function pickedAgent($: EngineInterface): Promise<Agent | undefined> {
+async function pickedAgent($: EngineInterface): Promise<{ id: string } | Agent | undefined> {
   const id = await read($, picked)
 
   return id === null ? undefined : (await walkable($)).find(a => a.id === id)
@@ -400,13 +424,26 @@ async function closeAside($: EngineInterface) {
   await update($, isAside, () => false)
 }
 
-// Esc at the empty prompt of the orchestrator takes the user back to the pane that they came from. It keeps running, and the list shows its state.
-async function leaveInput($: EngineInterface) {
+// Rex goes to the orchestrator, which starts when none runs. From the orchestrator, the same command takes the user back to
+// the pane that they came from: Esc at its empty prompt. It keeps running, and the list shows its state.
+async function callOrchestrator($: EngineInterface) {
   const home = await $.env.get('HOME')
   const block = await $.env.get('REX_BLOCK')
 
-  if (home && block) {
-    await $.process.run([await pathOf($, home), 'ask', '--focus', block], { timeoutMs: 15_000 }).catch(() => undefined)
+  if (!home || !block || isCalling) {
+    return
+  }
+
+  isCalling = true
+
+  const { exitCode, stdout, stderr } = await $.process
+    .run([await pathOf($, home), 'ask', '--focus', block], { timeoutMs: 30_000 })
+    .catch(() => ({ exitCode: 1, stdout: '', stderr: '' }))
+
+  isCalling = false
+
+  if (exitCode !== 0) {
+    $.ui.toast(clip((stderr || stdout).trim() || 'The orchestrator did not open. Try again.', 120))
   }
 }
 
@@ -580,7 +617,7 @@ export const register: Register = on => {
   on('ui.key', { component: 'Prompt', key: 'escape' }, async ($, e, next) => {
     // While a turn runs, Esc must stop that turn.
     if (isInput && !isBusy && (await $.prompt.read()).text === '') {
-      void leaveInput($)
+      void callOrchestrator($)
 
       return {}
     }
@@ -707,7 +744,7 @@ export const register: Register = on => {
     // The offer is the last line of the list, with an empty line above it.
     const below = project === null ? 0 : 2
     // Two lines for each agent on a phone, while the whole list still fits.
-    const fitsTall = (lines: number, groups: number) => now.isTouch && 2 * lines + groups + 1 + Math.min(below, 1) <= e.props.maxRows
+    const fitsTall = (lines: number, groups: number) => now.isTouch && 2 * (lines + 1) + groups + 1 + Math.min(below, 1) <= e.props.maxRows
     const idle = now.agents.filter(a => a.state === 'idle')
     const groupsOf = (agents: Agent[]) => new Set(agents.map(a => a.state)).size
     // Where they do not fit on a phone, the idle agents share one line, so that the others keep their two lines.
@@ -717,10 +754,10 @@ export const register: Register = on => {
     // The line of the idle agents has no title above it.
     const groups = groupsOf(agents)
     const lines = agents.length + (isFolded ? 1 : 0)
-    const isTight = e.props.scroll.bodyRows < TIGHT && lines + groups + 1 + Math.min(below, 1) > e.props.maxRows
+    const isTight = e.props.scroll.bodyRows < TIGHT && lines + groups + 2 + Math.min(below, 1) > e.props.maxRows
     const isTall = fitsTall(lines, groups)
     // An empty line above each group, while the whole list still fits.
-    const isAiry = lines * (isTall ? 2 : 1) + 2 * groups + (isFolded ? 1 : 0) + 1 + below <= e.props.maxRows
+    const isAiry = (lines + 1) * (isTall ? 2 : 1) + 2 * groups + (isFolded ? 1 : 0) + 1 + below <= e.props.maxRows
     const count = ` · ${now.agents.filter(a => !a.closed).length} open${ships ? ` · ${ships} to ship` : ''}`
     const keys = id === null ? ' · ↓ to choose' : ' · ↑↓ · enter go · i idle · g projects · p side · esc'
     const isMoved = await read($, isAside)
@@ -757,6 +794,48 @@ export const register: Register = on => {
     }
 
     const isNamed = isMixed && now.agents.every(a => partsOf(a, true).room >= TOPIC)
+    const one = now.orchestrator
+    const isCalled = one?.state === 'needs you'
+    const word = one ? STEER_WORD[one.state] : undefined
+    const hue = one ? COLOR[one.state] : undefined
+    const rest = one ? [isCalled ? one.kind : null, isNamed ? one.agent : null, one.age].filter(Boolean) : []
+
+    // In a narrow pane the name and the state stay longest.
+    while (rest.length > 0 && 'Orchestrator'.length + 9 + [word, ...rest].filter(Boolean).join(' · ').length > columns) {
+      rest.shift()
+    }
+
+    const said = `${word && rest.length > 0 ? ' · ' : ''}${rest.join(' · ')}`
+    const title = one ? 'Orchestrator' : clip('Orchestrator · ask about all your agents', Math.max(12, columns - 9))
+    const space = ' '.repeat(Math.max(2, columns - 7 - title.length - (word ?? '').length - said.length))
+    const steer = id === STEER ? (
+      <Text color="text" backgroundColor="subtle">{`◆  ${title}${space}${word ?? ''}${said}`}</Text>
+    ) : isCalled ? (
+      <Text bold color="warning">{`◆  ${title}${space}${word ?? ''}${said}`}</Text>
+    ) : one ? (
+      [<Text color={hue ?? 'inactive'}>{'◆  '}</Text>, `${title}${space}`, word ? <Text color={hue ?? 'inactive'}>{word}</Text> : '', <Text dimColor>{said}</Text>]
+    ) : (
+      <Text dimColor>{`◆  ${title}${space}`}</Text>
+    )
+
+    const steerLine = (
+      <Box>
+        <Text>{'   '}</Text>
+        <Button key={STEER} plain onPress={() => callOrchestrator($)}>
+          {isTall ? (
+            <Box flexDirection="column">
+              <Text>{steer}</Text>
+              <Text>{' '.repeat(Math.max(1, columns - 4))}</Text>
+            </Box>
+          ) : (
+            steer
+          )}
+        </Button>
+      </Box>
+    )
+
+    rows.push(steerLine)
+
     let group = ''
 
     agents.forEach((agent, n) => {
@@ -874,6 +953,12 @@ export const register: Register = on => {
           </Button>
         </Box>,
       )
+    }
+
+    if (e.props.scroll.offset > 1) {
+      // The line of the orchestrator stays the first one that shows, while the agents move under it.
+      rows.splice(rows.indexOf(steerLine), 1)
+      rows.splice(e.props.scroll.offset, 0, steerLine)
     }
 
     if (project !== null) {
