@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.53.0"
+VERSION = "1.53.1"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -1901,30 +1901,35 @@ def read_codex_limits(limit=400_000):
 
 
 def refresh_limits(least=LIMITS_EVERY):
-    """Let Claude Code load the limits again. `claude -p /usage` calls no model."""
+    """Let Claude Code load the limits again. `claude -p /usage` calls no model. A load that brought nothing waits an hour,
+    but not when limits came before: a new sign-in to Claude removes the saved copy."""
     if DEMO or os.path.exists(LIMITS_OFF):
         return False
     claude = shutil.which("claude") or os.path.join(HOME, ".local", "bin", "claude")
     now, fetched = time.time(), limits().get("fetched_at") or 0
     try:
-        tried = os.path.getmtime(LIMITS_TRIED)
+        tried, loaded = os.path.getmtime(LIMITS_TRIED), os.path.getsize(LIMITS_TRIED) > 0
     except OSError:
-        tried = 0
-    if least >= LIMITS_EVERY and tried and fetched < tried - 120:
+        tried, loaded = 0, False
+    if least >= LIMITS_EVERY and tried and fetched < tried - 120 and (fetched or not loaded):
         least = 3600
     if now - max(tried, fetched) < least:
         return False
     try:
         os.makedirs(STATE_DIR, exist_ok=True)
-        with open(LIMITS_TRIED, "w"):
-            pass
+        with open(LIMITS_TRIED, "a"):
+            os.utime(LIMITS_TRIED)
         subprocess.run(["/usr/bin/nice", "-n", "10", claude, "-p", "/usage", "--strict-mcp-config",
                         "--no-session-persistence", "--setting-sources", ""],
                        cwd=LIMITS_CWD, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        start_new_session=True, timeout=60)
+        if (limits().get("fetched_at") or 0) <= fetched:
+            return False
+        with open(LIMITS_TRIED, "w") as f:
+            f.write("loaded")
     except (OSError, subprocess.SubprocessError):
         return False
-    return (limits().get("fetched_at") or 0) > fetched
+    return True
 
 
 def reset_text(resets):

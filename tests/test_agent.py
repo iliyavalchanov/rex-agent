@@ -209,6 +209,53 @@ class Codex(World):
         module.codex_limits = lambda: {}
         self.assertEqual(names("codex", "claude"), ["Claude"])
 
+    def test_limits_come_back_after_a_new_sign_in(self):
+        loader = importlib.machinery.SourceFileLoader("rex_agent_sign_in", CODE)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        module.DEMO, module.STATE_DIR, module.LIMITS_CWD = None, folder, folder
+        module.LIMITS_OFF, module.LIMITS_TRIED = os.path.join(folder, "limits-off"), os.path.join(folder, "limits-tried")
+        saved, runs, answers = {}, [], [True]
+        module.limits = lambda: saved
+
+        def run(*args, **options):
+            runs.append(args)
+            if answers[0]:
+                saved["fetched_at"] = time.time()
+
+        def tried(minutes):
+            at = time.time() - minutes * 60
+            os.utime(module.LIMITS_TRIED, (at, at))
+
+        real = module.subprocess
+        module.subprocess = type("Fake", (), {"run": staticmethod(run), "DEVNULL": real.DEVNULL, "SubprocessError": real.SubprocessError})
+        self.assertTrue(module.refresh_limits())
+        saved.clear()
+        tried(5)
+        self.assertFalse(module.refresh_limits())
+        self.assertEqual(len(runs), 1)
+        # A load that fails after the sign-in does not bring the wait of an hour back.
+        answers[0] = False
+        tried(11)
+        self.assertFalse(module.refresh_limits())
+        self.assertEqual(len(runs), 2)
+        answers[0] = True
+        tried(11)
+        self.assertTrue(module.refresh_limits())
+        # Without a plan no limits ever came, so the next try waits an hour.
+        saved.clear()
+        os.remove(module.LIMITS_TRIED)
+        answers[0] = False
+        self.assertFalse(module.refresh_limits())
+        tried(11)
+        self.assertFalse(module.refresh_limits())
+        self.assertEqual(len(runs), 4)
+        tried(61)
+        self.assertFalse(module.refresh_limits())
+        self.assertEqual(len(runs), 5)
+
     def test_codex_knows_its_own_session_by_its_id(self):
         self.codex()
         self.saved()
