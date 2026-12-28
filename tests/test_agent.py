@@ -4513,7 +4513,8 @@ class OwnOrder(World):
             os.write(master, more)
             self.until(lambda: len(self.claudes()) == count + 1, master=master)
             self.assertEqual(self.placed()[self.claudes()[-1]["block"]], "Tools", self.claudes()[-1]["command"])
-            self.settle(master, 1)
+            # While a conversation opens, the list takes no key. After that it shows the agents again.
+            self.until(lambda: "s shortcuts" in self.settle(master, 0.3) and "Opening" not in self.settle(master, 0.3), master=master)
 
     def test_codex_is_known_by_its_conversation_and_not_by_its_pane(self):
         """Codex runs the commands of all its agents in one process, so REX_BLOCK can name the pane of another agent."""
