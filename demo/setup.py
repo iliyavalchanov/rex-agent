@@ -205,16 +205,17 @@ def up():
         "codex_limits": {"fetched_at": None, "windows": [{"name": "week", "percent": 18, "resets_at": reset + 86400}]}})
     write(MARKS, marks())
     write(STAGE, {})
-    lists = [split(session, anchor, "vertical", "before", 0.43, "rex-agent", lister(DATA)) for anchor in anchors]
+    lists = [split(session, anchor, "vertical", "before", 0.47, "rex-agent", lister(DATA)) for anchor in anchors]
     places["list"] = [places["flaky"][0], lists[0]]
 
-    # The orchestrator stands under the list, above the top-right pane.
-    window, left = tab(session, "Shop", pane("react"))
-    right = split(session, left, "horizontal", "after", 0.4, SCENES["applicants"]["title"], pane("applicants"))
-    top = split(session, right, "vertical", "before", 0.82, "rex-agent", lister(DATA))
-    under = split(session, top, "vertical", "after", 0.5, "Orchestrator", pane("orchestrator"))
-    places["orchestrator"], places["orchestrator-list"] = [window, under], [window, top]
-    lists.append(top)
+    # The clip starts in a tab with an agent under the list. The click on the first line leads to a tab of the same shape, with the orchestrator there.
+    for key, name_of_tab in (("pitch", "Pitch"), ("orchestrator", "Orchestrator")):
+        window, left = tab(session, name_of_tab, pane("react"))
+        right = split(session, left, "horizontal", "after", 0.4, SCENES["applicants"]["title"], pane("applicants"))
+        top = split(session, right, "vertical", "before", 0.82, "rex-agent", lister(DATA))
+        under = split(session, top, "vertical", "after", 0.5, SCENES[key]["title"], pane(key))
+        places["before" if key == "pitch" else key], places["before-list" if key == "pitch" else key + "-list"] = [window, under], [window, top]
+        lists.append(top)
 
     window, alone_in_tab = tab(session, "Pricing", pane("resumed"))
     rex("block", "rename", "-s", session, alone_in_tab, SCENES["resumed"]["title"])
