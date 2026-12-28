@@ -2673,7 +2673,7 @@ class Prompt(World):
         # A command such as /exit does not go to the model, so the text waits for a message.
         self.assertIsNone(self.hook(event=message("c2", prompt="/exit"), CLAUDECODE="1", REX_BLOCK="b1"))
         text = self.hook(event=message("c2", prompt="go on"), CLAUDECODE="1", REX_BLOCK="b1")
-        self.assertTrue(text.startswith("rex-agent was updated on this Mac while you were open."), text[:80])
+        self.assertTrue(text.startswith("rex-agent was updated on this Mac, or the user changed a setting of it, while you were open."), text[:80])
         self.assertTrue(text.endswith(rules) and "## The other agents" not in text)
         self.assertIsNone(self.hook(event=message("c2"), CLAUDECODE="1", REX_BLOCK="b1"))
         # An update changed the text after the agent started: its note names another text.
@@ -4296,6 +4296,411 @@ class Asleep(World):
         self.assertIn("24 open", self.run_agent("above"))
         self.run_agent("go", "calendar")
         self.assertEqual((len(self.claudes()), self.asleep()), (25, []))
+
+
+class OwnOrder(World):
+    """After `sort --off` and `sleep --off` no tab moves or closes by itself, and an agent opens in the Rex session that is named."""
+    open, wait_for, until = List.open, List.wait_for, List.until
+    repository, placed, threads, settle = Places.repository, Sorted.placed, Reports.threads, List.settle
+    saved, claude, codex, rows, asleep, ago = List.saved, Asleep.claude, Asleep.codex, Asleep.rows, Asleep.asleep, Asleep.ago
+    OWN = ("Work", "Home", "Tools", "Notes")
+
+    def setUp(self):
+        super().setUp()
+        self.run_agent("sort", "--off")
+        self.run_agent("sleep", "--off")
+
+    def two(self, **more):
+        places = Sorted.two(self, **more)
+        # The list of the first tab is the third pane, so the next one is the fourth.
+        self.put(dict(self.get(), count=3))
+        return places
+
+    def labels(self):
+        return [s["label"] for s in self.get()["sessions"]]
+
+    def test_no_tab_moves_and_no_rex_session_changes(self):
+        self.two(labels=self.OWN)
+        before = self.placed()
+        self.run_agent("sort")
+        self.assertEqual((self.placed(), self.labels()), (before, list(self.OWN)))
+        # An empty Rex session that rex-agent knows from before stays too, and the list starts no sort for it.
+        with open(self.cache("places.json"), "w") as f:
+            json.dump({os.path.join(self.home, "code", "gamma"): "s4"}, f)
+        os.remove(self.cache("sort.lock"))
+        self.open()
+        time.sleep(6)
+        self.assertFalse(os.path.exists(self.cache("sort.lock")))
+        self.assertEqual((self.placed(), self.labels()), (before, list(self.OWN)))
+
+    def test_without_the_switch_the_same_tabs_move(self):
+        self.two(labels=self.OWN)
+        self.run_agent("sort", "--on")
+        self.run_agent("sort")
+        self.assertEqual(self.placed(), {"b1": "alpha", "b2": "beta", "b3": "alpha"})
+
+    def test_an_agent_opens_in_the_named_rex_session_or_in_the_one_of_the_caller(self):
+        self.two(labels=self.OWN)
+        alpha = os.path.join(self.home, "code", "alpha")
+        for agent in ("claude", "codex"):
+            self.run_agent("start", "--agent", agent, "--dir", alpha, "--in", "home", "go")
+            self.assertEqual(self.placed()[self.claudes()[-1]["block"]], "Home")
+            self.run_agent("start", "--agent", agent, "--dir", alpha, "go")
+            self.assertEqual(self.placed()[self.claudes()[-1]["block"]], "Work")
+        self.run_agent("start", "--batch", json.dumps([{"dir": alpha, "in": "Notes", "prompt": "go"}]))
+        self.assertEqual(self.placed()[self.claudes()[-1]["block"]], "Notes")
+        count = len(self.claudes())
+        self.assertIn("Use one of: Work, Home, Tools, Notes", self.run_agent("start", "--in", "Garden", "go", code=2))
+        self.assertEqual((len(self.claudes()), self.labels()), (count, list(self.OWN)))
+
+    def test_the_orchestrator_must_name_the_rex_session(self):
+        self.two(labels=self.OWN + ("orchestrator",))
+        with open(self.cache("places.json"), "w") as f:
+            json.dump({"orchestrator": "s5"}, f)
+        world = self.get()
+        world["panes"][0]["session"] = "s5"
+        self.put(world)
+        out = self.run_agent("start", "go", code=2)
+        self.assertIn("Say in which Rex session: --in with one of Work, Home, Tools, Notes.", out)
+        self.run_agent("start", "--in", "Tools", "go")
+        self.assertEqual(self.placed()[self.claudes()[-1]["block"]], "Tools")
+
+    def test_move_takes_the_name_of_a_rex_session(self):
+        self.two(labels=self.OWN)
+        self.run_agent("move", "home", "Fix the cart", REX_BLOCK="")
+        self.assertEqual((self.placed()["b2"], self.placed()["b1"]), ("Home", "Work"))
+        self.assertIn("No Rex session has the name 'general'", self.run_agent("move", "general", "Fix the cart", REX_BLOCK="", code=2))
+        self.assertEqual(self.labels(), list(self.OWN))
+
+    def test_an_idle_agent_does_not_go_to_sleep_by_itself(self):
+        for start, sid in ((lambda: (self.world(1), self.claude(state="idle")), "aaaa1111"), (self.codex, List.CODEX_ID)):
+            self.run_agent("sleep", "--off")
+            start()
+            world = self.get()
+            world["panes"][1]["at"] = self.ago(3)
+            self.put(world)
+            self.run_agent("idle", "--every")
+            self.assertEqual((sid in self.asleep(), len(self.claudes())), (False, 1))
+            # The same agent sleeps when the switch is on again.
+            self.run_agent("sleep", "--on")
+            self.run_agent("idle", "--every")
+            self.assertEqual((sid in self.asleep(), len(self.claudes())), (True, 0))
+
+    def shows(self, session):
+        """The Mac app shows this Rex session, or it gives no answer."""
+        with open(os.path.join(self.home, "tools", "osascript"), "w") as f:
+            f.write("#!/bin/sh\necho %s\n" % (session or ""))
+
+    def swap(self, old, new):
+        """Give a Rex session an ID of the kind that the Mac app says."""
+        world = self.get()
+        for one in world["sessions"]:
+            one["id"] = new if one["id"] == old else one["id"]
+        for pane in world["panes"]:
+            pane["session"] = new if pane.get("session", "s1") == old else pane.get("session", "s1")
+        self.put(world)
+
+    def test_in_needs_the_own_order_and_no_other_pane(self):
+        self.two(labels=self.OWN)
+        self.assertIn("Use --in or --beside, not both", self.run_agent("start", "--in", "Home", "--beside", "b1", "go", code=2))
+        self.run_agent("sort", "--on")
+        self.assertIn("--in works only after `rex-agent sort --off`", self.run_agent("start", "--in", "Home", "go", code=2))
+        self.assertEqual([p["block"] for p in self.claudes()], ["b1", "b2", "b3"])
+
+    def test_two_rex_sessions_with_one_name(self):
+        self.two(labels=("Work", "Tools", "tools", "Notes", "Notes"))
+        for name, place in (("tools", "tools"), ("Tools", "Tools")):
+            self.run_agent("move", name, "Fix the cart", REX_BLOCK="")
+            self.assertEqual(self.placed()["b2"], place)
+        self.assertIn("2 Rex sessions have the name 'notes'. Name the one you mean by its ID: s4, s5.", self.run_agent("move", "notes", "Fix the cart", REX_BLOCK="", code=2))
+        self.run_agent("move", "s5", "Fix the cart", REX_BLOCK="")
+        self.assertEqual(next(p["session"] for p in self.get()["panes"] if p["block"] == "b2"), "s5")
+
+    def test_a_start_from_outside_rex_opens_in_the_rex_session_on_screen(self):
+        self.two(labels=self.OWN)
+        self.swap("s3", "session:cc")
+        for shown, place in (("session:cc", "Tools"), (None, "Work")):
+            self.shows(shown)
+            self.run_agent("start", "--dir", os.path.join(self.home, "code", "alpha"), "go", REX_BLOCK="")
+            self.assertEqual(self.placed()[self.claudes()[-1]["block"]], place)
+
+    def test_the_orchestrator_keeps_a_rex_session_of_its_own(self):
+        self.two(labels=self.OWN)
+        self.run_agent("ask", "--focus", "b1")
+        self.assertEqual(self.labels(), list(self.OWN) + ["orchestrator"])
+        block = next(p["block"] for p in self.claudes() if p["label"] == "Orchestrator")
+        self.assertEqual(self.placed()[block], "orchestrator")
+        # Beside another agent it names no Rex session.
+        self.run_agent("start", "--beside", "b1", "go", REX_BLOCK=block)
+        self.assertEqual(self.placed()[self.claudes()[-1]["block"]], "Work")
+
+    def test_with_no_rex_session_of_the_user_there_is_one_for_all_agents(self):
+        self.two(labels=self.OWN[:1])
+        alpha, beta = os.path.join(self.home, "code", "alpha"), os.path.join(self.home, "code", "beta")
+        self.put(dict(self.get(), sessions=[], panes=[]))
+        for folder in (alpha, beta):
+            self.run_agent("start", "--dir", folder, "go", REX_BLOCK="")
+        self.assertEqual((self.labels(), sorted(set(self.placed().values()))), (["general"], ["general"]))
+
+    def test_no_rex_session_of_the_user_closes(self):
+        self.two(labels=self.OWN[:2] + ("orchestrator",))
+        # The sorting was on before, so rex-agent knows these. The user gave one of them another name since.
+        with open(self.cache("places.json"), "w") as f:
+            json.dump({os.path.join(self.home, "code", "gamma"): "s2", "orchestrator": "s3"}, f)
+        self.run_agent("sort")
+        self.assertEqual(self.labels(), list(self.OWN[:2]))
+        self.assertFalse(os.path.exists(self.cache("sorted.json")))
+
+    def test_an_agent_that_slept_opens_again_where_it_was(self):
+        self.run_agent("sleep", "--on")
+        for start, sid, name in ((lambda: (self.world(1), self.claude(state="idle")), "aaaa1111", "calendar"), (self.codex, List.CODEX_ID, "fix the cart")):
+            start()
+            self.put(dict(self.get(), sessions=[{"id": "s%d" % n, "label": label} for n, label in enumerate(self.OWN, 1)]))
+            self.run_agent("move", "Home", name)
+            self.run_agent("idle", name)
+            self.assertIn(sid, self.asleep())
+            self.run_agent("go", name)
+            self.assertEqual((len(self.claudes()), self.placed()[self.claudes()[-1]["block"]]), (1, "Home"))
+
+    def test_move_takes_the_view_with_a_tab_on_screen(self):
+        self.two(labels=self.OWN, active="w1")
+        self.swap("s1", "session:aa")
+        self.shows("session:aa")
+        self.run_agent("move", "Home", REX_BLOCK="b1")
+        with open(self.cache("go.json")) as f:
+            self.assertEqual(json.load(f), {"session_id": "s2", "window_id": "w1", "block_id": "b1"})
+        os.remove(self.cache("go.json"))
+        # A tab that nobody sees moves without the view.
+        self.run_agent("move", "Home", "Fix the cart", REX_BLOCK="b1")
+        self.assertEqual((self.placed()["b2"], os.path.exists(self.cache("go.json"))), ("Home", False))
+
+    def test_the_list_opens_an_agent_where_its_tab_is_now(self):
+        self.two(labels=self.OWN)
+        master = self.open()
+        self.wait_for(master, "2 open")
+        world = self.get()
+        for pane in world["panes"]:
+            pane["session"] = "s3"
+        self.put(world)
+        os.write(master, b"n")
+        self.until(lambda: len(self.claudes()) == 4, master=master)
+        self.assertEqual(self.placed()[self.claudes()[-1]["block"]], "Tools")
+
+    def test_the_list_opens_a_conversation_where_its_tab_is_now(self):
+        os.makedirs(os.path.join(self.home, "shop"))
+        self.saved("aaaa1111", "Calendar repair", 0)
+        self.saved(List.CODEX_ID, "Fix the cart", 3, folder=os.path.join(self.home, "shop"), agent="codex")
+        self.saved("cccc3333", "Garden plan", 0)
+        with open(self.cache("asleep.json"), "w") as f:
+            # An older version noted no Rex session.
+            json.dump([{"id": "cccc3333", "agent": "claude", "name": "garden", "topic": "Garden plan", "cwd": self.home, "since": int(time.time()), "at": int(time.time())}], f)
+        self.world(1)
+        self.put(dict(self.get(), sessions=[{"id": "s%d" % n, "label": label} for n, label in enumerate(self.OWN, 1)]))
+        master = self.open()
+        self.wait_for(master, "Garden plan")
+        world = self.get()
+        for pane in world["panes"]:
+            pane["session"] = "s3"
+        self.put(world)
+        # A click on the line of the agent that sleeps, then a conversation of each kind from the screen of the closed ones.
+        row = next(n for n, line in enumerate(self.settle(master).split("\r\n"), 1) if "Garden plan" in line)
+        for keys, more in ((b"", b"\x1b[<0;10;%dM\x1b[<0;10;%dm" % (row, row)), (b"l", b"calendar\r"), (b"l", b"cart\r")):
+            count = len(self.claudes())
+            self.seen = ""
+            os.write(master, keys)
+            if keys:
+                self.wait_for(master, "Esc back")
+            os.write(master, more)
+            self.until(lambda: len(self.claudes()) == count + 1, master=master)
+            self.assertEqual(self.placed()[self.claudes()[-1]["block"]], "Tools", self.claudes()[-1]["command"])
+            self.settle(master, 1)
+
+    def test_codex_is_known_by_its_conversation_and_not_by_its_pane(self):
+        """Codex runs the commands of all its agents in one process, so REX_BLOCK can name the pane of another agent."""
+        self.two(labels=self.OWN + ("orchestrator",))
+        with open(self.cache("places.json"), "w") as f:
+            json.dump({"orchestrator": "s5"}, f)
+        history = os.path.join(self.home, "rex-agents")
+        os.makedirs(history, exist_ok=True)
+        world = self.get()
+        world["panes"][2]["session"] = "s2"
+        world["panes"].append({"block": "b9", "window": "w9", "label": "Orchestrator", "pid": 900009, "runs": "codex", "dir": history, "title": "", "state": "idle", "session": "s5"})
+        self.put(world)
+        self.threads(("t1", os.path.join(self.home, "code", "beta"), "Fix the cart"), ("t7", history, "Orchestrate"))
+        for block in ("b1", "b9"):
+            self.run_agent("start", "--dir", self.home, "go", CODEX_THREAD_ID="t1", REX_BLOCK=block)
+            self.assertEqual(self.placed()[self.claudes()[-1]["block"]], "Home", block)
+        self.assertIn("Say in which Rex session", self.run_agent("start", "--dir", self.home, "go", CODEX_THREAD_ID="t7", REX_BLOCK="b1", code=2))
+
+    def test_an_earlier_conversation_opens_in_the_named_rex_session(self):
+        for sid, agent in (("aaaa1111", "claude"), (List.CODEX_ID, "codex")):
+            if os.path.exists(self.cache("asleep.json")):
+                os.remove(self.cache("asleep.json"))
+            self.saved(sid, "Calendar repair", 1, agent=agent)
+            self.world(1)
+            self.put(dict(self.get(), sessions=[{"id": "s%d" % n, "label": label} for n, label in enumerate(self.OWN + ("orchestrator",), 1)]))
+            with open(self.cache("places.json"), "w") as f:
+                json.dump({"orchestrator": "s5"}, f)
+            world = self.get()
+            world["panes"][0]["session"] = "s5"
+            self.put(world)
+            self.assertIn("Say in which Rex session", self.run_agent("history", "--resume", sid, code=2))
+            self.assertEqual(len(self.claudes()), 1)
+            self.run_agent("history", "--resume", sid, "--fork", "--in", "Tools")
+            self.assertEqual(self.placed()[self.claudes()[-1]["block"]], "Tools")
+            # An agent that slept opens where it was, and in another Rex session only when somebody names one.
+            for more, place in (((), "Home"), (("--in", "Notes"), "Notes")):
+                self.put(dict(self.get(), panes=self.get()["panes"][:2]))
+                with open(self.cache("asleep.json"), "w") as f:
+                    json.dump([{"id": sid, "agent": agent, "name": "calendar", "topic": "Calendar repair", "cwd": self.home, "since": int(time.time()), "at": int(time.time()), "session": "s2"}], f)
+                self.run_agent("history", "--resume", sid, *more)
+                self.assertEqual(self.placed()[self.claudes()[-1]["block"]], place)
+        self.run_agent("sort", "--on")
+        self.assertIn("--in works only after", self.run_agent("history", "--resume", List.CODEX_ID, "--in", "Tools", code=2))
+
+    def test_new_agent_beside_the_orchestrator_opens_where_the_user_came_from(self):
+        self.two(labels=self.OWN + ("orchestrator",))
+        with open(self.cache("places.json"), "w") as f:
+            json.dump({"orchestrator": "s5"}, f)
+        with open(self.cache("orchestrator-from.json"), "w") as f:
+            json.dump({"block": "b2"}, f)
+        world = self.get()
+        world["panes"][0]["session"], world["panes"][2]["session"] = "s5", "s3"
+        self.put(world)
+        self.run_agent("start", "--here", "b0", REX_BLOCK="")
+        self.assertEqual(self.placed()[self.claudes()[-1]["block"]], "Tools")
+
+    def test_the_orchestrator_alone_leaves_the_name_out(self):
+        self.two(labels=("orchestrator",))
+        with open(self.cache("places.json"), "w") as f:
+            json.dump({"orchestrator": "s1"}, f)
+        self.assertIn("Leave the name out, and one is made.", self.run_agent("start", "--in", "Home", "go", code=2))
+        self.run_agent("start", "go")
+        self.assertEqual((self.labels(), self.placed()[self.claudes()[-1]["block"]]), (["orchestrator", "general"], "general"))
+
+    def test_the_offer_opens_in_the_place_of_the_empty_agent(self):
+        for agent in ("claude", "codex"):
+            shop = Places.repository(self, "shop-" + agent)
+            new = Offer.came_from(self, shop, agent)
+            world = self.get()
+            world["sessions"] = [{"id": "s1", "label": "Work"}, {"id": "s2", "label": "Home"}]
+            world["panes"][-1]["session"] = "s2"
+            self.put(world)
+            self.run_agent("start", "--there", new)
+            self.assertEqual((self.placed()[self.claudes()[-1]["block"]], self.labels()), ("Home", ["Work", "Home"]))
+
+    def test_one_agent_waits_for_the_whole_mac(self):
+        os.remove(self.cache("spare-off"))
+        self.two(labels=self.OWN)
+        world = self.get()
+        world["panes"][2]["session"] = "s2"
+        self.put(world)
+        waits = lambda: [(p["session"], p["block"]) for p in self.get()["panes"] if p["label"].startswith("rex-agent spare ")]
+        for agent in ("claude", "codex"):
+            with open(self.cache("input-agent"), "w") as f:
+                json.dump(agent, f)
+            self.run_agent("spare")
+            first = waits()
+            for block in ("b2", "b0", "b2"):
+                self.run_agent("spare", REX_BLOCK=block)
+                self.assertEqual((len(first), waits()), (1, first))
+            # The button shows the one that waits, in the Rex session of the user.
+            self.run_agent("start", "--here", "b2", "--agent", agent, REX_BLOCK="")
+            self.assertEqual(self.placed()[first[0][1]], "Home")
+            self.put(dict(self.get(), panes=[p for p in self.get()["panes"] if p["block"] != first[0][1]]))
+
+    def test_the_answers_say_that_an_idle_agent_keeps_its_tab(self):
+        self.assertIn("keeps its tab until you let it sleep", self.run_agent("sleep"))
+        self.world(1)
+        self.claude(state="done", tty=True)
+        self.assertIn("It keeps its tab, and it sleeps when you make it idle again.", self.run_agent("idle", "calendar"))
+        self.world(1)
+        self.claude(state="done", tty=True)
+        out = self.run_agent("idle", REX_BLOCK="b1")
+        self.assertTrue("goes idle now, and keeps its tab." in out and "sleeps then" not in out, out)
+        master = self.open()
+        self.wait_for(master, "s shortcuts")
+        os.write(master, b"s")
+        self.wait_for(master, "i again: it sleeps now")
+        self.assertNotIn("sleeps in 2 hours", self.seen)
+        self.run_agent("sleep", "--on")
+        self.assertIn("An idle agent sleeps after 2 hours.", self.run_agent("sleep"))
+        self.assertIn("A tab that was sorted before stays.", self.run_agent("sort", "--on"))
+
+    def test_the_text_for_the_agents_fits_the_order(self):
+        with open(os.path.join(os.path.dirname(os.path.dirname(CODE)), "skill", "PROMPT.md"), encoding="utf-8") as f:
+            source = f.read()
+        text = lambda: subprocess.run([sys.executable, "-c", "import rex_agent; print(rex_agent.system_prompt())"], env=dict(self.env, PYTHONPATH=os.path.dirname(CODE)),
+                                      capture_output=True, text=True, check=True).stdout
+        pairs = json.loads(subprocess.run([sys.executable, "-c", "import json, rex_agent; print(json.dumps([rex_agent.OWN_ORDER, rex_agent.NO_SLEEP]))"],
+                                          env=dict(self.env, PYTHONPATH=os.path.dirname(CODE)), capture_output=True, text=True, check=True).stdout)
+        # A new wording of PROMPT.md must bring a new wording here too.
+        for old, _ in pairs[0] + pairs[1]:
+            self.assertEqual(source.count(old), 1, old)
+        own = text()
+        for old, new in pairs[0] + pairs[1]:
+            self.assertTrue(new in own and old not in own, new)
+        self.assertNotIn("Rex session `general`", own)
+        self.assertIn("the orchestrator must always name one", own)
+        self.run_agent("sleep", "--on")
+        self.assertIn("after 2 hours it sleeps", text())
+        self.run_agent("sort", "--on")
+        self.assertEqual(text().strip(), source.replace("{ceiling}", "25").strip())
+
+    def test_an_open_agent_hears_of_the_switch_and_rex_is_not_asked(self):
+        hook = lambda *more, **env: Prompt.hook(self, *more, **env)
+        self.world(1)
+        sides = {"claude": {"CLAUDECODE": "1", "REX_BLOCK": "b1"}, "codex": {"REX_BLOCK": "b1"}}
+        os.makedirs(self.cache("briefs"))
+        for agent, env in sides.items():
+            world = self.get()
+            world["panes"][1].update(runs=agent, title="", dir=self.home, state="idle")
+            self.put(world)
+            for switch, on, off in (("sort", "Each project has a Rex session of its own", "The user keeps their own Rex sessions"), ("sleep", "after 2 hours it sleeps", "its tab stays open")):
+                for brief in (False, True):
+                    one = "-".join((agent, switch, str(brief)))
+                    self.run_agent(switch, "--on")
+                    start = hook(event={"session_id": one}, **env)
+                    self.assertIn(on, start)
+                    # The conversation holds the text of its start, or a file that it started with holds it.
+                    held = os.path.join(self.cache("briefs"), one + ".md") if brief else os.path.join(self.home, one + ".jsonl")
+                    with open(held, "w") as f:
+                        f.write(start if brief else json.dumps({"attachment": {"content": start}}, ensure_ascii=False) + "\n")
+                    wrap = ("/bin/sh", "-c", '"$0" "$1" hook; true', sys.executable, AGENT, held) if brief else ()
+                    message = {"hook_event_name": "UserPromptSubmit", "session_id": one, "transcript_path": None if brief else held}
+                    self.assertIsNone(hook(*wrap, event=message, **env))
+                    for turn, text in (("--off", off), ("--on", on), ("--off", off)):
+                        self.run_agent(switch, turn)
+                        self.assertIn(text, hook(*wrap, event=message, **env) or "", (one, turn))
+                        self.assertIsNone(hook(*wrap, event=message, **env))
+                    # A compaction takes that text out of the conversation, so it comes again, once.
+                    self.assertIn(off, hook(*wrap, event={"source": "compact", "session_id": one}, **env) or "", one)
+                    self.assertIsNone(hook(*wrap, event=message, **env))
+        # Codex in ~/rex-agents has the text in a file that each start there writes again. While a switch is off, that file is no proof.
+        history = os.path.join(self.home, "rex-agents")
+        os.makedirs(history, exist_ok=True)
+        world = self.get()
+        world["panes"][1].update(dir=history)
+        self.put(world)
+        for turn in ("--on", "--off"):
+            self.run_agent("sort", turn)
+            self.run_agent("sleep", turn)
+            with open(os.path.join(history, "AGENTS.override.md"), "w") as f:
+                f.write(subprocess.run([sys.executable, "-c", "import rex_agent; print(rex_agent.system_prompt('codex'))"], env=dict(self.env, PYTHONPATH=os.path.dirname(CODE)),
+                                       capture_output=True, text=True, check=True).stdout)
+            got = hook(event={"source": "compact", "session_id": "c9", "cwd": history}, **sides["codex"])
+            self.assertEqual("The user keeps their own Rex sessions" in (got or ""), turn == "--off", got)
+            self.assertEqual(got is None, turn == "--on")
+        # Rex gives no answer. An agent of both kinds still gets the whole text.
+        world = self.get()
+        world["panes"][1].update(runs="codex", title="", dir=self.home, state="idle")
+        self.put(world)
+        with open(self.cache("list-%s.json" % hashlib.sha1(b"1 ").hexdigest()[:8]), "w") as f:
+            json.dump({"rows": [{"name": "one", "agent": "codex", "state": "idle", "cwd": self.home, "rex": {"block_id": "b1"}}]}, f)
+        with open(os.path.join(self.home, "tools", "rex"), "w") as f:
+            f.write("#!/bin/sh\necho no server >&2\nexit 1\n")
+        for env in ({"CLAUDECODE": "1", "REX_BLOCK": "b1"}, {"REX_BLOCK": None}):
+            self.assertIn("The user keeps their own Rex sessions", hook(event={"session_id": "c%d" % len(env)}, **env))
 
 
 class Offer(World):

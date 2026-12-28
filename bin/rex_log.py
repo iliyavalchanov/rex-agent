@@ -301,7 +301,7 @@ COMMITS = re.compile(r"\bgit(?:\s+(?:-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|-\S+))*\
 
 
 def rules_stamp():
-    """Which version of the system prompt is in place: the file of the text and the file that fills it in."""
+    """Which version of the system prompt is in place: the file of the text, the file that fills it in, and the switches that change it."""
     out, here = [], os.path.dirname(os.path.realpath(__file__))
     for path in (os.path.join(os.path.dirname(here), "skill", "PROMPT.md"), os.path.join(here, "rex_agent.py")):
         try:
@@ -309,7 +309,7 @@ def rules_stamp():
             out += [found.st_mtime_ns, found.st_size]
         except OSError:
             out += [0, 0]
-    return out
+    return out + [os.path.exists(os.path.join(STATE_DIR, name)) for name in ("sort-off", "sleep-off")]
 
 
 def holds_rules(event):

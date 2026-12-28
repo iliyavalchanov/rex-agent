@@ -117,6 +117,23 @@ class Install(unittest.TestCase):
         self.script("install.sh")
         self.assertTrue(os.path.exists(self.path(".cache/rex-agent/sound-off")))
 
+    def test_no_sort_and_no_sleep_stay_off_until_the_user_turns_them_on(self):
+        for value, off in (("0", True), (None, True), ("1", False)):
+            for name in ("REX_AGENT_SORT", "REX_AGENT_SLEEP"):
+                self.env.pop(name, None)
+                if value:
+                    self.env[name] = value
+            self.script("install.sh")
+            self.assertEqual([os.path.exists(self.path(".cache/rex-agent/%s-off" % name)) for name in ("sort", "sleep")], [off, off])
+
+    def test_the_sorting_is_off_before_an_open_list_can_start_on_the_new_files(self):
+        self.env["REX_AGENT_SORT"] = "0"
+        # The tools of the installer come first in its path, so this one sees when the new files arrive.
+        self.write("tools/mv", '#!/bin/sh\ncase "$*" in *bin.new*) ls "$HOME/.cache/rex-agent" > "$HOME/then" ;; esac\nexec /bin/mv "$@"\n', 0o755)
+        self.env["PATH"] = self.path("tools") + ":" + self.env["PATH"]
+        self.script("install.sh")
+        self.assertIn("sort-off", self.read("then"))
+
     def test_second_run_adds_nothing(self):
         self.script("install.sh")
         self.script("install.sh")

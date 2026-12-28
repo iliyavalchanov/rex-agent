@@ -87,6 +87,9 @@ elif [ -d "$OLD_CACHE" ]; then
 fi
 if [ -d "$OLD_OWN" ] && [ ! -e "$OWN" ]; then mv "$OLD_OWN" "$OWN"; fi
 mkdir -p "$CACHE"
+# Before the new files are in place, because an open list starts on them at once and can move tabs.
+off sort "${REX_AGENT_SORT:-}" || true
+off sleep "${REX_AGENT_SLEEP:-}" || true
 STALE=""
 if [ -n "${REX_BLOCK:-}" ] && [ -f "$DEST/bin/rex-agent" ] && ! grep -qs "def replaced" "$DEST/bin/rex-agent" "$DEST/bin/rex_agent.py"; then STALE=1; fi
 if [ "$SRC" != "$DEST" ]; then
