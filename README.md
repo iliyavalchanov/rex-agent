@@ -87,7 +87,7 @@ $ after the age: the agent runs on Fable or Mythos in Claude Code, or on Astra o
 
 ![After the click, Rex shows the tab of the agent that waits for a permission](site/assets/screenshot-jump.png)
 
-![The orchestrator, after it reported on three agents](site/assets/orchestrate.jpg)
+![The orchestrator, under the list with its line at the top, after it reported on three agents](site/assets/orchestrate.jpg)
 
 ![The closed conversations that match a search](site/assets/sessions.jpg)
 

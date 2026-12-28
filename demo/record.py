@@ -82,18 +82,28 @@ class Recorder:
     def send(self, key, text):
         setup.rex("send", "-s", self.session, "-b", self.places[key][1], text)
 
-    def agents(self, *more):
-        """Put more sessions in the list, with a state and marks for each."""
+    def agents(self, *more, steers="idle"):
+        """Put more sessions in the list, with a state and marks for each, and the state of the orchestrator."""
         with open(setup.DATA) as f:
             data = json.load(f)
         data["sessions"] = [s for s in data["sessions"] if s["rex"]] + [dict(one, rex=None) for one in more]
+        data["inputs"] = setup.steers(steers, 1)
         setup.write(setup.DATA, data)
-        self.send("orchestrator-list", "r")
+        self.send("orchestrator-list", "\x0c")
+
+    def top(self, key):
+        """Select the first line of a list, the one of the orchestrator."""
+        self.send(key, "k" * 12)
 
 
 def orchestrate(rec):
     clip, body = "orchestrate", setup.SCENES["orchestrator"]["body"]
     stage = lambda **more: setup.write(setup.STAGE, more)
+    open_now = []
+
+    def show(*more, steers="idle"):
+        open_now[:] = more
+        rec.agents(*more, steers=steers)
 
     def ask(lines, pause):
         text = body[lines][1]
@@ -102,7 +112,8 @@ def orchestrate(rec):
             rec.frame(clip, 0.11, 0.12)
         rec.frames[-1][1] = 0.6
         stage(lines=lines + 1, work="Working… (%ds)" % pause)
-        rec.frame(clip, 0.7)
+        show(*open_now, steers="working")
+        rec.frame(clip, 0.7, 0.8)
 
     def one(name, topic, state, age, agent="claude", **more):
         return dict({"name": name, "topic": topic, "state": state, "age_seconds": age, "agent": agent}, **more)
@@ -112,28 +123,38 @@ def orchestrate(rec):
     docs = lambda state, age, **more: one("api-docs", "Examples for the API docs", state, age, "codex", **more)
     ship = {"ship": {"branch": "work"}}
     stage()
-    rec.agents()
-    rec.frame(clip, 1.0, 1.0)
+    show()
+    # The pointer comes to the first line, and the click there opens the orchestrator.
+    rec.go("before")
+    rec.frame(clip, 1.6)
+    rec.top("before-list")
+    rec.frame(clip, 0.5, 0.8)
+    rec.top("orchestrator-list")
+    rec.go("orchestrator")
+    rec.frame(clip, 1.2)
     ask(0, 3)
     stage(lines=2, work="Working… (6s)")
-    rec.agents(gift(2), tax("working", 2), docs("working", 1))
+    show(gift(2), tax("working", 2), docs("working", 1), steers="working")
     rec.frame(clip, 1.5, 0.8)
     stage(lines=3)
-    rec.frame(clip, 2.2)
-    rec.agents(gift(540), tax("done", 120, **ship), docs("done", 45, **ship))
+    show(*open_now)
+    rec.frame(clip, 2.2, 0.8)
+    show(gift(540), tax("done", 120, **ship), docs("done", 45, **ship))
     rec.frame(clip, 1.4, 0.8)
     ask(3, 2)
     stage(lines=5, work="Working… (4s)")
     rec.frame(clip, 0.8)
     stage(lines=6)
-    rec.frame(clip, 3.6)
+    show(*open_now)
+    rec.frame(clip, 3.6, 0.8)
     ask(6, 2)
     stage(lines=8, work="Working… (5s)")
-    rec.agents(gift(600), tax("working", 2), docs("working", 1))
+    show(gift(600), tax("working", 2), docs("working", 1), steers="working")
     rec.frame(clip, 1.4, 0.8)
     stage(lines=9)
-    rec.frame(clip, 1.6)
-    rec.agents(gift(720), tax("done", 8, merged=True), docs("done", 4, merged=True))
+    show(*open_now)
+    rec.frame(clip, 1.6, 0.8)
+    show(gift(720), tax("done", 8, merged=True), docs("done", 4, merged=True))
     rec.frame(clip, 3.0, 0.8)
     rec.save(clip)
     stage()
@@ -183,7 +204,7 @@ def main():
             rec = Recorder(folder, out(tool).split()[0])
             if not sidebar(rec):
                 sys.exit("Show the sidebar of Rex first. The pictures are for a window with it.")
-            for key in ("followup", "investor", "orchestrator", "resumed", "phone"):
+            for key in ("followup", "investor", "before", "orchestrator", "resumed", "phone"):
                 rec.go(key, 2.5)
             for name, key in () if "clips" in sys.argv else (("s0", "flaky"), ("s_api", "followup"), ("s_docs", "investor"), ("phone", "phone")):
                 rec.go(key)
