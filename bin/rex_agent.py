@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import rex_log
 
-VERSION = "1.57.0"
+VERSION = "1.58.0"
 REPO = "iliyavalchanov/rex-agent"
 NAME = "rex-agent"
 OLD_NAME = "rex-claude-sessions"
@@ -58,6 +58,10 @@ LOG_ASKED = os.path.join(STATE_DIR, "log-asked")
 HOOK_OFF = os.path.join(STATE_DIR, "hook-off")
 UPDATE = os.path.join(STATE_DIR, "update.json")
 UPDATE_OFF = os.path.join(STATE_DIR, "update-off")
+# While this file is there, the user keeps the order of the Rex sessions, and no tab moves by itself.
+SORT_OFF = os.path.join(STATE_DIR, "sort-off")
+# While this file is there, an idle agent keeps its tab until the user lets it sleep.
+SLEEP_OFF = os.path.join(STATE_DIR, "sleep-off")
 UPDATE_LOCK = os.path.join(STATE_DIR, "update.lock")
 UPDATE_LOG = os.path.join(STATE_DIR, "update.log")
 UPDATE_EVERY = 3600
@@ -650,6 +654,55 @@ def projects_in(session_id):
     return {name_of(place) for place in map(place_of, filter(None, folders)) if place != GENERAL}
 
 
+def own_order():
+    """The Rex sessions of the user, by ID, while they keep their own order. None while rex-agent sorts by project."""
+    if not os.path.exists(SORT_OFF):
+        return None
+    apart = known_places().get(INPUT_PLACE)
+    return {sid: label for sid, label in rex_sessions().items() if sid != apart}
+
+
+def own_session(name):
+    """The ID of the Rex session of the user with this name or ID."""
+    own, name = own_order() or {}, name.strip()
+    if name in own:
+        return name
+    for same in (lambda label: label == name, lambda label: label.lower() == name.lower()):
+        found = [sid for sid, label in own.items() if same(label)]
+        if len(found) == 1:
+            return found[0]
+        if found:
+            die("%d Rex sessions have the name '%s'. Name the one you mean by its ID: %s. Nothing was changed." % (len(found), name, ", ".join(found)), 2)
+    if not own:
+        die("You have no Rex session of your own now. Leave the name out, and one is made. Nothing was changed.", 2)
+    die("No Rex session has the name '%s'. Use one of: %s. Nothing was changed." % (name, ", ".join(own.values())), 2)
+
+
+def caller_session(rows):
+    """The Rex session of the agent or the user that runs this command. One Codex process serves several panes, so there
+    REX_BLOCK can name the pane of another agent, and the conversation says who asks. None when nothing says it."""
+    if not os.path.exists(SORT_OFF) or os.environ.get("CLAUDECODE") or not os.environ.get("CODEX_THREAD_ID"):
+        return my_rex_session()
+    asks = sender(rows)
+    return next((p["session_id"] for p in LAST["panes"] if asks and p["block_id"] == asks["block"]), None)
+
+
+def session_named(name, own, home):
+    """The Rex session for a new tab: the one that --in names, else the one of the caller. The orchestrator has one for itself, so it must name another."""
+    if name and own is None:
+        die("--in works only after `rex-agent sort --off`, because rex-agent sorts the tabs by project. Nothing was started.", 2)
+    if name:
+        return own_session(name)
+    if own and home and home not in own:
+        die("Say in which Rex session: --in with one of %s. Nothing was started." % ", ".join(own.values()), 2)
+    return home
+
+
+def kept_open(place):
+    """True for a Rex session that rex-agent never closes: the general one, and each one of the user while they keep their own order."""
+    return place == GENERAL or place != INPUT_PLACE and os.path.exists(SORT_OFF)
+
+
 def session_of(place, mine=None, fresh=0):
     """The Rex session of a repository, of the general place or of the orchestrator. A missing one is made here.
 
@@ -657,6 +710,16 @@ def session_of(place, mine=None, fresh=0):
     Before there was a Rex session for each project, every agent ran in one. That one stays the general place: `mine`
     names it, the Rex session of the caller. A Rex session that has the name of a project is not taken for it: that
     one is the Rex session of the project. No other Rex session of the user is taken either."""
+    own = own_order() if place != INPUT_PLACE else None
+    if own:
+        # The Rex session of the caller, else the one on screen, else the one that the user left for the orchestrator, else the first.
+        if mine in own:
+            return mine
+        left = load(INPUT_FROM, {}).get("block")
+        return next((sid for sid in [shown_session()] + [p["session_id"] for p in LAST["panes"] if p["block_id"] == left] if sid in own), next(iter(own)))
+    if own is not None:
+        # The user has no Rex session but the one of the orchestrator. The agents get one for all of them, not one for each project.
+        place = GENERAL
     known = PLACED.get(place)
     if known and time.time() - known[1] < fresh:
         return known[0]
@@ -733,6 +796,8 @@ def sort_tabs(rows):
     pane in it. It moves once: a tab that the user moved themselves stays where they put it, also when a new pane opens
     in it, or when the folder of its agent is gone. A tab with agents of two projects stays too. The tab on screen moves
     when the user leaves it, because a Rex app does not follow a tab to another Rex session. Returns how many tabs moved."""
+    if os.path.exists(SORT_OFF):
+        return 0
     placed, moved = sorted_before(), 0
     open_panes = {p["block_id"] for p in LAST["panes"]}
     known = {block: place for block, place in placed.items() if block in open_panes}
@@ -774,7 +839,7 @@ def close_empty():
             places, there, closed = known_places(), rex_sessions(), []
             held = {p["session_id"] for p in panes()}
             for place, sid in places.items():
-                if place == GENERAL or sid not in there or sid in held:
+                if kept_open(place) or sid not in there or sid in held:
                     continue
                 try:
                     found = json.loads(rex("api", "call", "-s", sid, "session.list_blocks", "{}"))
@@ -814,6 +879,16 @@ def cmd_move(args):
     p = need_pane(row)
     if any(w["window_id"] == p["window_id"] and w["input"] for w in LAST["windows"]):
         die("The orchestrator has a Rex session of its own, and it stays there.", 2)
+    if own_order() is not None:
+        target, problem = own_session(args.place), None
+        if target != p["session_id"]:
+            seen = p["window_id"] in on_screen() or bool(row["me"] and remote_app())
+            closes()
+            rex("api", "call", "-s", p["session_id"], "session.transfer_window", json.dumps({
+                "session_id": p["session_id"], "window_id": p["window_id"], "to_session_id": target}))
+            problem = focus_pane(dict(p, session_id=target)) if seen else None
+        print("The tab of %s (%s) is in the Rex session %s.%s" % (row["name"], row["topic"], rex_sessions().get(target) or target, " But %s" % problem if problem else ""))
+        return
     place = place_named(args.place, rows)
     if place is None:
         names = sorted({name_of(x) for x in set(known_places()) | {place_of(r["cwd"]) for r in rows if r["cwd"]} if x not in (GENERAL, INPUT_PLACE)})
@@ -846,8 +921,29 @@ def cmd_move(args):
           % (row["name"], row["topic"], label, " But %s" % problem if problem else ""))
 
 
+def switch(path, off):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    if off:
+        with open(path, "w"):
+            pass
+    elif os.path.exists(path):
+        os.remove(path)
+
+
+def cmd_sleep(args):
+    if args.on or args.off:
+        switch(SLEEP_OFF, args.off)
+    print("An idle agent keeps its tab until you let it sleep. `rex-agent sleep --on` lets it sleep after %s again." % IDLE_HOURS if os.path.exists(SLEEP_OFF) else
+          "An idle agent sleeps after %s. `rex-agent sleep --off` keeps its tab open." % IDLE_HOURS)
+
+
 def cmd_sort(args):
     """What the list asks for: the tabs go to the Rex sessions of their projects, and the empty Rex sessions close."""
+    if args.on or args.off:
+        switch(SORT_OFF, args.off)
+        print("rex-agent leaves every tab in its Rex session now. `rex-agent sort --on` sorts them by project again." if args.off else
+              "While a list is open, each tab with an agent moves to the Rex session of its project. A tab that was sorted before stays. `rex-agent sort --off` stops this.")
+        return
     with locked(SORT_LOCK, wait=False) as mine:
         if mine and not DEMO:
             sort_tabs(collect()[0])
@@ -2377,7 +2473,7 @@ def cmd_go(args):
     rows, _ = collect()
     row = find(rows, args.session)
     if row.get("closed"):
-        pane, note = wake_closed(row, my_rex_session())
+        pane, note = wake_closed(row, caller_session(rows))
         if not pane:
             die(note or "%s is not in the history, so it cannot open again. %s"
                 % (row["topic"] or row["name"], "`rex-agent close %s` removes its line." % row["name"] if row.get("asleep")
@@ -2387,7 +2483,7 @@ def cmd_go(args):
     if args.copy and not row.get("outside"):
         die("--copy is for a conversation outside Rex. For this one, use `rex-agent history --resume ID --fork`.", 2)
     if args.copy:
-        pane, note = copy_outside(row, my_rex_session())
+        pane, note = copy_outside(row, caller_session(rows))
         if not pane:
             die(note, 4)
         clear_due(row)
@@ -3198,7 +3294,8 @@ def go_idle(row, asked=True):
         return problem, None if problem else "Closed %s. It had no message yet." % row["name"]
     if own_state(row) == "done":
         problem = make_idle(row) if asked else None
-        return problem, None if problem or not asked else "%s is idle. It sleeps in %s, or now when you make it idle again." % (row["name"], IDLE_HOURS)
+        return problem, None if problem or not asked else "%s is idle. It %s." % (
+            row["name"], "keeps its tab, and it sleeps when you make it idle again" if os.path.exists(SLEEP_OFF) else "sleeps in %s, or now when you make it idle again" % IDLE_HOURS)
     why = stays_awake(row)
     if why:
         return None, "%s is idle. It stays open, because %s." % (row["name"], why)
@@ -3214,7 +3311,7 @@ def go_idle(row, asked=True):
         if unchanged(row) is None:
             return moved, None
     item = {"id": row["session_id"], "agent": row["agent"], "name": row["name"], "topic": row["topic"], "cwd": row["cwd"],
-            "since": row["since"], "at": int(time.time())}
+            "since": row["since"], "at": int(time.time()), "session": row["rex"]["session_id"]}
     change_asleep(lambda items: items.__setitem__(slice(None), [x for x in items if x["id"] != item["id"]] + [item]))
     try:
         problem = end_agent(row, wait=IDLE_EXIT)
@@ -3268,6 +3365,8 @@ def idle_after_turn(row, limit=3600):
 
 def cmd_idle(args):
     rows, _ = collect()
+    if args.every and os.path.exists(SLEEP_OFF):
+        return
     if args.every:
         # The list asks for this: every idle agent that can sleep goes to sleep.
         with locked(ASLEEP_LOCK + ".every", wait=False) as mine:
@@ -3291,6 +3390,9 @@ def cmd_idle(args):
         p = need_pane(row)
         subprocess.Popen([sys.executable, PROGRAM, "idle", p["block_id"], "--after-turn"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        if own_state(row) != "idle" and os.path.exists(SLEEP_OFF):
+            print("%s goes idle %s, and keeps its tab." % (row["name"], "now" if own_state(row) == "done" else "when this turn ends"))
+            return
         print("%s %s. It sleeps then: its tab closes, and its line stays in the list. Enter on that line opens it again."
               % (row["name"], "is idle already, so it sleeps now" if own_state(row) == "idle" else
                  "goes idle %s, and keeps its tab for %s" % ("now" if own_state(row) == "done" else "when this turn ends", IDLE_HOURS)))
@@ -4171,9 +4273,9 @@ def cmd_share(args):
         placed, places = sorted_before(), known_places()
         active = {w["window_id"] for w in LAST["windows"] if w["active"]}
         todo = sorted([session_id, window_id, window_id in active] for (session_id, window_id), want in agent_tabs(rows).items()
-                      if any(block not in placed for block in want))
+                      if any(block not in placed for block in want)) if not os.path.exists(SORT_OFF) else []
         # A Rex session that is gone has nothing to close.
-        empty = sorted(sid for place, sid in places.items() if place != GENERAL and sid in LAST["sessions"]
+        empty = sorted(sid for place, sid in places.items() if not kept_open(place) and sid in LAST["sessions"]
                        and sid not in {w["session_id"] for w in LAST["windows"]})
         if not (todo or empty) or ([todo, empty] == usage["sorted"][0] and now - usage["sorted"][1] < (60 if todo else 600)):
             return
@@ -4912,7 +5014,7 @@ def cmd_ui(args):
         def run():
             pane = None
             try:
-                pane, note = reopen(s, copy, home)
+                pane, note = reopen(s, copy, here())
                 if pane:
                     note = focus_pane(pane, home) or note
             except (Exception, SystemExit) as e:
@@ -5196,7 +5298,7 @@ def cmd_ui(args):
         def helped(room=0):
             """The keys. Each explanation takes the lines that it needs, when all of them fit."""
             title = "\033[1m Shortcuts\033[0m\033[2m · %s\033[0m" % clip("%s %s" % (NAME, VERSION), max(4, cols - 14))
-            wide, known = max(4, cols - 11), [(keys, does) for keys, does in SHORTCUTS if keys != "u" or newer()]
+            wide, known = max(4, cols - 11), [(keys, IDLE_KEY if keys == "i" and os.path.exists(SLEEP_OFF) else does) for keys, does in SHORTCUTS if keys != "u" or newer()]
             full = [(keys if n == 0 else "", part) for keys, does in known for n, part in enumerate(wrapped(does, wide))]
             return [(title, [])] + [(" \033[1m%-9s\033[0m\033[2m%s\033[0m" % (keys, clip(does, wide)), [])
                                     for keys, does in (full if len(full) < room else known)]
@@ -5345,6 +5447,10 @@ def cmd_ui(args):
         spare()
         redraw.set()
 
+    def here():
+        """The Rex session of this list now. Its tab can move to another one while the list is open."""
+        return my_rex_session() or home
+
     def spare():
         """An agent of the chosen kind waits in no tab, so that the New agent button shows it at once."""
         if not (me and home) or DEMO:
@@ -5352,7 +5458,7 @@ def cmd_ui(args):
 
         def run():
             try:
-                keep_spare(home, state["agent"])
+                keep_spare(here(), state["agent"])
             except (Exception, SystemExit):
                 pass
 
@@ -5375,7 +5481,7 @@ def cmd_ui(args):
 
         def run():
             try:
-                pane, note = new_agent(agent, home, me)
+                pane, note = new_agent(agent, here(), me)
                 if pane:
                     note = focus_pane(pane, home) or ""
             except (Exception, SystemExit) as e:
@@ -5581,7 +5687,7 @@ def cmd_ui(args):
             opened = False
             try:
                 if does == "copy":
-                    pane, note = copy_outside(row, home)
+                    pane, note = copy_outside(row, here())
                     opened = bool(pane)
                     if pane:
                         note = focus_pane(pane, home) or note
@@ -5699,7 +5805,7 @@ def cmd_ui(args):
         def run():
             pane = None
             try:
-                pane, note = wake_closed(row, home)
+                pane, note = wake_closed(row, here())
                 if note is None:
                     note = "This conversation is not in the history, so it cannot open again. Press x to remove %s." % (
                         "the reminder" if row.get("reminder") else "its line")
@@ -6624,6 +6730,7 @@ def cmd_ui(args):
         rex("block", "close", "-s", home, me, check=False)
 
 
+IDLE_KEY = "make the selected agent idle; i again: it sleeps now"
 SHORTCUTS = (
     ("Cmd+R", "go to the list, and back to your pane"),
     ("↑ ↓", "select an agent"),
@@ -6787,16 +6894,21 @@ def launch(item, rows):
     # The tab opens in the Rex session of the project, and not in the one of the caller. A conversation that the user
     # moved to another place opens there again.
     chosen = None if beside or item.get("fork") else chosen_places().get(item.get("resume"))
+    home, own = item.get("session"), own_order() if once(item) and not item.get("in") else None
+    if own:
+        # While the user keeps their own order, an agent that slept opens again in the Rex session where it was.
+        slept = next((x.get("session") for x in asleep() if x["id"] == item["resume"]), None)
+        home = slept if slept in own else home
     if beside:
         block = opened(rex("split", "-s", beside["session_id"], "-b", beside["block_id"], "--split=right", *place))
     elif chosen:
-        target = session_of(chosen, item.get("session"))
+        target = session_of(chosen, home)
         # The sort waits until the new tab is noted. Without the note it takes the tab to the Rex session of its folder.
         with locked(SORT_LOCK):
             block = opened(rex("window", "new", "-s", target, *place))
             save(SORTED, dict(sorted_before(), **{block: chosen}))
     else:
-        block = opened(rex("window", "new", "-s", session_for(item["dir"], item.get("session")), *place))
+        block = opened(rex("window", "new", "-s", session_for(item["dir"], home), *place))
     name = item.get("name")
     if agent == "codex" and not name and once(item):
         # Codex keeps no name of its own. An agent that wakes gets the name back that it had when it went to sleep.
@@ -6948,11 +7060,16 @@ def cmd_start(args):
         if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
             die("--batch needs a JSON list of objects with dir, name and prompt.", 2)
     else:
-        items = [{"dir": args.dir, "name": args.name, "model": args.model, "agent": args.agent, "beside": args.beside, "prompt": " ".join(args.prompt), "images": args.image}]
+        items = [{"dir": args.dir, "name": args.name, "model": args.model, "agent": args.agent, "beside": args.beside, "prompt": " ".join(args.prompt), "images": args.image, "in": args.place}]
     rows, _ = collect()
     taken = {r["name"] for r in rows} | {q.get("name") for q in waiting()}
-    home, ready, back = my_rex_session(), [], sender(rows)
+    home, ready, back = caller_session(rows), [], sender(rows)
+    own = own_order()
     for item in items:
+        place = str(item.get("in") or "").strip()
+        if place and item.get("beside"):
+            die("Use --in or --beside, not both: --beside opens a pane in the tab of that agent. Nothing was started.", 2)
+        target = home if item.get("beside") else session_named(place, own, home)
         one = {key: str(item.get(key) or "").strip() for key in ("dir", "name", "model", "agent", "beside", "prompt")}
         one["agent"] = one["agent"].lower() or ("codex" if installed("codex") and not installed("claude") else "claude")
         if one["agent"] not in AGENTS:
@@ -6973,7 +7090,7 @@ def cmd_start(args):
                 n += 1
                 one["name"] = "%s-%d" % (base, n)
             taken.add(one["name"])
-        ready.append(dict(one, session=home, **({"for": back} if back else {})))
+        ready.append(dict(one, session=target, **({"for": back} if back else {})))
     begun, line, refused, failed = fill(ready)
 
     def called(item):
@@ -7055,6 +7172,22 @@ def earlier(rows, every=False):
     return "\n\n## %s: date, ID, folder, title\n\n%s" % (title, "\n".join(lines)) if lines else ""
 
 
+# What PROMPT.md says about the order by project, and what holds while the user keeps their own order.
+OWN_ORDER = [
+    ("Each project has a Rex session of its own, with the name of its repository, and the agents in no repository are in the Rex session `general`. rex-agent keeps this order, and one list shows every agent to the user.",
+     "The user keeps their own Rex sessions, and `rex ls` prints their names. Do not rename or close one, and move a tab only when the user asks. One list shows every agent to the user."),
+    ("and the user finds it in the Rex session of that project.", "and the user finds it in the Rex session that you name."),
+    ("`rex-agent start --dir FOLDER --name NAME \"prompt\"`. The view", "`rex-agent start --in SESSION --dir FOLDER --name NAME \"prompt\"`, in the Rex session that the work belongs to. Without --in it opens in your own, so the orchestrator must always name one. The view"),
+    ("rex-agent start --dir FOLDER --name NAME \"prompt\"  # start an agent in a new tab;", "rex-agent start --in SESSION --dir FOLDER --name NAME \"prompt\"  # start an agent in a new tab of a Rex session;"),
+    ("'[{\"dir\": \"...\", \"name\"", "'[{\"in\": \"...\", \"dir\": \"...\", \"name\""),
+    ("rex-agent move PLACE  # move your own tab to the Rex session general or of a project, where it stays;", "rex-agent move SESSION  # move your own tab to a Rex session of the user;"),
+    ("such as \"move this to general\", run `rex-agent move general` at once.", "run `rex-agent move SESSION` at once."),
+    ("rex-agent history --resume ID \"prompt\"  # open an earlier conversation again in a new tab;",
+     "rex-agent history --resume ID --in SESSION \"prompt\"  # open an earlier conversation again in a new tab of a Rex session;"),
+]
+NO_SLEEP = [("# make a done agent idle: after 2 hours it sleeps, and its line stays in the list", "# make a done agent idle; its tab stays open")]
+
+
 def system_prompt(agent="claude"):
     """The one text that every agent gets, however it started. The project keeps it in skill/PROMPT.md."""
     try:
@@ -7062,6 +7195,9 @@ def system_prompt(agent="claude"):
             text = f.read()
     except OSError:
         return ""
+    # Only files are read here: the hook does not ask Rex, so that the agent starts at once.
+    for old, new in (OWN_ORDER if os.path.exists(SORT_OFF) else []) + (NO_SLEEP if os.path.exists(SLEEP_OFF) else []):
+        text = text.replace(old, new)
     return text.replace("{ceiling}", str(MAX_SESSIONS)).rstrip() + (BRIEF_SANDBOX if agent == "codex" else "") + "\n\n"
 
 
@@ -7228,12 +7364,19 @@ def fresh_spare(session_id, one, agent):
     return not came_back({"session_id": session_id, "block_id": one["block"]})
 
 
+def spare_place(session_id, fresh=0):
+    """The one Rex session that holds the ready agent, whoever asks: the general one. While the user keeps their own order,
+    it is the one that holds it now, else the first."""
+    own = own_order()
+    return next((sid for sid in own if spares(sid)), next(iter(own))) if own else session_of(GENERAL, session_id, fresh)
+
+
 def keep_spare(session_id, agent):
     """Keep one agent of the chosen kind ready in no tab, so that the New agent button shows it at once. It starts
     again after SPARE_AGE, so that its note of the other agents and its version of the agent do not get old."""
     if not (session_id and installed(agent)) or DEMO or os.path.exists(SPARE_OFF):
         return
-    session_id = session_of(GENERAL, session_id, fresh=60)
+    session_id = spare_place(session_id, fresh=60)
     found = spares(session_id)
     if len(found) == 1 and fresh_spare(session_id, found[0], agent):
         return
@@ -7258,7 +7401,7 @@ def take_spare(session_id, agent):
     """Show the agent that waits in no tab, in a tab of its own. Returns its pane, or None when none waits."""
     if not session_id or DEMO or os.path.exists(SPARE_OFF):
         return None
-    session_id = session_of(GENERAL, session_id)
+    target, session_id = session_of(GENERAL, session_id), spare_place(session_id)
     with locked(SPARE_LOCK):
         one = next((s for s in spares(session_id) if fresh_spare(session_id, s, agent)), None)
         if one is None:
@@ -7269,7 +7412,11 @@ def take_spare(session_id, agent):
         with locked(START_LOCK):
             try:
                 into_tab(session_id, one["block"])
-            except (RexError, ValueError, KeyError, IndexError):
+                if target != session_id:
+                    window = next(b for b in list_blocks(session_id) if b["block_id"] == one["block"])["window_id"]
+                    rex("api", "call", "-s", session_id, "session.transfer_window", json.dumps({
+                        "session_id": session_id, "window_id": window, "to_session_id": target}))
+            except (RexError, ValueError, KeyError, IndexError, StopIteration):
                 # Without this, the session runs on in no tab, where nobody sees it. The caller opens a new one.
                 rex("block", "close", "-s", session_id, one["block"], check=False)
                 return None
@@ -7448,7 +7595,7 @@ def to_project(block):
             return "The prompt holds text. Send it here, or clear it first."
         # The new agent opens first, in the place of this one. So nothing is lost when it does not open, and the command
         # of Claude Code, which runs inside the agent that closes, has done all its work by then.
-        pane, note = open_tab({"agent": row["agent"], "dir": origin, "session": None, "instead": block})
+        pane, note = open_tab({"agent": row["agent"], "dir": origin, "session": row["rex"]["session_id"], "instead": block})
         if not pane:
             return note
         save(NEW_AGENT, {})
@@ -7525,7 +7672,7 @@ def cmd_ask(args):
     folder = os.path.abspath(os.path.expanduser(args.dir or os.getcwd()))
     if not os.path.isdir(folder):
         die("%s is not a folder. Nothing was started." % folder, 2)
-    home = my_rex_session()
+    home = caller_session(collect()[0])
     item = {"ask": "%d-%d" % (os.getpid(), time.time_ns()), "agent": agent, "dir": folder, "prompt": text, "session": home}
     begun, line, refused, failed = fill([item])
 
@@ -8268,7 +8415,9 @@ def wake_closed(row, home=None):
     return pane, note
 
 
-def resume_history(s, prompt, folder, copy=False, back=None):
+def resume_history(s, prompt, folder, copy=False, back=None, within=None):
+    """Open a saved conversation. `within` is the Rex session that the caller names, an empty text when it names none, and
+    None when nobody can name one, such as for a message to an agent that sleeps."""
     rows = open_sessions(collect(removed=True)[0])
     running = next((r for r in rows if r["session_id"] == s["id"]), None)
     if running and not copy and running.get("outside"):
@@ -8278,11 +8427,15 @@ def resume_history(s, prompt, folder, copy=False, back=None):
     place = os.path.abspath(os.path.expanduser(folder)) if folder else renamed(s["cwd"])
     if not os.path.isdir(place):
         die("The folder of this conversation is gone: %s. Name another one with --dir." % (place or "unknown"), 2)
+    own, home = own_order(), caller_session(rows)
+    if within is not None and (within or not any(x["id"] == s["id"] and x.get("session") in (own or {}) for x in asleep() if not copy)):
+        # An agent that slept needs no name, because it opens where it was.
+        home = session_named(within, own, home)
     if s.get("agent") == "codex":
         bring_back_codex(s)
     else:
         bring_back(s, place)
-    item = {"dir": place, "agent": s.get("agent") or "claude", "resume": s["id"], "fork": copy, "prompt": prompt, "topic": s["title"], "session": my_rex_session()}
+    item = {"dir": place, "agent": s.get("agent") or "claude", "resume": s["id"], "fork": copy, "prompt": prompt, "topic": s["title"], "session": home, "in": within}
     if back:
         item["for"] = back
     begun, line, refused, failed = fill([item])
@@ -8359,7 +8512,7 @@ def cmd_history(args):
                 return
             if args.resume:
                 back = sender(collect()[0]) if text else None
-                resume_history(saved_session(db, args.resume), text, args.dir, args.fork, back=back)
+                resume_history(saved_session(db, args.resume), text, args.dir, args.fork, back=back, within=(args.place or "").strip())
                 if back:
                     print(comes_back())
                 return
@@ -8526,7 +8679,7 @@ def listed():
     return None
 
 
-CHANGED = """rex-agent was updated on this Mac while you were open. The text below is its system prompt as it is now. It replaces the earlier text about your work in Rex, when you got one.
+CHANGED = """rex-agent was updated on this Mac, or the user changed a setting of it, while you were open. The text below is its system prompt as it is now. It replaces the earlier text about your work in Rex, when you got one.
 
 """
 
@@ -8559,15 +8712,17 @@ def changed_rules(event):
         return ""
     one, text = event.get("session_id"), system_prompt(agent)
     known = load(RULES, {})
+    # A switch can bring back an earlier text, so an old copy in the conversation proves something only while no newer text came.
+    noted = isinstance(known, dict) and one in known
     if not (one and text) or (isinstance(known, dict) and known.get(one) == hashlib.sha256(text.encode()).hexdigest()[:12]):
         return ""
-    out = "" if holds(event.get("transcript_path"), text) else start_context(event, again=True)
+    out = "" if not noted and holds(event.get("transcript_path"), text) else start_context(event, again=True, noted=noted)
     # The answer is the same until the next update, so the checks run once for a conversation.
     note_rules(one, text)
     return out
 
 
-def start_context(event, again=False):
+def start_context(event, again=False, noted=False):
     """What an agent gets when it starts, as the answer of the hook: the system prompt and the agents that are open.
     Nothing outside Rex, nothing for a run with no user, and nothing for an agent that rex-agent started with this text in a file.
     With `again`, what an open agent gets after an update: the system prompt alone, unless the agent started with it."""
@@ -8611,11 +8766,14 @@ def start_context(event, again=False):
     files = re.findall(re.escape(BRIEFS) + r"/[\w.-]+?\.md", "\n".join(above))
     given = any(BRIEFS in line for line in above)
     override = os.path.join(HISTORY, "AGENTS.override.md")
-    if not again and agent == "codex" and folder == os.path.realpath(HISTORY) and os.path.exists(override):
+    # A compaction takes a newer text out of the conversation, and the file of the start holds the earlier one.
+    compacted = event.get("source") == "compact"
+    switched = os.path.exists(SORT_OFF) or os.path.exists(SLEEP_OFF)
+    if not (again or compacted and switched) and agent == "codex" and folder == os.path.realpath(HISTORY) and os.path.exists(override):
         # Each start of Codex in this folder writes the file again. So it says what this agent holds only now, at its start.
         files, given = files + [override], True
     if given or again:
-        for path in files:
+        for path in [] if noted else files:
             try:
                 with open(path, encoding="utf-8") as f:
                     if text in f.read():
@@ -8623,7 +8781,10 @@ def start_context(event, again=False):
                         return log if again else ""
             except OSError:
                 pass
-        return with_log(CHANGED + text, log) if again else ""
+        if not (again or compacted):
+            return ""
+        note_rules(event.get("session_id"), text)
+        return with_log(CHANGED + text, log)
     if event.get("source") == "resume" and holds(event.get("transcript_path"), text.split("\n", 1)[0]):
         # A conversation that opens again still has the text of its first start. Only the list of the agents is new.
         text = ""
@@ -8843,6 +9004,7 @@ def main(event=None):
     start.add_argument("--name", help="the name of the agent")
     start.add_argument("--agent", choices=AGENTS, help="claude or codex; claude when both are installed and this is omitted")
     start.add_argument("--model", help="the model of the agent")
+    start.add_argument("--in", dest="place", metavar="SESSION", help="the Rex session to open it in, after `sort --off`; the one of the caller when omitted")
     start.add_argument("--beside", metavar="AGENT", help="open a pane next to this agent, not a tab")
     start.add_argument("--image", metavar="FILE", action="append", help="a picture for the first prompt; repeat it for more")
     start.add_argument("--here", metavar="BLOCK", help=argparse.SUPPRESS)
@@ -8878,7 +9040,7 @@ def main(event=None):
     close.add_argument("--force", action="store_true")
     close.add_argument("--after-turn", type=float, metavar="TIME", help=argparse.SUPPRESS)
     close.set_defaults(func=cmd_close)
-    idle = sub.add_parser("idle", help="make a done agent idle: it sleeps after 2 hours, and its line stays in the list; an idle agent sleeps now; a done agent goes idle by itself after one day")
+    idle = sub.add_parser("idle", help="make a done agent idle: it sleeps after 2 hours, unless `sleep --off`, and its line stays in the list; an idle agent sleeps now; a done agent goes idle by itself after one day")
     idle.add_argument("session", metavar="agent", nargs="?", help="the agent; when omitted, the one in this pane, at the end of its turn")
     idle.add_argument("--after-turn", action="store_true", help=argparse.SUPPRESS)
     idle.add_argument("--every", action="store_true", help=argparse.SUPPRESS)
@@ -8909,6 +9071,7 @@ def main(event=None):
     past.add_argument("-n", "--number", type=int, help="how many conversations or messages to print")
     past.add_argument("--dir", help="with --resume: open the conversation in this folder")
     past.add_argument("--fork", action="store_true", help="with --resume: open a copy; the conversation itself does not change")
+    past.add_argument("--in", dest="place", metavar="SESSION", help="with --resume, after `sort --off`: open the conversation in this Rex session")
     what = past.add_mutually_exclusive_group()
     what.add_argument("--search", metavar="TEXT", help="the same as the words alone")
     what.add_argument("--show", metavar="ID", help="print the messages of one conversation")
@@ -8943,9 +9106,16 @@ def main(event=None):
     p.add_argument("--once", action="store_true")
     p.set_defaults(func=cmd_share)
     sub.add_parser("report").set_defaults(func=cmd_report)
-    sub.add_parser("sort").set_defaults(func=cmd_sort)
+    order = sub.add_parser("sort", help="move each tab with an agent to the Rex session of its project")
+    order.add_argument("--on", action="store_true", help="sort the tabs by project (the default)")
+    order.add_argument("--off", action="store_true", help="leave every tab where it is")
+    order.set_defaults(func=cmd_sort)
+    rest = sub.add_parser("sleep", help="let an idle agent sleep by itself")
+    rest.add_argument("--on", action="store_true", help="an idle agent sleeps after %s (the default)" % IDLE_HOURS)
+    rest.add_argument("--off", action="store_true", help="an idle agent keeps its tab")
+    rest.set_defaults(func=cmd_sleep)
     move = sub.add_parser("move", help="move the tab of an agent to another Rex session, where it stays")
-    move.add_argument("place", help="general, the name of a project, or a folder")
+    move.add_argument("place", help="general, the name of a project, or a folder; after `sort --off`, the name of a Rex session")
     move.add_argument("agent", nargs="?", help="the agent; when omitted, the one in this pane")
     move.set_defaults(func=cmd_move)
     sub.add_parser("doctor", help="check the installation").set_defaults(func=cmd_doctor)
